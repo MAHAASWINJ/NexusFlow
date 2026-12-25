@@ -55,3 +55,40 @@ without TLS inspection, and nothing changes there.
 - `MLFLOW_SERVER_ENABLE_JOB_EXECUTION=false`: the job executor serves MLflow's GenAI evaluation
   features, which NexusFlow does not use. With it enabled, the server exceeded 512 MiB and its worker
   was OOM-killed; without it the server idles at ~370 MiB (limit 768 MiB).
+
+## D6. Kafka ingestion semantics (Phase 2, verified by integration tests)
+
+- **Producer:** `enable.idempotence=true`, `acks=all`, LZ4 compression, librdkafka retries with
+  backoff. Records that still fail delivery, or cannot be serialized, go to `ecommerce.dlq`.
+  The producer does not validate: bad source data is preserved and rejected downstream, where the
+  rejection is recorded with its reason.
+- **Keys and ordering:** records are keyed by `customer_id`, so one customer's events keep their
+  order within a partition (6 partitions per ingest topic).
+- **Consumer:** manual synchronous commits after each processed batch, and DLQ writes flushed
+  before the commit, giving at-least-once processing. A consumer killed between processing and
+  commit replays that batch; nothing is skipped. Duplicate `event_id`s are dropped by a bounded
+  in-memory cache (200,000 ids). The cache does not survive restarts, so Spark's state store and the
+  warehouse upserts are the final de-duplication guard.
+- **Dead-letter records** keep the original payload, every error, the processing stage
+  (`produce`, `serialize`, `parse`, `validate`, `process`) and the source topic/partition/offset.
+- **Replay:** a consumer group can be rewound to a timestamp (`reset_group_to_timestamp`), and DLQ
+  records can be repaired and republished to their source topic (`replay_dlq`). Lakehouse replay
+  follows with the streaming layer.
+
+## D7. Kafka data directory
+
+The `apache/kafka` image writes to `/tmp/kraft-combined-logs` unless `KAFKA_LOG_DIRS` is set, so a
+mounted volume elsewhere is silently unused and every container recreation erased all topics. This
+was found by recreating the container during development. `KAFKA_LOG_DIRS=/var/lib/kafka/data` now
+points at the volume, and topics were verified to survive `docker compose up --force-recreate`.
+
+## D8. IPv4 addresses for host access
+
+On Windows, `localhost` resolves to `::1` first while Docker publishes ports on IPv4 only, which
+cost about 2 s per new connection. Kafka advertises `127.0.0.1:19092` to host clients, and host-side
+defaults in `nexusflow/config.py` use `127.0.0.1`.
+
+## D9. Dashboard colours
+
+At the project owner's request, the dashboard uses a dark theme built on black, green and red (see
+`docs/implementation-plan.md` §7).

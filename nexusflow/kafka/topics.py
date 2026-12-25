@@ -1,0 +1,49 @@
+"""Kafka topic definitions and idempotent creation."""
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass
+
+from confluent_kafka.admin import AdminClient, NewTopic
+
+from nexusflow.events.schema import Topics
+
+log = logging.getLogger("nexusflow.kafka.topics")
+
+DAY_MS = 24 * 3600 * 1000
+
+
+@dataclass(frozen=True)
+class TopicSpec:
+    name: str
+    partitions: int
+    retention_ms: int
+    description: str
+
+
+def topic_specs(partitions: int = 6) -> list[TopicSpec]:
+    return [
+        # Keyed by customer_id so one customer's events stay ordered within a partition.
+        TopicSpec(Topics.ACTIVITY, partitions, 7 * DAY_MS, "browse, search, cart and checkout events"),
+        TopicSpec(Topics.TRANSACTIONS, partitions, 7 * DAY_MS, "orders, payments, cancellations and refunds"),
+        TopicSpec(Topics.DLQ, 3, 30 * DAY_MS, "records that failed parsing, validation or processing"),
+        TopicSpec(Topics.LABELS, 3, 30 * DAY_MS, "delayed ground-truth labels for model monitoring"),
+    ]
+
+
+def ensure_topics(bootstrap: str, partitions: int = 6, timeout: float = 30.0) -> list[str]:
+    """Create missing topics; existing topics are left unchanged. Returns the names created."""
+    admin = AdminClient({"bootstrap.servers": bootstrap})
+    existing = set(admin.list_topics(timeout=timeout).topics)
+    wanted = [s for s in topic_specs(partitions) if s.name not in existing]
+    if not wanted:
+        return []
+    futures = admin.create_topics([
+        NewTopic(s.name, num_partitions=s.partitions, replication_factor=1,
+                 config={"retention.ms": str(s.retention_ms), "cleanup.policy": "delete"})
+        for s in wanted
+    ])
+    for name, fut in futures.items():
+        fut.result(timeout=timeout)
+        log.info("created topic %s", name)
+    return [s.name for s in wanted]

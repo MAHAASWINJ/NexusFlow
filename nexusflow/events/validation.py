@@ -1,0 +1,141 @@
+"""Record validation and normalization, shared by Kafka consumers and the Spark job.
+
+``validate(record)`` returns a canonical record (all ``CANONICAL_FIELDS``, v1 and v2 schemas
+normalized, ``amount_usd`` derived) or the list of reasons it was rejected. It is a plain function
+over dicts so Spark can apply it with ``mapInPandas`` and every component uses identical rules.
+
+Late events are *valid*: whether an event is too late for a window is decided by the streaming
+watermark, not here. Timestamps that are unparseable, implausibly old or in the future are invalid.
+"""
+from __future__ import annotations
+
+import math
+import re
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+from nexusflow.events.schema import (
+    CANONICAL_FIELDS,
+    COMMON_REQUIRED,
+    CURRENCIES,
+    FX_TO_USD,
+    MAX_AMOUNT,
+    MONETARY_TYPES,
+    SUPPORTED_SCHEMA_VERSIONS,
+    TYPE_REQUIRED,
+)
+
+FUTURE_TOLERANCE = timedelta(minutes=5)  # allowed producer clock skew
+EARLIEST_VALID = datetime(2020, 1, 1, tzinfo=UTC)
+_CUSTOMER_ID = re.compile(r"^C\d{6}$")
+_PRODUCT_ID = re.compile(r"^P\d{5}$")
+_EVENT_ID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+
+
+@dataclass
+class ValidationResult:
+    record: dict[str, Any] | None
+    errors: list[str] = field(default_factory=list)
+
+    @property
+    def ok(self) -> bool:
+        return not self.errors
+
+
+def _blank(v: Any) -> bool:
+    return v is None or (isinstance(v, str) and not v.strip()) or (isinstance(v, float) and math.isnan(v))
+
+
+def parse_timestamp(value: Any) -> datetime | None:
+    """ISO-8601 to an aware UTC datetime; naive values are taken as UTC. ``None`` if unparseable."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        ts = datetime.fromisoformat(value.strip())  # accepts a trailing "Z" (Python 3.11+)
+    except ValueError:
+        return None
+    return ts.replace(tzinfo=UTC) if ts.tzinfo is None else ts.astimezone(UTC)
+
+
+def format_timestamp(ts: datetime) -> str:
+    return ts.astimezone(UTC).isoformat(timespec="milliseconds").replace("+00:00", "Z")
+
+
+def _normalize_v2(rec: dict[str, Any]) -> dict[str, Any]:
+    out = dict(rec)
+    device = out.pop("device", None)
+    if isinstance(device, dict):
+        out.setdefault("device_type", device.get("type"))
+        out.setdefault("device_os", device.get("os"))
+    return out
+
+
+def validate(record: Any, now: datetime | None = None) -> ValidationResult:
+    if not isinstance(record, dict):
+        return ValidationResult(None, ["record is not a JSON object"])
+    now = now or datetime.now(UTC)
+    errors: list[str] = []
+
+    version = record.get("schema_version")
+    if version not in SUPPORTED_SCHEMA_VERSIONS:
+        return ValidationResult(None, [f"unsupported schema_version {version!r}"])
+    rec = _normalize_v2(record) if version == 2 else dict(record)
+
+    event_type = rec.get("event_type")
+    if event_type not in TYPE_REQUIRED:
+        return ValidationResult(None, [f"unknown event_type {event_type!r}"])
+
+    missing = [f for f in (*COMMON_REQUIRED, *TYPE_REQUIRED[event_type]) if _blank(rec.get(f))]
+    if missing:
+        errors.append("missing required field(s): " + ", ".join(missing))
+
+    if not _blank(rec.get("event_id")) and not _EVENT_ID.match(str(rec["event_id"])):
+        errors.append("event_id is not a UUID")
+    if not _blank(rec.get("customer_id")) and not _CUSTOMER_ID.match(str(rec["customer_id"])):
+        errors.append(f"malformed customer_id {rec['customer_id']!r}")
+    if not _blank(rec.get("product_id")) and not _PRODUCT_ID.match(str(rec["product_id"])):
+        errors.append(f"malformed product_id {rec['product_id']!r}")
+
+    ts = parse_timestamp(rec.get("event_timestamp"))
+    if not _blank(rec.get("event_timestamp")):
+        if ts is None:
+            errors.append(f"unparseable event_timestamp {rec['event_timestamp']!r}")
+        elif ts > now + FUTURE_TOLERANCE:
+            errors.append("event_timestamp is in the future")
+        elif ts < EARLIEST_VALID:
+            errors.append("event_timestamp is implausibly old")
+
+    amount = None
+    if event_type in MONETARY_TYPES and not _blank(rec.get("amount")):
+        try:
+            amount = float(rec["amount"])
+        except (TypeError, ValueError):
+            errors.append(f"amount is not numeric: {rec['amount']!r}")
+        else:
+            if not math.isfinite(amount) or amount <= 0:
+                errors.append(f"amount must be positive, got {rec['amount']!r}")
+                amount = None
+    currency = rec.get("currency")
+    if not _blank(currency) and currency not in CURRENCIES:
+        errors.append(f"unsupported currency {currency!r}")
+    if amount is not None and currency in FX_TO_USD and amount * FX_TO_USD[currency] > MAX_AMOUNT:
+        errors.append(f"amount exceeds the {MAX_AMOUNT:,.0f} USD-equivalent limit")
+
+    quantity = rec.get("quantity")
+    if not _blank(quantity) and (isinstance(quantity, bool) or not isinstance(quantity, int | float)
+                                 or quantity != int(quantity) or not 1 <= int(quantity) <= 100):
+        errors.append(f"quantity must be an integer from 1 to 100, got {quantity!r}")
+
+    if errors:
+        return ValidationResult(None, errors)
+
+    canonical = {f: rec.get(f) for f in CANONICAL_FIELDS}
+    canonical["event_timestamp"] = format_timestamp(ts)  # type: ignore[arg-type]  # validated above
+    ingest_ts = parse_timestamp(rec.get("ingestion_timestamp"))
+    canonical["ingestion_timestamp"] = format_timestamp(ingest_ts) if ingest_ts else None
+    canonical["amount"] = amount
+    canonical["amount_usd"] = round(amount * FX_TO_USD[currency], 2) if amount is not None else None
+    canonical["quantity"] = int(quantity) if not _blank(quantity) else None
+    canonical["schema_version"] = int(version)
+    return ValidationResult(canonical)

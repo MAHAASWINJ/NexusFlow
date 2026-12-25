@@ -127,7 +127,15 @@ Tailwind 3 + Recharts 2. Exact versions are recorded in the lock/requirements fi
 | 8 | End-to-end workflow, reliability tests | Scripted run of the 11-step workflow passes; failure scenarios tested |
 | 9 | Benchmarks, documentation, screenshots | Measured results with hardware and method recorded; docs match the implementation |
 
-## 7. Known constraints up front
+## 7. Dashboard visual direction (requested by the project owner)
+
+Dark theme built on **black, green and red**: near-black surfaces, green as the primary accent
+(healthy states, positive trends, primary actions, the main chart series), red for alerts, failures,
+fraud and negative trends. Neutral greys carry text and borders; any extra chart colours are muted so
+green and red keep their meaning. Text and status colours must keep WCAG AA contrast on black, and
+status is never conveyed by colour alone (icons and labels too, for colour-blind users).
+
+## 8. Known constraints up front
 
 - Single machine, single Kafka broker (replication factor 1): no broker fault tolerance.
 - Spark local mode: demonstrates Structured Streaming semantics, not cluster scaling.

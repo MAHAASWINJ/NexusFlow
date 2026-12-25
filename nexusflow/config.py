@@ -14,29 +14,31 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 ROOT = Path(__file__).resolve().parent.parent
 
 
+# Host-side defaults use 127.0.0.1 rather than localhost: on Windows "localhost" resolves to ::1 first,
+# Docker publishes ports on IPv4 only, and every connection would first wait for the IPv6 attempt to fail.
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=ROOT / ".env", env_file_encoding="utf-8", extra="ignore")
 
     # PostgreSQL
-    postgres_host: str = "localhost"
+    postgres_host: str = "127.0.0.1"
     postgres_port: int = 15432
     postgres_user: str = "nexusflow"
     postgres_password: SecretStr
     postgres_db: str = "nexusflow"
 
     # Kafka
-    kafka_bootstrap: str = Field(default="localhost:19092", validation_alias="KAFKA_BOOTSTRAP_SERVERS")
+    kafka_bootstrap: str = Field(default="127.0.0.1:19092", validation_alias="KAFKA_BOOTSTRAP_SERVERS")
     kafka_topic_partitions: int = Field(default=6, ge=1, le=64)
 
     # MinIO / S3
-    s3_endpoint: str = Field(default="http://localhost:19000", validation_alias="S3_ENDPOINT_URL")
+    s3_endpoint: str = Field(default="http://127.0.0.1:19000", validation_alias="S3_ENDPOINT_URL")
     minio_root_user: str
     minio_root_password: SecretStr
     lake_bucket: str = "nexusflow-lake"
     mlflow_bucket: str = "nexusflow-mlflow"
 
     # MLflow
-    mlflow_tracking_uri: str = "http://localhost:15000"
+    mlflow_tracking_uri: str = "http://127.0.0.1:15000"
 
     # Monitoring thresholds
     drift_psi_warn: float = Field(default=0.1, gt=0)

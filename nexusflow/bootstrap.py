@@ -1,4 +1,4 @@
-"""Idempotent platform bootstrap: storage buckets (and, from Phase 2, Kafka topics).
+"""Idempotent platform bootstrap: storage buckets and Kafka topics.
 
 Usage: python -m nexusflow.bootstrap
 """
@@ -10,6 +10,7 @@ import boto3
 from botocore.exceptions import ClientError
 
 from nexusflow.config import Settings, get_settings
+from nexusflow.kafka.topics import ensure_topics
 
 log = logging.getLogger("nexusflow.bootstrap")
 
@@ -40,6 +41,8 @@ def main() -> None:
     settings = get_settings()
     created = ensure_buckets(settings)
     log.info("buckets ready (created: %s)", ", ".join(created) or "none")
+    topics = ensure_topics(settings.kafka_bootstrap, settings.kafka_topic_partitions)
+    log.info("topics ready (created: %s)", ", ".join(topics) or "none")
 
 
 if __name__ == "__main__":

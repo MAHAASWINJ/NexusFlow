@@ -1,0 +1,21 @@
+[project]
+name = "nexusflow"
+version = "0.1.0"
+description = "Real-time distributed data and ML platform (demonstration project)"
+requires-python = ">=3.12"
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+extend-exclude = ["frontend", "warehouse/dbt/target"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "SIM", "FURB", "RUF"]
+ignore = ["RUF001", "RUF002", "RUF003"]  # en dashes and similar in prose strings are intentional
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "integration: needs the Docker Compose services running (Kafka, PostgreSQL, MinIO, MLflow)",
+]
+addopts = "-ra"
