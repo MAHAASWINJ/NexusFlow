@@ -1,0 +1,18 @@
+# Shared Python environment for the generator, Kafka tooling, feature store, ML training, API and tests.
+# Spark, Airflow and dbt run in their own containers with their own requirement files.
+confluent-kafka==2.16.2
+feast[postgres]==0.68.0
+mlflow==3.18.0
+scikit-learn
+pandas
+pyarrow
+scipy
+boto3
+psycopg[binary]
+sqlalchemy
+fastapi<0.168
+uvicorn[standard]
+pydantic-settings
+httpx
+pytest
+ruff

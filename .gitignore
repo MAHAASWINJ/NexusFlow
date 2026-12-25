@@ -1,0 +1,48 @@
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+*.egg-info/
+.coverage
+htmlcov/
+
+# Node / frontend
+node_modules/
+frontend/dist/
+*.tsbuildinfo
+
+# Local data, databases and runtime state
+data/
+*.db
+*.sqlite
+*.duckdb
+mlruns/
+mlartifacts/
+spark-checkpoints/
+spark-warehouse/
+metastore_db/
+derby.log
+airflow/logs/
+airflow/airflow.db
+features/feature_repo/data/
+warehouse/dbt/target/
+warehouse/dbt/logs/
+warehouse/dbt/dbt_packages/
+benchmarks/results/raw/
+
+# Editors and OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

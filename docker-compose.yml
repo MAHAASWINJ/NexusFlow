@@ -1,0 +1,122 @@
+# NexusFlow local stack.
+#
+# Services without a profile form the always-on core. Heavier services sit behind profiles so the
+# stack fits a ~3.3 GB Docker VM (see docs/implementation-plan.md §3):
+#   docker compose up -d                          # core
+#   docker compose --profile streaming up -d      # + generator and Spark Structured Streaming
+#   docker compose --profile orchestration up -d  # + Airflow
+name: nexusflow
+
+x-restart: &restart
+  restart: unless-stopped
+
+services:
+  postgres:
+    <<: *restart
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:?set in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-nexusflow}
+    command: ["postgres", "-c", "shared_buffers=128MB", "-c", "max_connections=150"]
+    volumes:
+      - pg-data:/var/lib/postgresql/data
+      - ./infra/postgres/init:/docker-entrypoint-initdb.d:ro
+    ports: ["127.0.0.1:${POSTGRES_PORT:-15432}:5432"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+    mem_limit: 256m
+
+  minio:
+    <<: *restart
+    # The official minio/minio image and binaries are no longer published; Chainguard's build is
+    # pinned by digest for reproducibility (MinIO RELEASE.2026-12-21). See docs/design-decisions.md.
+    image: chainguard/minio@sha256:c993248207127cc1e7d551822093bfc1c23b11b23fa27dea9b97544de95571b7
+    entrypoint: ["minio"]
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?set in .env}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?set in .env}
+    volumes:
+      - minio-data:/data
+    ports:
+      - "127.0.0.1:${MINIO_API_PORT:-19000}:9000"
+      - "127.0.0.1:${MINIO_CONSOLE_PORT:-19001}:9001"
+    healthcheck:
+      test: ["CMD", "minio", "--version"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    mem_limit: 384m
+
+  kafka:
+    <<: *restart
+    image: apache/kafka:3.9.1
+    environment:
+      CLUSTER_ID: nexusflow-kraft-cluster-01
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_LISTENERS: INTERNAL://:9092,EXTERNAL://:19092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: INTERNAL://kafka:9092,EXTERNAL://localhost:${KAFKA_EXTERNAL_PORT:-19092}
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: INTERNAL:PLAINTEXT,EXTERNAL:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      KAFKA_INTER_BROKER_LISTENER_NAME: INTERNAL
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      # Single broker: replication factor 1 everywhere (no broker fault tolerance, documented).
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_MIN_INSYNC_REPLICAS: 1
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"  # topics are created explicitly by the bootstrap step
+      KAFKA_LOG_RETENTION_HOURS: 168
+      KAFKA_HEAP_OPTS: "-Xms384m -Xmx512m"
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+    ports: ["127.0.0.1:${KAFKA_EXTERNAL_PORT:-19092}:19092"]
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 > /dev/null 2>&1"]
+      interval: 10s
+      timeout: 10s
+      retries: 20
+      start_period: 20s
+    mem_limit: 900m
+
+  mlflow:
+    <<: *restart
+    build:
+      context: ./infra/mlflow
+      additional_contexts: {certs: ./infra/certs}
+    depends_on:
+      postgres: {condition: service_healthy}
+      minio: {condition: service_healthy}
+    environment:
+      MLFLOW_S3_ENDPOINT_URL: http://minio:9000
+      AWS_ACCESS_KEY_ID: ${MINIO_ROOT_USER}
+      AWS_SECRET_ACCESS_KEY: ${MINIO_ROOT_PASSWORD}
+      MLFLOW_BACKEND_URI: postgresql+psycopg2://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/mlflow
+      MLFLOW_ARTIFACTS_DESTINATION: s3://${MLFLOW_BUCKET:-nexusflow-mlflow}
+      # Background job execution serves MLflow's GenAI evaluation jobs, which NexusFlow does not use;
+      # disabling it keeps the server inside its memory budget.
+      MLFLOW_SERVER_ENABLE_JOB_EXECUTION: "false"
+    # Artifacts are proxied through the tracking server, so clients never need storage credentials.
+    command: >
+      sh -c "mlflow server --host 0.0.0.0 --port 5000 --workers 1
+      --backend-store-uri $${MLFLOW_BACKEND_URI}
+      --artifacts-destination $${MLFLOW_ARTIFACTS_DESTINATION} --serve-artifacts
+      --allowed-hosts 'localhost:*,127.0.0.1:*,mlflow:*,mlflow'"
+    ports: ["127.0.0.1:${MLFLOW_PORT:-15000}:5000"]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:5000/health', timeout=4)"]
+      interval: 10s
+      timeout: 6s
+      retries: 20
+      start_period: 30s
+    mem_limit: 768m
+
+volumes:
+  pg-data:
+  minio-data:
+  kafka-data:
