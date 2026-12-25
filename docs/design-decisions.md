@@ -92,3 +92,33 @@ defaults in `nexusflow/config.py` use `127.0.0.1`.
 
 At the project owner's request, the dashboard uses a dark theme built on black, green and red (see
 `docs/implementation-plan.md` §7).
+
+## D10. Spark job layout and checkpoints (Phase 3)
+
+- One Spark application runs six streaming queries, each with its own checkpoint, so one query's
+  failure or restart never rewinds another. Any query terminating stops the application, and the
+  container restart policy brings it back from the checkpoints.
+- Checkpoints live on a local Docker volume, not in MinIO: offset and commit logs rely on atomic
+  renames, which S3-compatible storage does not provide.
+- Gold streams read Silver (file stream source) rather than Kafka, so they inherit Silver's
+  validation and de-duplication instead of repeating it.
+- The RocksDB state store keeps de-duplication and window state off the JVM heap, which matters with
+  a 768 MB driver.
+- Connector jars (Kafka, S3A with the AWS SDK v2 bundle) are resolved at image build time; the
+  container never downloads at runtime.
+
+## D11. No table format (Delta Lake / Iceberg)
+
+A table format would give atomic overwrites, compaction and time travel. It was not added: the
+brief lists Parquet on MinIO, and the guarantees needed here (exactly-once committed batches,
+idempotent batch rebuilds) are met by Spark's file-sink log and dynamic partition overwrite. The
+accepted costs are many small files in the streaming layers and non-atomic batch partition
+overwrites (both documented in `docs/data-engineering.md`).
+
+## D12. Running on a 7 GB machine
+
+During Phase 3 the Docker VM was pushed into swap three times and Docker Desktop hung or restarted;
+once its port forwarding broke while containers stayed healthy. Mitigations: MLflow moved to an `ml`
+profile (not needed until Phase 5), Spark runs `local[1]` with a 768 MB driver, and the lake reader
+raises on connection errors (it originally returned an empty table, which briefly made a healthy Gold
+table look empty).

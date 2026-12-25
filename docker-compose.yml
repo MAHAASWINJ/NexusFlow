@@ -2,8 +2,9 @@
 #
 # Services without a profile form the always-on core. Heavier services sit behind profiles so the
 # stack fits a ~3.3 GB Docker VM (see docs/implementation-plan.md §3):
-#   docker compose up -d                          # core
-#   docker compose --profile streaming up -d      # + generator and Spark Structured Streaming
+#   docker compose up -d                          # core: PostgreSQL, MinIO, Kafka
+#   docker compose --profile streaming up -d      # + Spark Structured Streaming
+#   docker compose --profile ml up -d             # + MLflow tracking server
 #   docker compose --profile orchestration up -d  # + Airflow
 name: nexusflow
 
@@ -88,6 +89,8 @@ services:
 
   mlflow:
     <<: *restart
+    # Needed from Phase 5 (ML); kept out of the always-on core so streaming fits the 3.3 GB Docker VM.
+    profiles: ["ml"]
     build:
       context: ./infra/mlflow
       additional_contexts: {certs: ./infra/certs}
@@ -118,7 +121,42 @@ services:
       start_period: 30s
     mem_limit: 768m
 
+  spark-streaming:
+    <<: *restart
+    profiles: ["streaming"]
+    build:
+      context: ./infra/spark
+      additional_contexts: {certs: ./infra/certs}
+    image: nexusflow-spark:dev
+    depends_on:
+      kafka: {condition: service_healthy}
+      minio: {condition: service_healthy}
+      postgres: {condition: service_healthy}
+    command: >
+      /opt/spark/bin/spark-submit --master local[1] --driver-memory 768m
+      --conf spark.ui.port=4040 --conf spark.python.worker.reuse=true
+      streaming/jobs/stream_events.py
+    environment:
+      KAFKA_BOOTSTRAP_SERVERS: kafka:9092
+      S3_ENDPOINT_URL: http://minio:9000
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
+      LAKE_BUCKET: ${LAKE_BUCKET:-nexusflow-lake}
+      POSTGRES_HOST: postgres
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      POSTGRES_DB: ${POSTGRES_DB:-nexusflow}
+      CHECKPOINT_DIR: /checkpoints
+      STREAM_TRIGGER: ${STREAM_TRIGGER:-30 seconds}
+    volumes:
+      - ./nexusflow:/opt/nexusflow/nexusflow:ro
+      - ./streaming:/opt/nexusflow/streaming:ro
+      - spark-checkpoints:/checkpoints
+    ports: ["127.0.0.1:${SPARK_UI_PORT:-14040}:4040"]
+    mem_limit: 1280m
+
 volumes:
   pg-data:
   minio-data:
   kafka-data:
+  spark-checkpoints:

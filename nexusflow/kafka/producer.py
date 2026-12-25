@@ -78,6 +78,12 @@ class EventProducer:
         self._produce_raw(topic, key, body, headers)
         self.stats["sent"] += 1
 
+    def send_raw(self, topic: str, key: str | bytes | None, value: bytes,
+                 headers: list[tuple[str, bytes]] | None = None) -> None:
+        """Enqueue an already-serialized record unchanged (used for replays)."""
+        self._produce_raw(topic, key, value, headers)
+        self.stats["sent"] += 1
+
     def send_dlq(self, key: bytes | str | None, record: bytes, headers: list[tuple[str, bytes]]) -> None:
         """Enqueue an already-serialized dead-letter record (see ``nexusflow.kafka.dlq``)."""
         self._produce_raw(self.dlq_topic, key, record, headers)

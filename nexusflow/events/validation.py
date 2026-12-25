@@ -12,7 +12,7 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 from nexusflow.events.schema import (
@@ -26,10 +26,12 @@ from nexusflow.events.schema import (
     TYPE_REQUIRED,
 )
 
+UTC = timezone.utc  # datetime.UTC needs Python 3.11; this module also runs in the Spark image (3.10)
 FUTURE_TOLERANCE = timedelta(minutes=5)  # allowed producer clock skew
 EARLIEST_VALID = datetime(2020, 1, 1, tzinfo=UTC)
 _CUSTOMER_ID = re.compile(r"^C\d{6}$")
 _PRODUCT_ID = re.compile(r"^P\d{5}$")
+_FRACTION = re.compile(r"\.(\d+)(?=[+-]\d{2}:\d{2}$|$)")
 _EVENT_ID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 
 
@@ -51,8 +53,13 @@ def parse_timestamp(value: Any) -> datetime | None:
     """ISO-8601 to an aware UTC datetime; naive values are taken as UTC. ``None`` if unparseable."""
     if not isinstance(value, str) or not value.strip():
         return None
+    # Python 3.10's fromisoformat rejects a trailing "Z" and fractions other than 3 or 6 digits.
+    text = value.strip()
+    if text[-1] in "Zz":
+        text = text[:-1] + "+00:00"
+    text = _FRACTION.sub(lambda m: "." + m.group(1)[:6].ljust(6, "0"), text)
     try:
-        ts = datetime.fromisoformat(value.strip())  # accepts a trailing "Z" (Python 3.11+)
+        ts = datetime.fromisoformat(text)
     except ValueError:
         return None
     return ts.replace(tzinfo=UTC) if ts.tzinfo is None else ts.astimezone(UTC)

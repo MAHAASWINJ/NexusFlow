@@ -1,0 +1,305 @@
+"""Continuous Kafka -> Bronze/Silver/Quarantine/Gold pipeline (Spark Structured Streaming).
+
+Queries (each with its own checkpoint, so each recovers independently):
+  bronze       Kafka (activity, transactions, labels) -> raw records + Kafka metadata, by arrival date
+  silver       Kafka -> shared validation -> de-duplication on event_id -> canonical events, by event date
+  quarantine   Kafka -> records failing validation -> quarantine Parquet + DLQ topic
+  gold_*       Silver (file stream) -> event-time windows with a watermark -> metrics, product and
+               customer activity
+
+Delivery semantics (verified by tests/integration/test_streaming_recovery.py):
+  * Kafka offsets are tracked in each query's checkpoint; after a crash, Spark re-runs the last
+    uncommitted micro-batch from the same offsets.
+  * Bronze, Silver and Gold use Spark's file sink, whose _spark_metadata log records the files of each
+    committed batch. Files from a failed attempt are never listed in the log, so readers that honour
+    the log (Spark, nexusflow.lake) see each batch exactly once.
+  * Quarantine rewrites its per-batch directory on retry (idempotent); its DLQ copy is at-least-once.
+  * Silver de-duplicates on event_id within a 15-minute window of Kafka arrival time; older replays are
+    left to the warehouse upsert on event_id.
+
+Event time vs processing time: Gold windows use event_timestamp with a 10-minute watermark, so a
+window is written once, after it can no longer change; events arriving later than that are counted in
+Silver (is_late) and reported as dropped by the progress listener. Throughput and batch timing come
+from processing time and are written to PostgreSQL (monitoring.stream_progress).
+"""
+from __future__ import annotations
+
+import json
+import logging
+import os
+from datetime import datetime, timezone
+
+from pyspark.sql import DataFrame, SparkSession
+from pyspark.sql import functions as F
+from pyspark.sql.streaming import StreamingQueryListener
+
+from streaming.session import build_spark, checkpoint_path, env, lake_path
+from streaming.transforms import PARSED_DDL, parse_and_validate
+
+log = logging.getLogger("nexusflow.streaming")
+
+INGEST_TOPICS = "ecommerce.activity,ecommerce.transactions"
+LABEL_TOPIC = "ecommerce.labels"
+DLQ_TOPIC = "ecommerce.dlq"
+TRIGGER = os.environ.get("STREAM_TRIGGER", "30 seconds")
+ARRIVAL_DEDUP_WINDOW = "15 minutes"
+EVENT_WATERMARK = "10 minutes"
+LATE_THRESHOLD_SECONDS = 600  # matches EVENT_WATERMARK: later arrivals miss their Gold window
+
+
+def kafka_source(spark: SparkSession, topics: str) -> DataFrame:
+    return (
+        spark.readStream.format("kafka")
+        .option("kafka.bootstrap.servers", env("KAFKA_BOOTSTRAP_SERVERS", "kafka:9092"))
+        .option("subscribe", topics)
+        .option("startingOffsets", "earliest")
+        .option("maxOffsetsPerTrigger", os.environ.get("MAX_OFFSETS_PER_TRIGGER", "20000"))
+        # Records removed by retention before they were read are reported, not silently skipped.
+        .option("failOnDataLoss", os.environ.get("FAIL_ON_DATA_LOSS", "true"))
+        .load()
+        .select(F.col("value").cast("string").alias("value"), F.col("key").cast("string").alias("key"),
+                "topic", "partition", "offset", F.col("timestamp").alias("kafka_ts"))
+    )
+
+
+def parsed(spark: SparkSession) -> DataFrame:
+    return kafka_source(spark, INGEST_TOPICS).select("value", "topic", "partition", "offset", "kafka_ts") \
+        .mapInPandas(parse_and_validate, PARSED_DDL)
+
+
+def bronze_query(spark: SparkSession):
+    df = (kafka_source(spark, f"{INGEST_TOPICS},{LABEL_TOPIC}")
+          .withColumn("bronze_ingested_at", F.current_timestamp())
+          .withColumn("ingest_date", F.to_date("kafka_ts")))
+    return (df.coalesce(1).writeStream.queryName("bronze").format("parquet")
+            .option("path", lake_path("bronze", "events"))
+            .option("checkpointLocation", checkpoint_path("bronze"))
+            .partitionBy("ingest_date").trigger(processingTime=TRIGGER).start())
+
+
+def silver_query(spark: SparkSession):
+    df = (parsed(spark).filter("is_valid")
+          .withColumn("event_ts", F.to_timestamp("event_timestamp"))
+          .withColumn("ingestion_ts", F.to_timestamp("ingestion_timestamp"))
+          .withWatermark("kafka_ts", ARRIVAL_DEDUP_WINDOW)
+          .dropDuplicatesWithinWatermark(["event_id"])
+          .withColumn("lateness_seconds", F.col("kafka_ts").cast("double") - F.col("event_ts").cast("double"))
+          .withColumn("is_late", F.col("lateness_seconds") > LATE_THRESHOLD_SECONDS)
+          .withColumn("processed_at", F.current_timestamp())
+          .withColumn("event_date", F.to_date("event_ts"))
+          .drop("is_valid", "errors", "raw_value"))
+    return (df.coalesce(1).writeStream.queryName("silver").format("parquet")
+            .option("path", lake_path("silver", "events"))
+            .option("checkpointLocation", checkpoint_path("silver"))
+            .partitionBy("event_date").trigger(processingTime=TRIGGER).start())
+
+
+def quarantine_query(spark: SparkSession):
+    bootstrap = env("KAFKA_BOOTSTRAP_SERVERS", "kafka:9092")
+    base = lake_path("quarantine", "events")
+
+    def write(batch: DataFrame, batch_id: int) -> None:
+        # Cached once: otherwise each action below re-reads Kafka and re-runs the Python validation.
+        rows = (batch.withColumn("quarantined_at", F.current_timestamp())
+                .withColumn("ingest_date", F.to_date("kafka_ts"))).persist()
+        try:
+            # count() materializes every partition into the cache in one pass (isEmpty() would cache only
+            # the first partition and leave the writes below to recompute the rest from Kafka).
+            if rows.count() == 0:
+                return
+            _write_quarantine(rows, batch_id)
+        finally:
+            rows.unpersist()
+
+    def _write_quarantine(rows: DataFrame, batch_id: int) -> None:
+        # Per-batch directory, overwritten on retry: re-running a batch never duplicates quarantine rows.
+        rows.coalesce(1).write.mode("overwrite").parquet(f"{base}/batch_id={batch_id}")
+        dlq = rows.select(
+            F.col("event_id").alias("key"),
+            F.to_json(F.struct(
+                F.col("raw_value").alias("original"), F.from_json("errors", "array<string>").alias("errors"),
+                F.lit("validate").alias("stage"), F.col("source_topic"), F.col("source_partition"),
+                F.col("source_offset"), F.date_format("quarantined_at", "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'")
+                .alias("failed_at"), F.lit("spark-silver").alias("detected_by"),
+            )).alias("value"))
+        dlq.write.format("kafka").option("kafka.bootstrap.servers", bootstrap).option("topic", DLQ_TOPIC).save()
+
+    df = parsed(spark).filter("NOT is_valid").select(
+        "event_id", "event_type", "errors", "raw_value", "source_topic", "source_partition", "source_offset",
+        "kafka_ts")
+    return (df.writeStream.queryName("quarantine").foreachBatch(write)
+            .option("checkpointLocation", checkpoint_path("quarantine"))
+            .trigger(processingTime=TRIGGER).start())
+
+
+def silver_stream(spark: SparkSession) -> DataFrame:
+    """Silver as a streaming source: only files committed in Silver's metadata log are read."""
+    schema = spark.read.parquet(lake_path("silver", "events")).schema
+    return (spark.readStream.schema(schema).option("maxFilesPerTrigger", 50)
+            .parquet(lake_path("silver", "events"))
+            .withWatermark("event_ts", EVENT_WATERMARK))
+
+
+def _is(event_type: str):
+    return F.when(F.col("event_type") == event_type, 1).otherwise(0)
+
+
+def gold_metrics_query(spark: SparkSession):
+    paid = F.col("event_type") == "payment_completed"
+    df = (silver_stream(spark)
+          .groupBy(F.window("event_ts", "1 minute"))
+          .agg(F.count("*").alias("events"),
+               F.sum(_is("product_view")).alias("product_views"),
+               F.sum(_is("product_search")).alias("searches"),
+               F.sum(_is("add_to_cart")).alias("cart_additions"),
+               F.sum(_is("checkout_started")).alias("checkouts_started"),
+               F.sum(_is("order_created")).alias("orders"),
+               F.sum(_is("payment_completed")).alias("payments_completed"),
+               F.sum(_is("payment_failed")).alias("payments_failed"),
+               F.sum(_is("refund_issued")).alias("refunds"),
+               F.round(F.sum(F.when(paid, F.col("amount_usd")).otherwise(0.0)), 2).alias("revenue_usd"),
+               F.round(F.sum(F.when(F.col("event_type") == "refund_issued", F.col("amount_usd"))
+                             .otherwise(0.0)), 2).alias("refunds_usd"),
+               # Rule-based until the fraud model exists (Phase 5): blocked payments and very large orders.
+               F.sum(F.when((F.col("failure_reason") == "suspected_fraud_block")
+                            | (paid & (F.col("amount_usd") >= 1500)), 1).otherwise(0)).alias("suspicious_transactions"),
+               F.approx_count_distinct("customer_id").alias("active_customers"),
+               F.approx_count_distinct("session_id").alias("active_sessions"))
+          .select(F.col("window.start").alias("window_start"), F.col("window.end").alias("window_end"), "*")
+          .drop("window")
+          .withColumn("payment_failure_rate", F.round(F.col("payments_failed") / F.greatest(
+              F.col("payments_completed") + F.col("payments_failed"), F.lit(1)), 4))
+          .withColumn("checkout_conversion", F.round(
+              F.col("payments_completed") / F.greatest(F.col("checkouts_started"), F.lit(1)), 4))
+          .withColumn("window_date", F.to_date("window_start"))
+          .withColumn("emitted_at", F.current_timestamp()))
+    return (df.coalesce(1).writeStream.queryName("gold_metrics_1min").format("parquet").outputMode("append")
+            .option("path", lake_path("gold", "metrics_1min"))
+            .option("checkpointLocation", checkpoint_path("gold_metrics_1min"))
+            .partitionBy("window_date").trigger(processingTime=TRIGGER).start())
+
+
+def gold_product_query(spark: SparkSession):
+    df = (silver_stream(spark).filter(F.col("product_id").isNotNull())
+          .groupBy(F.window("event_ts", "5 minutes"), "product_id")
+          .agg(F.sum(_is("product_view")).alias("views"), F.sum(_is("add_to_cart")).alias("cart_additions"),
+               F.sum(_is("remove_from_cart")).alias("cart_removals"),
+               F.sum(F.when(F.col("event_type") == "add_to_cart", F.col("quantity")).otherwise(0)).alias("units_added"),
+               F.approx_count_distinct("customer_id").alias("unique_customers"))
+          .select(F.col("window.start").alias("window_start"), F.col("window.end").alias("window_end"), "*")
+          .drop("window").withColumn("window_date", F.to_date("window_start")))
+    return (df.coalesce(1).writeStream.queryName("gold_product_5min").format("parquet").outputMode("append")
+            .option("path", lake_path("gold", "product_activity_5min"))
+            .option("checkpointLocation", checkpoint_path("gold_product_5min"))
+            .partitionBy("window_date").trigger(processingTime=TRIGGER).start())
+
+
+def gold_customer_query(spark: SparkSession):
+    paid = F.col("event_type") == "payment_completed"
+    df = (silver_stream(spark)
+          .groupBy(F.window("event_ts", "5 minutes"), "customer_id")
+          .agg(F.count("*").alias("events"), F.sum(_is("product_view")).alias("views"),
+               F.sum(_is("add_to_cart")).alias("cart_additions"), F.sum(_is("checkout_started")).alias("checkouts"),
+               F.sum(_is("order_created")).alias("orders"), F.sum(_is("payment_failed")).alias("payments_failed"),
+               F.round(F.sum(F.when(paid, F.col("amount_usd")).otherwise(0.0)), 2).alias("spend_usd"),
+               F.approx_count_distinct("session_id").alias("sessions"))
+          .select(F.col("window.start").alias("window_start"), F.col("window.end").alias("window_end"), "*")
+          .drop("window").withColumn("window_date", F.to_date("window_start")))
+    return (df.coalesce(1).writeStream.queryName("gold_customer_5min").format("parquet").outputMode("append")
+            .option("path", lake_path("gold", "customer_activity_5min"))
+            .option("checkpointLocation", checkpoint_path("gold_customer_5min"))
+            .partitionBy("window_date").trigger(processingTime=TRIGGER).start())
+
+
+class ProgressRecorder(StreamingQueryListener):
+    """Writes every micro-batch's progress to PostgreSQL (processing-time metrics for monitoring)."""
+
+    DDL = """
+        CREATE SCHEMA IF NOT EXISTS monitoring;
+        CREATE TABLE IF NOT EXISTS monitoring.stream_progress (
+            id BIGSERIAL PRIMARY KEY, query_name TEXT NOT NULL, run_id TEXT NOT NULL, batch_id BIGINT NOT NULL,
+            batch_timestamp TIMESTAMPTZ NOT NULL, num_input_rows BIGINT, input_rows_per_second DOUBLE PRECISION,
+            processed_rows_per_second DOUBLE PRECISION, batch_duration_ms BIGINT, trigger_execution_ms BIGINT,
+            watermark TEXT, state_rows BIGINT, rows_dropped_by_watermark BIGINT, sink_rows BIGINT,
+            raw JSONB NOT NULL, recorded_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+            UNIQUE (query_name, run_id, batch_id));
+        CREATE TABLE IF NOT EXISTS monitoring.stream_status (
+            query_name TEXT PRIMARY KEY, status TEXT NOT NULL, run_id TEXT, message TEXT,
+            updated_at TIMESTAMPTZ NOT NULL DEFAULT now());
+    """
+
+    def __init__(self) -> None:
+        super().__init__()
+        import psycopg  # imported lazily: only the driver needs it
+        self._conn = psycopg.connect(
+            host=env("POSTGRES_HOST", "postgres"), port=int(env("POSTGRES_PORT_INTERNAL", "5432")),
+            user=env("POSTGRES_USER"), password=env("POSTGRES_PASSWORD"), dbname=env("POSTGRES_DB", "nexusflow"),
+            autocommit=True)
+        self._conn.execute(self.DDL)
+        self._names: dict[str, str] = {}
+
+    def _status(self, name: str, status: str, run_id: str | None, message: str | None = None) -> None:
+        self._conn.execute(
+            "INSERT INTO monitoring.stream_status (query_name, status, run_id, message, updated_at) "
+            "VALUES (%s, %s, %s, %s, now()) ON CONFLICT (query_name) DO UPDATE SET status = EXCLUDED.status, "
+            "run_id = EXCLUDED.run_id, message = EXCLUDED.message, updated_at = now()",
+            (name or "unnamed", status, run_id, message))
+
+    def onQueryStarted(self, event) -> None:
+        self._names[str(event.runId)] = event.name or "unnamed"
+        self._status(event.name, "running", str(event.runId))
+
+    def onQueryProgress(self, event) -> None:
+        p = json.loads(event.progress.json)
+        state = p.get("stateOperators") or []
+        try:
+            self._conn.execute(
+                "INSERT INTO monitoring.stream_progress (query_name, run_id, batch_id, batch_timestamp, "
+                "num_input_rows, input_rows_per_second, processed_rows_per_second, batch_duration_ms, "
+                "trigger_execution_ms, watermark, state_rows, rows_dropped_by_watermark, sink_rows, raw) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING",
+                (p.get("name") or "unnamed", p["runId"], p["batchId"], p["timestamp"], p.get("numInputRows"),
+                 p.get("inputRowsPerSecond"), p.get("processedRowsPerSecond"), p.get("batchDuration"),
+                 (p.get("durationMs") or {}).get("triggerExecution"), (p.get("eventTime") or {}).get("watermark"),
+                 sum(s.get("numRowsTotal", 0) for s in state),
+                 sum(s.get("numRowsDroppedByWatermark", 0) for s in state),
+                 (p.get("sink") or {}).get("numOutputRows"), json.dumps(p)))
+        except Exception as exc:  # monitoring must never take the pipeline down
+            log.warning("could not record progress: %s", exc)
+
+    def onQueryIdle(self, event) -> None:
+        pass
+
+    def onQueryTerminated(self, event) -> None:
+        name = self._names.get(str(event.runId), "unnamed")
+        self._status(name, "failed" if event.exception else "stopped", str(event.runId), (event.exception or "")[:2000])
+
+
+def wait_for_silver(spark: SparkSession, timeout_s: int = 600) -> None:
+    """Gold streams need Silver's schema, which exists once Silver committed its first batch."""
+    import time
+    deadline = time.monotonic() + timeout_s
+    while time.monotonic() < deadline:
+        try:
+            spark.read.parquet(lake_path("silver", "events")).schema  # noqa: B018 - forces schema discovery
+            return
+        except Exception:
+            time.sleep(10)
+    raise TimeoutError("Silver produced no data; Gold queries were not started")
+
+
+def main() -> None:
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    spark = build_spark("nexusflow-streaming")
+    spark.sparkContext.setLogLevel("WARN")
+    spark.streams.addListener(ProgressRecorder())
+    started = [bronze_query(spark), silver_query(spark), quarantine_query(spark)]
+    log.info("bronze, silver and quarantine started at %s", datetime.now(timezone.utc).isoformat())
+    wait_for_silver(spark)
+    started += [gold_metrics_query(spark), gold_product_query(spark), gold_customer_query(spark)]
+    log.info("gold queries started; %d queries running", len(started))
+    spark.streams.awaitAnyTermination()  # any query failing stops the job, so the container restarts it
+
+
+if __name__ == "__main__":
+    main()

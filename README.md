@@ -5,18 +5,24 @@ Kafka ingestion, Spark Structured Streaming into a Bronze/Silver/Gold lakehouse 
 in PostgreSQL, a Feast feature store, scikit-learn models tracked in MLflow, FastAPI inference and
 monitoring services, Airflow orchestration and a React dashboard.
 
-> **Status: under construction (Phase 1 complete).** This README is expanded as each phase is
+> **Status: under construction (Phases 1–3 complete).** This README is expanded as each phase is
 > implemented and verified. See [docs/implementation-plan.md](docs/implementation-plan.md) for the
 > plan, the environment findings and the phase exit criteria, and
 > [docs/design-decisions.md](docs/design-decisions.md) for decisions made so far.
 
 ## What works today
 
-- Core infrastructure under Docker Compose: PostgreSQL 16, MinIO, Kafka 3.9 (KRaft) and an MLflow 3
-  tracking server with a PostgreSQL backend and MinIO artifact store, all with health checks and
+- Infrastructure under Docker Compose: PostgreSQL 16, MinIO, Kafka 3.9 (KRaft) and (in the `ml`
+  profile) an MLflow 3 tracking server with a PostgreSQL backend and MinIO artifact store, all with health checks and
   memory limits.
 - Validated configuration (`nexusflow/config.py`) and an idempotent bootstrap
   (`python -m nexusflow.bootstrap`).
+- A deterministic e-commerce event generator with fraud ground truth and configurable data faults,
+  and Kafka ingestion with validation, de-duplication, a dead-letter queue and replay
+  ([design decisions D6](docs/design-decisions.md)).
+- Spark Structured Streaming into a Bronze/Silver/Gold lakehouse on MinIO, with watermarking, late-event
+  handling, quarantine, checkpoint recovery verified by a hard-kill test, and batch Gold datasets
+  ([docs/data-engineering.md](docs/data-engineering.md)).
 
 ## Quick start (core services)
 
@@ -24,7 +30,9 @@ Requirements: Docker with Compose v2, Python 3.12.
 
 ```bash
 python scripts/init_env.py                 # creates .env with random local secrets
-docker compose up -d --build               # PostgreSQL, MinIO, Kafka, MLflow
+docker compose up -d --build               # core: PostgreSQL, MinIO, Kafka
+docker compose --profile streaming up -d   # + Spark Structured Streaming
+docker compose --profile ml up -d          # + MLflow (needed from Phase 5)
 python -m venv .venv
 .venv/Scripts/pip install -r requirements/platform.lock.txt   # Linux/macOS: .venv/bin/pip
 .venv/Scripts/python -m nexusflow.bootstrap
@@ -32,7 +40,8 @@ python -m venv .venv
 
 | Service | URL |
 |---|---|
-| MLflow | http://localhost:15000 |
+| MLflow (`ml` profile) | http://localhost:15000 |
+| Spark UI (`streaming` profile) | http://localhost:14040 |
 | MinIO console | http://localhost:19001 |
 | PostgreSQL | localhost:15432 |
 | Kafka (from the host) | localhost:19092 |

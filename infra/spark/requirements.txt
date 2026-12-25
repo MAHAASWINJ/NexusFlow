@@ -1,0 +1,4 @@
+# Python 3.10 (the Spark image's interpreter). Spark 4.2 needs pandas >= 2.2 and pyarrow for mapInPandas.
+pandas==2.2.3
+pyarrow==20.0.0
+psycopg[binary]==3.2.10

@@ -1,14 +1,19 @@
-"""Event replay: rewind a consumer group to a point in time, or reprocess the dead-letter queue.
+"""Event replay: rewind a consumer group, reprocess the dead-letter queue, or replay Bronze history.
 
-Lakehouse (Bronze) replay into Kafka is added with the streaming layer in Phase 3.
+* ``reset_group_to_timestamp``: re-read a topic from a point in time (Kafka retention permitting).
+* ``replay_dlq``: repair and republish dead-lettered records.
+* ``replay_bronze``: republish raw records archived in the lakehouse, for history older than Kafka
+  retention. It targets a separate replay topic by default: replaying into the live topics would
+  re-create Silver duplicates older than Silver's 15-minute de-duplication window.
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import logging
 from collections import Counter
 from collections.abc import Callable, Iterable
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any
 
 from confluent_kafka import Consumer, TopicPartition
@@ -78,6 +83,9 @@ def replay_dlq(bootstrap: str, *, group_id: str = "nexusflow-dlq-replayer", repa
                 stats["examined"] += 1
                 entry = json.loads(msg.value())
                 original, source = entry.get("original"), entry.get("source_topic")
+                if isinstance(original, str):  # Spark stores the raw payload as text
+                    with contextlib.suppress(json.JSONDecodeError):
+                        original = json.loads(original)
                 if not isinstance(original, dict) or source not in allowed:
                     stats["not_replayable"] += 1
                     continue
@@ -91,4 +99,46 @@ def replay_dlq(bootstrap: str, *, group_id: str = "nexusflow-dlq-replayer", repa
             c.commit(asynchronous=False)
     finally:
         c.close()
+    return stats
+
+
+REPLAY_TOPIC_PREFIX = "ecommerce.replay."
+
+
+def replay_bronze(bootstrap: str, *, date_from: date, date_to: date, topics: Iterable[str] = Topics.INGEST,
+                  target_topic: Callable[[str], str] | None = None, allow_live_topics: bool = False,
+                  producer: EventProducer | None = None) -> Counter[str]:
+    """Republish Bronze records with ``ingest_date`` in [date_from, date_to] from the given source topics.
+
+    Records are sent byte-for-byte with their original key. By default ``ecommerce.activity`` goes to
+    ``ecommerce.replay.activity`` and so on (the target topics must exist). Sending to the live ingest
+    topics requires ``allow_live_topics=True``.
+    """
+    import pyarrow as pa
+    import pyarrow.compute as pc
+
+    from nexusflow.lake import read_table
+
+    def default_target(topic: str) -> str:
+        return REPLAY_TOPIC_PREFIX + topic.split(".", 1)[-1]
+
+    to_topic = target_topic or default_target
+    wanted = list(topics)
+    if not allow_live_topics and any(to_topic(t) in Topics.INGEST for t in wanted):
+        raise ValueError("replaying into live ingest topics requires allow_live_topics=True")
+    table = read_table("bronze", "events", columns=["key", "value", "topic", "ingest_date"])
+    stats: Counter[str] = Counter()
+    if table.num_rows == 0:
+        return stats
+    mask = pc.and_(pc.is_in(table.column("topic"), value_set=pa.array(wanted)),
+                   pc.and_(pc.greater_equal(table.column("ingest_date"), date_from),
+                           pc.less_equal(table.column("ingest_date"), date_to)))
+    rows = table.filter(mask)
+    producer = producer or EventProducer(bootstrap, client_id="nexusflow-bronze-replayer")
+    for key, value, topic in zip(rows.column("key").to_pylist(), rows.column("value").to_pylist(),
+                                 rows.column("topic").to_pylist(), strict=True):
+        producer.send_raw(to_topic(topic), key, value.encode(), [("replayed_from", b"bronze")])
+        stats[to_topic(topic)] += 1
+    remaining = producer.flush(120)
+    stats["undelivered"] = remaining
     return stats
