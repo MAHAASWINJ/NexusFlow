@@ -1,0 +1,13 @@
+# WSL 2 settings (also used by Docker Desktop's VM). Written for NexusFlow on a 7 GB machine.
+[wsl2]
+# Cap the VM so Windows keeps room for its own apps (default would be half of RAM).
+memory=3584MB
+# Swap on E: (the default location is under C:\Users\...\Temp, and C: is full, so the VM had no swap).
+swap=6GB
+swapFile=E:\\WSL\\swap.vhdx
+
+[experimental]
+# Give page cache back to Windows when the VM is idle.
+autoMemoryReclaim=dropcache
+# Let the VM's virtual disks shrink when files are deleted.
+sparseVhd=true

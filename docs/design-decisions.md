@@ -122,3 +122,21 @@ once its port forwarding broke while containers stayed healthy. Mitigations: MLf
 profile (not needed until Phase 5), Spark runs `local[1]` with a 768 MB driver, and the lake reader
 raises on connection errors (it originally returned an empty table, which briefly made a healthy Gold
 table look empty).
+
+## D13. Docker VM swap on a non-system drive
+
+**Finding.** WSL 2 (and therefore Docker Desktop) keeps the VM's swap file under
+`C:\Users\<user>\AppData\Local\Temp`. With C: full, the swap file could not grow past 0.04 GB, so the
+VM had effectively no swap: whenever Spark and Kafka exceeded the VM's RAM, processes were killed and
+Docker hung or restarted (the three failures in D12).
+**Decision.** A user-level `%USERPROFILE%\.wslconfig` (template: `infra/wsl/wslconfig.example`) caps
+the VM at 3.5 GB, puts 6 GB of swap on E: (`swapFile=E:\WSL\swap.vhdx`), returns idle page cache to
+Windows (`autoMemoryReclaim=dropcache`) and keeps virtual disks sparse. No administrator rights are
+needed; it takes effect after `wsl --shutdown`.
+**Also trimmed:** Kafka heap 512 → 384 MB (container limit 900 → 700 MB) and a `GOMEMLIMIT` soft target
+for MinIO (240 → 110 MB resident).
+**Verified.** Core services plus Spark processing a 20,000-event burst: VM peak 2.3 GB used with
+~1 GB available, 7 MB of swap touched, no restarts or OOM kills; all 19,883 records processed by
+Bronze, Silver and quarantine.
+**Trade-off.** Swap prevents crashes, not slowness: heavy swapping would be slow. Windows itself
+still has little free RAM with the desktop apps open; it pages to its own page file on D:.

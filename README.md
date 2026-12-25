@@ -50,4 +50,9 @@ If `pip` or `docker compose build` fails with `CERTIFICATE_VERIFY_FAILED`, an an
 inspecting HTTPS; see [infra/certs/README.md](infra/certs/README.md). On Windows, set
 `PYTHONUTF8=1` so MLflow's console output does not fail on the cp1252 code page.
 
+On a Windows machine with little RAM or a full C: drive, copy
+[infra/wsl/wslconfig.example](infra/wsl/wslconfig.example) to `%USERPROFILE%\.wslconfig` (adjust the swap
+path to a drive with free space), then run `wsl --shutdown` and restart Docker Desktop. It gives
+Docker's VM swap space outside C: and returns idle memory to Windows (see design decision D13).
+
 Stop everything with `docker compose down` (data volumes are kept; add `-v` to delete them).
