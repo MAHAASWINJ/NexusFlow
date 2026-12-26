@@ -11,7 +11,7 @@ import time
 import uuid
 
 import pytest
-from confluent_kafka import Consumer, Producer, TopicPartition
+from confluent_kafka import Consumer, KafkaError, KafkaException, Producer, TopicPartition
 from confluent_kafka.admin import AdminClient
 
 from nexusflow.kafka.topics import ensure_topics
@@ -50,9 +50,20 @@ def _healthy(bootstrap: str) -> bool:
 
 
 def _end_offsets(bootstrap: str) -> dict[int, int]:
+    """End offset per partition. Right after the topic is created, the partition leader may not have the
+    metadata yet (UNKNOWN_TOPIC_OR_PART), so this retries for up to 60 s."""
     c = Consumer({"bootstrap.servers": bootstrap, "group.id": f"probe-{uuid.uuid4()}"})
+
+    def read() -> dict[int, int] | None:
+        try:
+            return {p: c.get_watermark_offsets(TopicPartition(TOPIC, p), timeout=15)[1] for p in range(PARTITIONS)}
+        except KafkaException as exc:
+            if exc.args[0].code() != KafkaError.UNKNOWN_TOPIC_OR_PART:
+                raise
+            return None
+
     try:
-        return {p: c.get_watermark_offsets(TopicPartition(TOPIC, p), timeout=15)[1] for p in range(PARTITIONS)}
+        return wait_for(read, 60, "every partition leader to know the topic")
     finally:
         c.close()
 
