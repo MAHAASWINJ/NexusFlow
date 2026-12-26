@@ -1,0 +1,124 @@
+"""NexusFlow API: analytics, predictions, model registry, monitoring and a live WebSocket feed.
+
+    python -m nexusflow.stack up app      (or: uvicorn nexusflow.api.main:app --port 18000)
+
+Interactive docs at /docs. The built dashboard (frontend/dist) is served from / when present.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+import time
+from contextlib import asynccontextmanager
+from typing import Any
+
+import psycopg
+from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
+from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
+from psycopg_pool import PoolTimeout
+
+from nexusflow.api import db
+from nexusflow.api.live import feed
+from nexusflow.api.routes import analytics, ml, monitoring
+from nexusflow.config import ROOT, get_settings
+
+log = logging.getLogger("nexusflow.api")
+DIST = ROOT / "frontend" / "dist"
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    try:
+        with db.pool().connection() as conn:  # monitoring tables used by predictions and alerts
+            from nexusflow.monitoring.drift import ensure_schema
+            ensure_schema(conn)
+    except (psycopg.OperationalError, PoolTimeout) as exc:  # start anyway; /health reports it
+        log.warning("database unavailable at startup: %s", exc)
+    feed.start()
+    yield
+    feed.stop()
+    db.pool().close()
+
+
+app = FastAPI(title="NexusFlow API", version="1.0.0", lifespan=lifespan,
+              description="Real-time e-commerce analytics, ML predictions and platform monitoring.")
+app.add_middleware(CORSMiddleware, allow_origins=["http://127.0.0.1:15173", "http://localhost:15173"],
+                   allow_methods=["*"], allow_headers=["*"])
+
+
+@app.exception_handler(psycopg.OperationalError)
+@app.exception_handler(PoolTimeout)
+async def database_unavailable(request: Request, exc: Exception) -> JSONResponse:
+    """PostgreSQL down or unreachable: a clear 503 instead of a stack trace; endpoints recover on their own."""
+    log.warning("database unavailable for %s: %s", request.url.path, exc)
+    return JSONResponse(status_code=503, content={"detail": "warehouse database unavailable; retry shortly"})
+
+
+app.include_router(analytics.router)
+app.include_router(ml.router)
+app.include_router(monitoring.router)
+
+
+@app.get("/health", tags=["system"])
+def health() -> dict[str, Any]:
+    checks: dict[str, Any] = {}
+    try:
+        db.one("SELECT 1")
+        checks["postgres"] = "ok"
+    except Exception as exc:
+        checks["postgres"] = f"error: {exc}"
+    checks["kafka_live_feed"] = "ok" if feed.connected else f"disconnected: {feed.last_error}"
+    for name in ("purchase-propensity", "fraud-detector"):
+        try:
+            from nexusflow.monitoring.registry import champion_version
+            checks[name] = f"champion v{champion_version(name).version}"
+        except Exception as exc:
+            checks[name] = f"unavailable: {exc}"
+    status = "ok" if checks["postgres"] == "ok" else "degraded"
+    return {"status": status, "checks": checks}
+
+
+@app.get("/api/v1/system/services", tags=["system"])
+def services() -> list[dict[str, Any]]:
+    from nexusflow.stack import SERVICES
+    s = get_settings()
+    out = []
+    for name, svc in SERVICES.items():
+        proc = svc.process(s) if name != "postgres" else None
+        rss = None
+        if proc:
+            try:
+                rss = round(sum(p.memory_info().rss for p in [proc, *proc.children(recursive=True)]) / 2**20)
+            except Exception:
+                rss = None
+        out.append({"service": name, "running": svc.running(s), "port": svc.port, "memory_mb": rss})
+    return out
+
+
+@app.get("/api/v1/realtime", tags=["realtime"])
+def realtime() -> dict[str, Any]:
+    return feed.snapshot()
+
+
+@app.websocket("/ws/live")
+async def live(ws: WebSocket) -> None:
+    """Pushes the live snapshot every 2 seconds."""
+    await ws.accept()
+    try:
+        while True:
+            await ws.send_json({"type": "snapshot", "sent_at": time.time(), "data": feed.snapshot()})
+            await asyncio.sleep(2)
+    except (WebSocketDisconnect, RuntimeError):
+        return
+
+
+if DIST.is_dir():
+    app.mount("/assets", StaticFiles(directory=DIST / "assets"), name="assets")
+
+    @app.get("/{path:path}", include_in_schema=False)
+    def spa(path: str) -> FileResponse:
+        target = DIST / path
+        return FileResponse(target if path and target.is_file() else DIST / "index.html")

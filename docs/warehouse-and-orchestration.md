@@ -71,7 +71,7 @@ Results go to `monitoring.dq_results`; failures also create a row in `monitoring
 | invalid-record rate, last 24 h (quarantine ÷ all arrivals) | 2.5 % | 5 % (`DQ_INVALID_RATE_ALERT`) |
 | null required fields | — | any |
 | payment integrity (amount > 0, order id) | — | any |
-| late-event rate, last 24 h | 5 % | 25 % |
+| late-event rate, last 24 h (late data is handled by design; backfills are late by definition) | 5 % | — |
 | volume vs 7-day hourly average | < 20 % | — |
 
 The first real run failed the invalid-rate check, correctly: a publisher bug had produced 11,024

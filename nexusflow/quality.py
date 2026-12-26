@@ -79,11 +79,12 @@ def run_checks(conn: psycopg.Connection, s: Settings, window_hours: int = 24) ->
     results.append(CheckResult("payment_integrity", "fail" if bad_pay else "pass", bad_pay, 1, 1, {}))
 
     # 5. Late arrivals: share of events in the window that arrived > 10 minutes after their event time.
+    # Warning only: late data is kept in Silver by design, and backfills or replays are late by definition.
     late, n = q("SELECT count(*) FILTER (WHERE is_late), count(*) FROM raw.events "
                 "WHERE kafka_ts > now() - make_interval(hours => %s)", window_hours)
     late_rate = late / n if n else None
-    results.append(CheckResult("late_event_rate", _grade(late_rate, 0.05, 0.25), late_rate, 0.05, 0.25,
-                               {"late": late, "events": n}))
+    status = "warn" if late_rate is not None and late_rate >= 0.05 else "pass"
+    results.append(CheckResult("late_event_rate", status, late_rate, 0.05, None, {"late": late, "events": n}))
 
     # 6. Volume: events loaded in the last hour vs the hourly average of the previous 7 days.
     last_hour, avg_hour = q(

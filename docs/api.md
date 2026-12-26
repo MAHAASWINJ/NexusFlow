@@ -1,0 +1,72 @@
+# API and dashboard (Phases 6–7)
+
+`python -m nexusflow.stack up app` starts the FastAPI service on http://127.0.0.1:18000. It also
+serves the built dashboard (`frontend/dist`) from `/`; interactive API docs are at `/docs`.
+
+## Endpoints
+
+| Area | Method and path | Source |
+|---|---|---|
+| Health | `GET /health` | PostgreSQL, live Kafka feed, champion model per registered model |
+| Services | `GET /api/v1/system/services` | `nexusflow.stack` process table (state, port, memory) |
+| Analytics | `GET /api/v1/analytics/overview` | KPIs today vs previous day, totals, fraud, data quality |
+| | `GET /api/v1/analytics/revenue?days=` | `marts.mart_daily_kpis` |
+| | `GET /api/v1/analytics/funnel?days=` | `marts.mart_conversion_funnel` |
+| | `GET /api/v1/analytics/products?days=&limit=&sort=` | `marts.mart_product_performance` |
+| | `GET /api/v1/analytics/payments?days=` | `marts.mart_payment_methods`, `marts.fct_payments` |
+| | `GET /api/v1/analytics/customers?limit=&search=` | `marts.dim_customers` |
+| | `GET /api/v1/analytics/customers/{id}` | profile, daily activity, orders, latest features |
+| | `GET /api/v1/analytics/fraud?days=` | `marts.mart_fraud_daily`, `marts.fct_orders` |
+| | `GET /api/v1/analytics/realtime-windows?limit=` | Spark Gold `metrics_1min` (event time) |
+| Live | `GET /api/v1/realtime`, `WS /ws/live` (push every 2 s) | in-process Kafka consumer (processing time) |
+| Predictions | `POST /api/v1/predict/fraud` | Feast online `customer_profile` + request facts → fraud champion |
+| | `GET /api/v1/predict/purchase/{customer_id}` | Feast online `customer_activity` → purchase champion |
+| | `GET /api/v1/predict/purchase?limit=` | batch-scores the newest feature snapshot |
+| | `GET /api/v1/predictions/recent`, `/predictions/stats` | `monitoring.predictions` (with labels when they arrive) |
+| Registry | `GET /api/v1/models`, `POST /api/v1/models/{name}/promote` | MLflow registry (aliases `champion`, `challenger`) |
+| Monitoring | `GET /api/v1/monitoring/data-quality`, `POST …/data-quality/run` | `monitoring.dq_results` |
+| | `GET /api/v1/monitoring/drift`, `POST …/drift/run` | `monitoring.drift_reports` |
+| | `GET /api/v1/monitoring/alerts`, `POST …/alerts/{id}/ack` | `monitoring.alerts` |
+| | `GET /api/v1/monitoring/streaming` | `monitoring.stream_progress` (Spark listener) |
+| | `GET /api/v1/monitoring/kafka` | topic offsets |
+| | `GET /api/v1/monitoring/quarantine` | `raw.quarantine` |
+| | `GET /api/v1/monitoring/flows` | Prefect REST API |
+
+Missing data returns `503` with what to run (for example "train the models first"), invalid input
+returns `422`, unknown customers or versions `404`.
+
+## Serving design
+
+- **Same features in training and serving.** Both models read the Feast feature services used for
+  training (`purchase_model_v1`, `fraud_model_v1`), and the fraud model's inputs are built by
+  `nexusflow.ml.features.fraud_frame` in both places.
+- **Champion reload.** The API resolves the `champion` alias at most once a minute and reloads
+  the model only when the alias moved, so a promotion from the dashboard takes effect within a
+  minute without a restart.
+- **Every prediction is logged** (model version, inputs, score, decision, latency) in
+  `monitoring.predictions`; drift monitoring and the live fraud-performance report read it.
+- **Real-time fraud scoring.** The live Kafka consumer keeps per-session context (views, cart
+  additions, session start, failed attempts per order) and scores every `payment_completed` event
+  exactly as `POST /predict/fraud` would. When the delayed label arrives, the logged decision is
+  joined with it to measure precision and recall in production.
+- **Reasons** returned with a fraud score are descriptive comparisons with the customer's history
+  (foreign country, new device, amount versus average, failed attempts), not a model explanation.
+
+## Dashboard
+
+React 18, TypeScript, Vite, Tailwind and Recharts, in a dark black/green/red theme. 18 pages:
+
+| Group | Pages |
+|---|---|
+| Business | Overview, Live stream, Revenue, Conversion funnel, Products, Customers (with a customer detail page), Payments |
+| Risk & ML | Fraud monitoring, Fraud scoring, Purchase propensity, Model registry (with promotion), Model performance, Drift |
+| Platform | Pipeline health, Data quality, Quarantine, Alerts |
+
+Every data view handles loading, empty, error (with retry) and stale-data states; the live pages
+show a reconnecting banner when the WebSocket drops and reconnect with back-off. Status is never
+shown by colour alone: badges carry an icon and a label. Chart colours follow a validated
+categorical order on the dark surface (green, blue, amber, violet: CVD-separation and contrast
+checks pass); red is reserved for fraud, failures and critical alerts.
+
+Development: `cd frontend && npm install && npm run dev` (http://127.0.0.1:15173, proxied to the
+API). Production build: `npm run build`; the API serves `frontend/dist`.

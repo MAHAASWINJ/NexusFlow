@@ -1,0 +1,48 @@
+# Monitoring (Phase 6)
+
+Three separate questions, answered separately (`nexusflow/monitoring/drift.py`, every 30 minutes via
+the `monitoring` Prefect flow, or on demand from the dashboard's Drift page):
+
+| Question | Method | Needs labels? |
+|---|---|---|
+| Have the model's **inputs** changed? (data drift) | PSI per feature against the champion's training reference (`reference.json`, quantile bins); two-sample KS test for numeric features | no |
+| Have the model's **outputs** changed? (prediction drift) | PSI of the score distribution against training scores | no |
+| Is the model still **right**? (performance) | precision / recall / PR-AUC of logged fraud decisions joined with labels that arrived later | yes (30 min – 6 h delay) |
+
+Thresholds come from `.env`: PSI ≥ 0.10 is a warning, ≥ 0.25 an alert; alerts land in
+`monitoring.alerts` and on the dashboard. Current inputs are the last 24 hours of logged
+predictions (at least 200); otherwise the newest complete day of the feature table, scored by the
+champion.
+
+Cumulative "to date" features (tenure, events / purchases / countries to date, days since last
+purchase) grow with the age of the data by construction, so their PSI is reported as information
+and never graded into an alert.
+
+## Verification: an injected shift (2026-12-26)
+
+250 fraud-scoring requests were sent through the API with amounts inflated about 5× (a simulated
+currency bug), then the drift check ran on the logged predictions:
+
+| | Before | After |
+|---|---|---|
+| `amount_usd` PSI | 0.006 (ok) | **5.60 (alert)** |
+| `amount_usd` mean (training reference $135) | $125 | $588 |
+| Prediction drift PSI (fraud model) | 0.033 (ok) | **0.456 (alert)** |
+| Alerts raised | — | data drift and prediction drift on fraud-detector v2 |
+
+`tests/unit/test_drift.py` checks the same logic deterministically: unchanged data stays quiet, a
+3× amount shift and a changed country mix alert, untouched features stay quiet.
+
+## A true positive found on day one
+
+The first drift run on real data flagged the purchase model's 7- and 30-day activity features. The
+cause is genuine: the history is a 14-day simulation, so the training snapshots (its first week)
+had not yet accumulated full 30-day windows, while today's snapshots have. The training data was
+unrepresentative of the steady state; the daily retraining flow fixes this as the history grows.
+This is exactly what data-drift monitoring is for, so the alert was left in place rather than tuned
+away.
+
+## Data quality
+
+See `docs/warehouse-and-orchestration.md` §4. Data-quality checks run in the warehouse pipeline (as a
+gate) and every 30 minutes in the monitoring flow.
