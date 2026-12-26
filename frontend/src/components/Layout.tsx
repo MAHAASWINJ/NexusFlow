@@ -1,10 +1,11 @@
 import { useState, type ReactNode } from "react";
 import { NavLink } from "react-router-dom";
 import {
-  Activity, AlertTriangle, BadgeDollarSign, Boxes, Brain, CreditCard, Database, FileWarning, Filter, Gauge, LayoutDashboard,
+  Activity, AlertTriangle, LogOut, BadgeDollarSign, Boxes, Brain, CreditCard, Database, FileWarning, Filter, Gauge, LayoutDashboard,
   Menu, Radio, ShieldAlert, ShieldCheck, Target, TrendingUp, Users, Workflow, X,
 } from "lucide-react";
 import { useApi } from "../lib/api";
+import { useAuth } from "../lib/auth";
 
 export const NAV: { group: string; items: { to: string; label: string; icon: typeof Activity }[] }[] = [
   { group: "Business", items: [
@@ -62,6 +63,7 @@ export default function Layout({ children }: { children: ReactNode }) {
       <aside className="sticky top-0 hidden h-screen w-60 shrink-0 overflow-y-auto border-r border-ink-line bg-ink-1 lg:block">
         <Brand />
         {nav}
+        <UserBox />
       </aside>
       {open && (
         <div className="fixed inset-0 z-40 bg-black/70 lg:hidden" onClick={() => setOpen(false)}>
@@ -78,6 +80,22 @@ export default function Layout({ children }: { children: ReactNode }) {
         </div>
         <main className="mx-auto max-w-7xl px-4 py-6 lg:px-8">{children}</main>
       </div>
+    </div>
+  );
+}
+
+function UserBox() {
+  const { session, logout } = useAuth();
+  if (!session) return null;
+  return (
+    <div className="flex items-center gap-2 border-t border-ink-line px-5 py-3 text-xs">
+      <div className="min-w-0">
+        <div className="truncate text-text">{session.username}</div>
+        <div className="text-text-faint">{session.role}</div>
+      </div>
+      <button onClick={logout} className="ml-auto inline-flex items-center gap-1 rounded-md border border-ink-line px-2 py-1 hover:bg-ink-3">
+        <LogOut size={12} aria-hidden /> Sign out
+      </button>
     </div>
   );
 }

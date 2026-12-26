@@ -3,6 +3,13 @@
 Audit date: 2026-12-26. Baseline commit: `dddb36f` (Phase 9). This document is the starting point for
 the production-grade upgrade; every later step updates the status columns below.
 
+## 0. Progress
+
+| Step | Status | Evidence |
+|---|---|---|
+| U1 Correctness + security | **Implemented and verified** | 7 unit + 8 integration security tests; regression suite green; `docs/security.md` |
+| U2–U10 | Planned | — |
+
 ## 1. What exists today (inventory)
 
 | Area | Size | Tests |
@@ -31,7 +38,7 @@ the production-grade upgrade; every later step updates the status columns below.
 | Schema evolution | Partially implemented (v1/v2 normalized in code; no registry or compatibility checks) |
 | Data lineage | Partially implemented (dbt lineage only, not published) |
 | Distributed execution (multi-broker Kafka, multi-worker Spark) | Not implemented (single broker, `local[n]`) |
-| Authentication, authorization, rate limiting, audit log | Not implemented |
+| Authentication, authorization, rate limiting, audit log | Implemented and verified (U1) |
 | CI/CD | Not implemented |
 | Prometheus/Grafana observability | Not implemented (metrics live only in PostgreSQL and the dashboard) |
 | Cloud deployment / IaC | Not implemented |

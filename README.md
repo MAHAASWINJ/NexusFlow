@@ -36,11 +36,12 @@ flowchart LR
 | Area | Highlights | Details |
 |---|---|---|
 | Ingestion | Deterministic session-based generator with fraud ground truth and injected faults (duplicates, missing fields, invalid amounts and timestamps, late and out-of-order events, a second schema version); idempotent producer, validating consumer, DLQ with reasons, replay from Kafka, DLQ and Bronze | [design decisions D6](docs/design-decisions.md) |
-| Streaming lakehouse | Bronze/Silver/Quarantine/Gold queries with independent checkpoints, de-duplication, 10-minute watermark, late-event flags, per-batch progress in PostgreSQL; hard-kill test proves every record lands exactly once | [data-engineering.md](docs/data-engineering.md) |
+| Streaming lakehouse | Bronze/Silver/Quarantine/Gold queries with independent checkpoints, de-duplication, 10-minute watermark, late-event flags, per-batch progress in PostgreSQL; hard-kill test shows no record lost or duplicated in the committed output | [data-engineering.md](docs/data-engineering.md) |
 | Warehouse | Incremental load with a manifest (reruns load nothing twice), upsert on `event_id`; dbt staging, intermediate, marts and point-in-time feature tables; 59 tests including a leakage check | [warehouse-and-orchestration.md](docs/warehouse-and-orchestration.md) |
 | Orchestration | Prefect flows: hourly load → quality gate → dbt → Gold, daily training, hourly feature materialization, monitoring every 30 minutes, parameterized backfills; retries verified | same |
 | ML | Feast (PostgreSQL offline/online stores); purchase propensity (3 models compared) and fraud detection (random forest vs isolation-forest baseline) on time-based holdouts; champion/challenger promotion | [ml.md](docs/ml.md) |
 | Serving and monitoring | Predictions from Feast online features; real-time scoring of every payment on the stream; PSI/KS data drift, prediction drift, live fraud precision/recall once labels arrive; data-quality checks and alerts | [api.md](docs/api.md), [monitoring.md](docs/monitoring.md) |
+| Security | JWT sign-in with roles (viewer, analyst, admin), scrypt password hashing, rate limiting, audit log, security headers; automated security tests | [security.md](docs/security.md) |
 | Dashboard | 18 pages, black/green/red theme, live updates over WebSocket, loading/empty/error/disconnected states | [api.md](docs/api.md#dashboard) |
 | Reliability | 11-step end-to-end script; failure scenarios for PostgreSQL, Kafka, model loading, bad-data surges and Spark crashes | [reliability.md](docs/reliability.md) |
 
@@ -51,7 +52,7 @@ flowchart LR
 | Fraud model (time-based holdout, 2.8 % fraud) | PR-AUC **0.870**, precision 0.75, recall 0.87 (isolation-forest baseline: 0.356) |
 | Purchase-propensity model | ROC-AUC 0.844, PR-AUC 0.951 at a 77 % base rate |
 | End-to-end workflow, 11 steps | **passed in 331 s** |
-| Spark crash mid-batch | every record exactly once in Bronze, Silver and Quarantine; recovered in 143 s |
+| Spark crash mid-batch | no record lost or duplicated in the committed Bronze, Silver and Quarantine output (read through Spark's commit log); recovered in 143 s |
 | Failure scenarios | 4/4 pass (PostgreSQL down, Kafka down while producing, model unloadable, bad-data surge) |
 | Ingestion throughput (generator + idempotent producer) | **10.77 million records in 17 min** (10,490 records/s), 0 undelivered, 77 MB peak memory |
 | Spark processing (validate, de-duplicate, write Parquet; 2 cores) | 1.12 million records in 97.5 s (11,443 records/s) |
@@ -84,7 +85,8 @@ cd frontend && npm install && npm run build && cd ..
 .venv/Scripts/python -m nexusflow.events.publish --mode realtime --rate 2
 ```
 
-Open http://127.0.0.1:18000 for the dashboard (API docs at `/docs`, Prefect UI at
+Create a login with `python -m nexusflow.api.security create-user admin --role admin`, then open
+http://127.0.0.1:18000 for the dashboard (API docs at `/docs`, Prefect UI at
 http://127.0.0.1:14200). `python -m nexusflow.stack status` shows every service with its memory;
 `python scripts/e2e.py` runs the whole workflow and checks it.
 

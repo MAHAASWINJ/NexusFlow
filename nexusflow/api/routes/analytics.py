@@ -5,11 +5,14 @@ import time
 from datetime import UTC, datetime
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Path, Query
 
 from nexusflow.api import db
+from nexusflow.api.security import require
 
-router = APIRouter(prefix="/api/v1/analytics", tags=["analytics"])
+CUSTOMER_ID = r"^C\d{6}$"
+
+router = APIRouter(prefix="/api/v1/analytics", tags=["analytics"], dependencies=[Depends(require("read"))])
 _gold_cache: dict[str, tuple[float, Any]] = {}
 
 
@@ -97,7 +100,7 @@ def customers(limit: int = Query(25, ge=1, le=500), search: str | None = None) -
 
 
 @router.get("/customers/{customer_id}")
-def customer(customer_id: str) -> dict[str, Any]:
+def customer(customer_id: str = Path(pattern=CUSTOMER_ID)) -> dict[str, Any]:
     _require("marts.dim_customers")
     profile = db.one("SELECT * FROM marts.dim_customers WHERE customer_id = %s", (customer_id,))
     if not profile:

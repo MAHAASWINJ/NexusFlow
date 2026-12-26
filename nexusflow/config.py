@@ -36,6 +36,15 @@ class Settings(BaseSettings):
     kafka_bootstrap: str = Field(default="127.0.0.1:19092", validation_alias="KAFKA_BOOTSTRAP_SERVERS")
     kafka_topic_partitions: int = Field(default=6, ge=1, le=64)
 
+    # API security
+    jwt_secret: SecretStr
+    jwt_ttl_minutes: int = Field(default=30, ge=1, le=24 * 60)
+    cors_origins: list[str] = ["http://127.0.0.1:15173", "http://localhost:15173"]
+    rate_limit_per_minute: int = Field(default=300, ge=1)
+    rate_limit_login_per_minute: int = Field(default=10, ge=1)
+    rate_limit_service_per_minute: int = Field(default=6000, ge=1)
+    live_feed_enabled: bool = True  # the API's own Kafka consumer (off in tests without Kafka)
+
     # Services
     api_port: int = 18000
     prefect_port: int = 14200
@@ -46,7 +55,7 @@ class Settings(BaseSettings):
     drift_psi_alert: float = Field(default=0.25, gt=0)
     dq_invalid_rate_alert: float = Field(default=0.05, ge=0, le=1)
 
-    @field_validator("postgres_password")
+    @field_validator("postgres_password", "jwt_secret")
     @classmethod
     def _not_placeholder(cls, v: SecretStr) -> SecretStr:
         if v.get_secret_value() in {"", "CHANGE_ME"}:

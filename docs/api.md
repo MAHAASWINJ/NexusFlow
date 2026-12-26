@@ -3,6 +3,15 @@
 `python -m nexusflow.stack up app` starts the FastAPI service on http://127.0.0.1:18000. It also
 serves the built dashboard (`frontend/dist`) from `/`; interactive API docs are at `/docs`.
 
+## Authentication
+
+Every `/api` endpoint and the `/ws/live` WebSocket require a bearer token from
+`POST /api/v1/auth/login` (`{"username", "password"}` → `access_token`, 30 minutes). Required
+permission per endpoint: **read** for analytics, monitoring, models, realtime and services;
+**predict** for `/predict/*`; **operate** for running data-quality and drift checks and acknowledging
+alerts; **admin** for promoting models, user management (`/auth/users`) and the audit log
+(`/auth/audit`). `/health` is public. Details: [security.md](security.md).
+
 ## Endpoints
 
 | Area | Method and path | Source |

@@ -73,6 +73,6 @@ def test_committed_files_follows_the_spark_commit_log(tmp_path):
 
 
 def test_missing_tables_read_as_empty(tmp_path):
-    settings = Settings(postgres_password="x", NEXUSFLOW_DATA_DIR=tmp_path)  # type: ignore[arg-type]
+    settings = Settings(postgres_password="x", jwt_secret="test-secret", NEXUSFLOW_DATA_DIR=tmp_path)  # type: ignore[arg-type]
     assert read_table("silver", "events", settings=settings).num_rows == 0
     assert read_directory("gold", "daily_revenue", settings=settings).num_rows == 0

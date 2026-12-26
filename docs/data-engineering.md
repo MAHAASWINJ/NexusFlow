@@ -145,7 +145,7 @@ recomputable from Silver, and Airflow retries the task (Phase 4).
 | Test | Result |
 |---|---|
 | Full-lake reconciliation after an **unplanned** Docker crash during streaming | 34,859 Kafka records = 34,859 Bronze rows (no duplicate offsets); Silver = 33,701 unique valid events exactly; quarantine = 490 invalid records exactly |
-| `test_streaming_recovery.py`: SIGKILL of the Spark container mid-batch during a 12,000-event burst with faults | passed: every record exactly once in Bronze, Silver and quarantine; recovered in 129 s |
+| `test_streaming_recovery.py`: SIGKILL of the Spark container mid-batch during a 12,000-event burst with faults | passed: no record lost or duplicated in the committed Bronze, Silver and Quarantine output (read through Spark's commit log); recovered in 129 s |
 | `test_bronze_replay.py` | one day of Bronze republished byte-for-byte; live-topic replay refused without the flag |
 | Unit tests for the Spark transform | one output row per input, reasons and raw payload kept, v2 normalized |
 | First load of 19,898 records | Bronze, Silver (19,246), quarantine (290) and duplicates (362) reconcile exactly |

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { token } from "./auth";
 
 export interface LiveEvent {
   event_id: string;
@@ -53,7 +54,8 @@ export function useLive() {
     const connect = () => {
       setStatus("connecting");
       const proto = location.protocol === "https:" ? "wss" : "ws";
-      ws = new WebSocket(`${proto}://${location.host}/ws/live`);
+      // Browsers cannot send headers on WebSockets, so the token travels as a query parameter.
+      ws = new WebSocket(`${proto}://${location.host}/ws/live?token=${encodeURIComponent(token() ?? "")}`);
       ws.onopen = () => {
         setStatus("open");
         retry.current = 1000;

@@ -21,13 +21,22 @@ from typing import Any
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-import httpx  # noqa: E402
 import psycopg  # noqa: E402
 
+from nexusflow.api.client import api_client  # noqa: E402
 from nexusflow.config import get_settings  # noqa: E402
 
 S = get_settings()
 API = f"http://127.0.0.1:{S.api_port}"
+_client = None
+
+
+def client():
+    """Authenticated client (service token); created lazily so a missing secret fails at use."""
+    global _client
+    if _client is None:
+        _client = api_client()
+    return _client
 results: list[dict[str, Any]] = []
 
 
@@ -174,14 +183,14 @@ def main() -> int:
         if not port_open(S.api_port):
             stack("up", "api")
         time.sleep(2)
-        health = httpx.get(f"{API}/health", timeout=30).json()
-        cust = httpx.get(f"{API}/api/v1/analytics/customers?limit=1", timeout=30).json()[0]
-        fraud = httpx.post(f"{API}/api/v1/predict/fraud", timeout=30, json={
+        health = client().get("/health", timeout=30).json()
+        cust = client().get("/api/v1/analytics/customers?limit=1", timeout=30).json()[0]
+        fraud = client().post("/api/v1/predict/fraud", timeout=30, json={
             "customer_id": cust["customer_id"], "amount_usd": 2400,
             "country": "IN" if cust["home_country"] != "IN" else "US",
             "device_type": "tablet", "payment_method": "bank_transfer", "failed_attempts_this_order": 3,
             "session_views": 1, "session_seconds_to_payment": 40}).json()
-        purchase = httpx.get(f"{API}/api/v1/predict/purchase/{cust['customer_id']}", timeout=30).json()
+        purchase = client().get(f"/api/v1/predict/purchase/{cust['customer_id']}", timeout=30).json()
         if "score" not in fraud or "probability_purchase_7d" not in purchase:
             raise AssertionError({"fraud": fraud, "purchase": purchase})
         return {"health": health["status"],
@@ -190,9 +199,9 @@ def main() -> int:
 
     @step(10, "Monitoring: drift reports, live scoring, alerts")
     def monitoring() -> dict:
-        drift = httpx.post(f"{API}/api/v1/monitoring/drift/run", timeout=300).json()
-        live = httpx.get(f"{API}/api/v1/realtime", timeout=30).json()
-        alerts = httpx.get(f"{API}/api/v1/monitoring/alerts", timeout=30).json()
+        drift = client().post("/api/v1/monitoring/drift/run", timeout=300).json()
+        live = client().get("/api/v1/realtime", timeout=30).json()
+        alerts = client().get("/api/v1/monitoring/alerts", timeout=30).json()
         return {"drift": [(d["model_name"], d["kind"], d["status"]) for d in drift],
                 "live_feed_connected": live["connected"],
                 "payments_scored_live": live["totals"].get("payments_scored", 0),
@@ -200,9 +209,9 @@ def main() -> int:
 
     @step(11, "Dashboard served with live data")
     def dashboard() -> dict:
-        html = httpx.get(f"{API}/", timeout=30)
+        html = client().get("/", timeout=30)
         pages = ["/", "/live", "/fraud", "/models", "/drift", "/pipeline"]
-        codes = {p: httpx.get(f"{API}{p}", timeout=30).status_code for p in pages}
+        codes = {p: client().get(f"{p}", timeout=30).status_code for p in pages}
         if html.status_code != 200 or "<div id=\"root\">" not in html.text or any(c != 200 for c in codes.values()):
             raise AssertionError(codes)
         recent = sql("SELECT count(*) FROM monitoring.predictions WHERE predicted_at > %s",

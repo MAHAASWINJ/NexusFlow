@@ -86,6 +86,6 @@ used, as a real client would.
 | dbt build on 250,000 events (21 models, 59 tests) | 28.5 s |
 | Feast materialization | 17 s |
 | Training both models (5 candidates) | 111 s |
-| Spark hard-kill recovery (12,000-event burst) | 143 s, every record exactly once |
+| Spark hard-kill recovery (12,000-event burst) | 143 s, no record lost or duplicated in the committed output |
 | Failure scenarios | 4/4 pass; see `docs/reliability.md` |
 | Memory with everything running (from `stack status`) | Kafka ~200–350 MB, Spark streaming ~0.75–1.3 GB, API ~0.3 GB, Prefect + flows ~0.3 GB, PostgreSQL ~0.1 GB |

@@ -24,6 +24,7 @@ sys.path.insert(0, str(ROOT))
 
 import httpx  # noqa: E402
 
+from nexusflow.api.client import api_client  # noqa: E402
 from nexusflow.config import get_settings  # noqa: E402
 
 S = get_settings()
@@ -35,8 +36,14 @@ def stack(*args: str) -> None:
                    stdout=subprocess.DEVNULL)
 
 
+def client() -> httpx.Client:
+    """Fresh authenticated client per call: scenarios restart the API, which drops pooled connections."""
+    return api_client(timeout=60)
+
+
 def get(path: str, timeout: float = 30) -> httpx.Response:
-    return httpx.get(API + path, timeout=timeout)
+    with client() as c:
+        return c.get(path, timeout=timeout)
 
 
 def wait_until(check: Callable[[], bool], timeout: float, every: float = 2.0) -> float:
@@ -80,7 +87,7 @@ def postgres_down() -> dict[str, Any]:
     recovered = wait_until(lambda: get("/api/v1/analytics/overview").status_code == 200, 120)
     # Predictions use other connections (Feast online store, MLflow registry): they must recover too.
     body = {"customer_id": "C000042", "amount_usd": 120}
-    predictions = wait_until(lambda: httpx.post(f"{API}/api/v1/predict/fraud", json=body, timeout=60).status_code
+    predictions = wait_until(lambda: client().post("/api/v1/predict/fraud", json=body, timeout=60).status_code
                              == 200, 120)
 
     publish(300, int(time.time()) % 1_000_000)  # Spark only reports progress when a micro-batch runs
@@ -163,12 +170,12 @@ def model_unavailable() -> dict[str, Any]:
     try:
         stack("down", "api")
         stack("up", "api")  # fresh process: nothing cached
-        r = httpx.post(f"{API}/api/v1/predict/fraud", json=body, timeout=60)
+        r = client().post("/api/v1/predict/fraud", json=body, timeout=60)
         other = get("/api/v1/analytics/overview").status_code
         assert r.status_code == 503 and other == 200, (r.status_code, r.text, other)
     finally:
         shutil.move(hidden, model_dir)
-    recovered = wait_until(lambda: httpx.post(f"{API}/api/v1/predict/fraud", json=body, timeout=60).status_code == 200,
+    recovered = wait_until(lambda: client().post("/api/v1/predict/fraud", json=body, timeout=60).status_code == 200,
                            120)
     return {"predict_status_while_missing": r.status_code, "detail": r.json()["detail"][:200],
             "analytics_status_meanwhile": other, "recovered_after_s": recovered, "champion_version": mv.version}

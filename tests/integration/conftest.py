@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -10,6 +11,10 @@ from confluent_kafka import Consumer, TopicPartition
 from confluent_kafka.admin import AdminClient, NewTopic
 
 from nexusflow.config import get_settings
+
+# Prefect reads its API URL once, when first imported; set it before any test imports Prefect so flows run
+# against the platform's Prefect server instead of starting a temporary one.
+os.environ.setdefault("PREFECT_API_URL", f"http://127.0.0.1:{get_settings().prefect_port}/api")
 
 # Fixed topics, created once and never deleted: on Windows, deleting a topic while the broker runs
 # makes Kafka fail its whole log directory (it cannot rename memory-mapped files; see the runbook).
@@ -90,12 +95,24 @@ def _test_topics(kafka_bootstrap) -> dict[str, int]:
     return {n: len(meta[n].partitions) for n in TEST_TOPICS.values()}
 
 
+def _end_offset(consumer: Consumer, topic: str, partition: int, timeout_s: float = 30) -> int:
+    """End offset, retried while a freshly created partition is still electing its leader."""
+    from confluent_kafka import KafkaException
+    deadline = time.monotonic() + timeout_s
+    while True:
+        try:
+            return consumer.get_watermark_offsets(TopicPartition(topic, partition), timeout=10)[1]
+        except KafkaException:
+            if time.monotonic() > deadline:
+                raise
+            time.sleep(1)
+
+
 @pytest.fixture
 def kafka_topics(kafka_bootstrap, _test_topics) -> KafkaTopics:
     c = Consumer({"bootstrap.servers": kafka_bootstrap, "group.id": "it-offsets"})
     try:
-        start = {(t, p): c.get_watermark_offsets(TopicPartition(t, p), timeout=10)[1]
-                 for t, n in _test_topics.items() for p in range(n)}
+        start = {(t, p): _end_offset(c, t, p) for t, n in _test_topics.items() for p in range(n)}
     finally:
         c.close()
     return KafkaTopics(kafka_bootstrap, start=start, **TEST_TOPICS)

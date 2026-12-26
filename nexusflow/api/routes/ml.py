@@ -3,12 +3,15 @@ from __future__ import annotations
 
 from typing import Any
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Path, Query
 from mlflow.exceptions import MlflowException
 from pydantic import BaseModel
 
 from nexusflow.api import db
 from nexusflow.api.scoring import TransactionIn, score_customer, score_latest_snapshot, score_transaction
+from nexusflow.api.security import require
+
+CUSTOMER_ID = r"^C\d{6}$"
 
 router = APIRouter(prefix="/api/v1", tags=["ml"])
 
@@ -23,7 +26,7 @@ def _no_model(exc: Exception) -> HTTPException:
 SCORING_ERRORS = (LookupError, OSError, MlflowException)
 
 
-@router.post("/predict/fraud")
+@router.post("/predict/fraud", dependencies=[Depends(require("predict"))])
 def predict_fraud(tx: TransactionIn) -> dict[str, Any]:
     try:
         return score_transaction(tx)
@@ -31,15 +34,15 @@ def predict_fraud(tx: TransactionIn) -> dict[str, Any]:
         raise _no_model(exc) from exc
 
 
-@router.get("/predict/purchase/{customer_id}")
-def predict_purchase(customer_id: str) -> dict[str, Any]:
+@router.get("/predict/purchase/{customer_id}", dependencies=[Depends(require("predict"))])
+def predict_purchase(customer_id: str = Path(pattern=CUSTOMER_ID)) -> dict[str, Any]:
     try:
         return score_customer(customer_id)
     except SCORING_ERRORS as exc:
         raise _no_model(exc) from exc
 
 
-@router.get("/predict/purchase")
+@router.get("/predict/purchase", dependencies=[Depends(require("predict"))])
 def top_purchase_propensity(limit: int = Query(50, ge=1, le=500)) -> list[dict[str, Any]]:
     try:
         return score_latest_snapshot(limit)
@@ -47,7 +50,7 @@ def top_purchase_propensity(limit: int = Query(50, ge=1, le=500)) -> list[dict[s
         raise _no_model(exc) from exc
 
 
-@router.get("/predictions/recent")
+@router.get("/predictions/recent", dependencies=[Depends(require("read"))])
 def recent_predictions(model: str = Query("fraud-detector"), limit: int = Query(50, ge=1, le=500)) -> list[dict]:
     if not db.table_exists("monitoring.predictions"):
         return []
@@ -58,7 +61,7 @@ def recent_predictions(model: str = Query("fraud-detector"), limit: int = Query(
                    "WHERE p.model_name = %s ORDER BY p.predicted_at DESC LIMIT %s", (model, limit))
 
 
-@router.get("/predictions/stats")
+@router.get("/predictions/stats", dependencies=[Depends(require("read"))])
 def prediction_stats(hours: int = Query(24, ge=1, le=720)) -> list[dict]:
     if not db.table_exists("monitoring.predictions"):
         return []
@@ -71,7 +74,7 @@ def prediction_stats(hours: int = Query(24, ge=1, le=720)) -> list[dict]:
                    "GROUP BY model_name, model_version ORDER BY model_name", (hours,))
 
 
-@router.get("/models")
+@router.get("/models", dependencies=[Depends(require("read"))])
 def models() -> list[dict[str, Any]]:
     from nexusflow.monitoring.registry import list_models
     return list_models()
@@ -81,7 +84,7 @@ class PromoteIn(BaseModel):
     version: str
 
 
-@router.post("/models/{name}/promote")
+@router.post("/models/{name}/promote", dependencies=[Depends(require("admin"))])
 def promote(name: str, body: PromoteIn) -> dict[str, Any]:
     from nexusflow.ml.common import promote as do_promote
     try:

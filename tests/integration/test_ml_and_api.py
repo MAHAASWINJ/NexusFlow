@@ -56,22 +56,22 @@ def test_historical_features_are_point_in_time():
 
 @needs_api
 def test_health_and_analytics_endpoints():
-    import httpx
-    base = f"http://127.0.0.1:{get_settings().api_port}"
-    assert httpx.get(f"{base}/health", timeout=10).json()["checks"]["postgres"] == "ok"
+    from nexusflow.api.client import api_client
+    client = api_client()
+    assert client.get("/health", timeout=10).json()["checks"]["postgres"] == "ok"
     for path in ("/api/v1/analytics/overview", "/api/v1/analytics/revenue?days=7", "/api/v1/analytics/funnel",
                  "/api/v1/monitoring/data-quality", "/api/v1/monitoring/streaming", "/api/v1/realtime"):
-        r = httpx.get(base + path, timeout=30)
+        r = client.get(path, timeout=30)
         assert r.status_code == 200, (path, r.text[:200])
 
 
 @needs_api
 @needs_models
 def test_fraud_scoring_flags_an_account_takeover_pattern():
-    import httpx
-    base = f"http://127.0.0.1:{get_settings().api_port}"
+    from nexusflow.api.client import api_client
+    client = api_client()
     # A long-standing customer's profile, then a payment that breaks every habit of that profile.
-    profile = httpx.get(f"{base}/api/v1/analytics/customers?limit=1", timeout=30).json()[0]
+    profile = client.get("/api/v1/analytics/customers?limit=1", timeout=30).json()[0]
     usual = {"customer_id": profile["customer_id"], "amount_usd": 60.0, "country": profile["home_country"],
              "device_type": profile["usual_device"], "payment_method": "card", "event_hour": 14,
              "failed_attempts_this_order": 0, "session_views": 6, "session_cart_additions": 2,
@@ -79,22 +79,22 @@ def test_fraud_scoring_flags_an_account_takeover_pattern():
     foreign = "IN" if profile["home_country"] != "IN" else "US"
     takeover = {**usual, "amount_usd": 2500.0, "country": foreign, "failed_attempts_this_order": 3,
                 "payment_method": "bank_transfer", "session_views": 1, "session_seconds_to_payment": 45}
-    a = httpx.post(f"{base}/api/v1/predict/fraud", json=usual, timeout=30).json()
-    b = httpx.post(f"{base}/api/v1/predict/fraud", json=takeover, timeout=30).json()
+    a = client.post("/api/v1/predict/fraud", json=usual, timeout=30).json()
+    b = client.post("/api/v1/predict/fraud", json=takeover, timeout=30).json()
     assert b["score"] > a["score"]
     assert b["decision"] == "review" and any("country" in r for r in b["reasons"])
-    assert httpx.post(f"{base}/api/v1/predict/fraud", json={**usual, "amount_usd": -5}, timeout=10).status_code == 422
+    assert client.post("/api/v1/predict/fraud", json={**usual, "amount_usd": -5}, timeout=10).status_code == 422
 
 
 @needs_api
 @needs_models
 def test_purchase_scoring_and_registry():
-    import httpx
-    base = f"http://127.0.0.1:{get_settings().api_port}"
-    top = httpx.get(f"{base}/api/v1/predict/purchase?limit=5", timeout=60).json()
+    from nexusflow.api.client import api_client
+    client = api_client()
+    top = client.get("/api/v1/predict/purchase?limit=5", timeout=60).json()
     assert top and 0 <= top[0]["probability_purchase_7d"] <= 1
-    one = httpx.get(f"{base}/api/v1/predict/purchase/{top[0]['customer_id']}", timeout=30).json()
+    one = client.get(f"/api/v1/predict/purchase/{top[0]['customer_id']}", timeout=30).json()
     assert 0 <= one["probability_purchase_7d"] <= 1
-    models = {m["name"]: m for m in httpx.get(f"{base}/api/v1/models", timeout=30).json()}
+    models = {m["name"]: m for m in client.get("/api/v1/models", timeout=30).json()}
     assert {"fraud-detector", "purchase-propensity"} <= set(models)
     assert all("champion" in m["aliases"] for m in models.values())

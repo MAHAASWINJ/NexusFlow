@@ -187,3 +187,11 @@ Airflow cannot run natively on Windows, and the platform no longer uses containe
 provides scheduling, retries, timeouts, parameterized backfills, run history and a UI natively, with
 SQLite state under `data/prefect`. Details and the Airflow-to-Prefect mapping are in
 `docs/warehouse-and-orchestration.md`.
+
+## D16. API security without new dependencies
+
+JWT via PyJWT (already a transitive dependency), scrypt from the standard library for passwords, and an
+in-process sliding-window rate limiter. Libraries such as passlib or slowapi were not added: the
+standard library covers the need, and fewer dependencies means fewer vulnerabilities to track. Internal
+automation authenticates with short-lived service tokens minted from the same secret, so scripts and
+tests did not need user accounts. Details: `docs/security.md`.

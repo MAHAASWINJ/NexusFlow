@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Play } from "lucide-react";
 import { api, ApiError, useApi } from "../lib/api";
+import { can, useAuth } from "../lib/auth";
 import { fmt } from "../lib/format";
 import { BarSeriesChart } from "../components/charts";
 import { Async, Card, DataTable, ErrorState, FRAUD_RED, PageHeader, SERIES, StatusBadge, Updated } from "../components/ui";
@@ -15,6 +16,8 @@ interface RegisteredModel { name: string; aliases: Record<string, string>; versi
 
 export function Models() {
   const m = useApi<RegisteredModel[]>("/api/v1/models", 30000);
+  const { session } = useAuth();
+  const isAdmin = can(session, "admin");
   const [msg, setMsg] = useState<{ ok: boolean; text: string }>();
 
   const promote = async (name: string, version: string) => {
@@ -51,7 +54,7 @@ export function Models() {
                   { key: "f1", label: "F1", align: "right", render: (r) => fmt.num((r.metrics as Record<string, number>).f1, 3) },
                   { key: "created_at", label: "Registered", render: (r) => fmt.datetime(new Date(Number(r.created_at)).toISOString()) },
                   { key: "promotion", label: "Promotion decision", render: (r) => <span className="text-xs text-text-muted">{(r.promotion as ModelVersion["promotion"]).reason ?? "—"}</span> },
-                  { key: "action", label: "", render: (r) => (r.aliases as string[]).includes("champion") ? null : (
+                  { key: "action", label: "", render: (r) => !isAdmin || (r.aliases as string[]).includes("champion") ? null : (
                     <button onClick={() => promote(rm.name, String(r.version))}
                       className="rounded-md border border-brand/50 px-2 py-0.5 text-xs text-brand hover:bg-brand-soft">Promote</button>) },
                 ]} />
@@ -114,6 +117,7 @@ interface DriftData { latest: Row[]; history: Row[]; thresholds: { psi_warn: num
 
 export function Drift() {
   const d = useApi<DriftData>("/api/v1/monitoring/drift", 60000);
+  const canOperate = can(useAuth().session, "operate");
   const [running, setRunning] = useState(false);
   const [err, setErr] = useState<string>();
   const run = async () => {
@@ -131,9 +135,9 @@ export function Drift() {
   return (
     <>
       <PageHeader title="Drift" subtitle="PSI per feature against the champion's training reference (plus a KS test for numeric features), and PSI of the prediction distribution. Data drift, prediction drift and performance are reported separately.">
-        <button onClick={run} disabled={running} className="inline-flex items-center gap-1 rounded-md bg-brand-strong px-3 py-1 text-sm font-medium text-black hover:bg-brand disabled:opacity-60">
+        {canOperate && <button onClick={run} disabled={running} className="inline-flex items-center gap-1 rounded-md bg-brand-strong px-3 py-1 text-sm font-medium text-black hover:bg-brand disabled:opacity-60">
           <Play size={14} aria-hidden /> {running ? "Running…" : "Run drift check"}
-        </button>
+        </button>}
       </PageHeader>
       {err && <ErrorState message={err} />}
       <Async state={d} isEmpty={(x) => !x.latest.length} emptyHint="Run a drift check (needs registered champion models).">

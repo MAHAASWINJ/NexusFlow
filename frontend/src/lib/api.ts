@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { clearSession, EXPIRED_EVENT, token } from "./auth";
 
 export class ApiError extends Error {
   constructor(public status: number, message: string) {
@@ -9,9 +10,15 @@ export class ApiError extends Error {
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   let res: Response;
   try {
-    res = await fetch(path, { ...init, headers: { "Content-Type": "application/json", ...(init?.headers ?? {}) } });
+    const auth: Record<string, string> = token() ? { Authorization: `Bearer ${token()}` } : {};
+    res = await fetch(path, { ...init, headers: { "Content-Type": "application/json", ...auth, ...(init?.headers ?? {}) } });
   } catch {
     throw new ApiError(0, "Cannot reach the NexusFlow API. Is it running? (python -m nexusflow.stack up app)");
+  }
+  if (res.status === 401) {
+    // Expired or revoked token: drop the session and send the user back to the sign-in screen.
+    clearSession();
+    window.dispatchEvent(new Event(EXPIRED_EVENT));
   }
   if (!res.ok) {
     let detail = res.statusText;

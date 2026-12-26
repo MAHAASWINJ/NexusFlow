@@ -205,15 +205,16 @@ def bench_api(requests: int, concurrency: int) -> None:
     import threading
 
     import httpx
-    api = f"http://127.0.0.1:{S.api_port}"
-    custs = [c["customer_id"] for c in httpx.get(f"{api}/api/v1/analytics/customers?limit=300", timeout=60).json()]
+
+    from nexusflow.api.client import api_client
+    custs = [c["customer_id"] for c in api_client().get("/api/v1/analytics/customers?limit=300").json()]
     local = threading.local()
 
     def client() -> httpx.Client:
         # One persistent client per thread, as a real caller would keep. Creating a client per request
         # costs about 330 ms on this machine and would dominate every measurement.
         if not hasattr(local, "c"):
-            local.c = httpx.Client(base_url=api, timeout=60)
+            local.c = api_client()
         return local.c
 
     def fraud(i: int) -> float:

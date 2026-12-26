@@ -33,7 +33,7 @@ Python validation in every Silver and Quarantine micro-batch.
 | **Kafka down while producing** | the live feed marks itself disconnected; records produced during the outage are buffered by the idempotent producer and delivered when the broker returns; the Spark job is restarted by its supervisor and catches up from its checkpoint | disconnect seen in 0.3 s; 2,960 records sent during the outage, 0 undelivered; reconnected 0.3 s after restart; Spark caught up in 61 s |
 | **Champion model unloadable** (its artifact removed, API restarted) | `/predict/fraud` returns `503 model unavailable: …` while analytics keep working; once the artifact is back the next request loads it | recovered 4.8 s after the artifact returned |
 | **Bad-data surge** (40 % missing fields, 10 % invalid timestamps) | records quarantined with reasons; the 1-hour invalid-rate check fails and raises an alert, so the warehouse pipeline stops before dbt | 1,878 records quarantined within 94 s; invalid rate 31.3 % in the last hour (fail) vs 3.0 % over 24 h (warn) |
-| **Spark hard kill mid-batch** (`tests/integration/test_streaming_recovery.py`) | supervisor restarts the job from its checkpoints | every record exactly once in Bronze, Silver and Quarantine; recovered in 143 s |
+| **Spark hard kill mid-batch** (`tests/integration/test_streaming_recovery.py`) | supervisor restarts the job from its checkpoints | no record lost or duplicated in the committed Bronze, Silver and Quarantine output (read through Spark's commit log); recovered in 143 s |
 
 ## 3. Defects these tests found (all fixed)
 

@@ -3,6 +3,7 @@
     python -m nexusflow.stack up app      (or: uvicorn nexusflow.api.main:app --port 18000)
 
 Interactive docs at /docs. The built dashboard (frontend/dist) is served from / when present.
+Every /api route requires a bearer token (see nexusflow.api.security); /health stays public for probes.
 """
 from __future__ import annotations
 
@@ -13,7 +14,7 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 import psycopg
-from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
@@ -21,7 +22,8 @@ from psycopg_pool import PoolTimeout
 
 from nexusflow.api import db
 from nexusflow.api.live import feed
-from nexusflow.api.routes import analytics, ml, monitoring
+from nexusflow.api.routes import analytics, auth, ml, monitoring
+from nexusflow.api.security import audit, decode_token, limiter, rate_limit_key, require
 from nexusflow.config import ROOT, get_settings
 
 log = logging.getLogger("nexusflow.api")
@@ -32,12 +34,15 @@ DIST = ROOT / "frontend" / "dist"
 async def lifespan(app: FastAPI):
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     try:
-        with db.pool().connection() as conn:  # monitoring tables used by predictions and alerts
+        with db.pool().connection() as conn:  # monitoring, audit and user tables
+            from nexusflow.api.security import ensure_schema as ensure_auth_schema
             from nexusflow.monitoring.drift import ensure_schema
             ensure_schema(conn)
+            ensure_auth_schema(conn)
     except (psycopg.OperationalError, PoolTimeout) as exc:  # start anyway; /health reports it
         log.warning("database unavailable at startup: %s", exc)
-    feed.start()
+    if get_settings().live_feed_enabled:
+        feed.start()
     yield
     feed.stop()
     db.pool().close()
@@ -45,8 +50,35 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="NexusFlow API", version="1.0.0", lifespan=lifespan,
               description="Real-time e-commerce analytics, ML predictions and platform monitoring.")
-app.add_middleware(CORSMiddleware, allow_origins=["http://127.0.0.1:15173", "http://localhost:15173"],
-                   allow_methods=["*"], allow_headers=["*"])
+app.add_middleware(CORSMiddleware, allow_origins=get_settings().cors_origins, allow_credentials=False,
+                   allow_methods=["GET", "POST"], allow_headers=["Authorization", "Content-Type"])
+
+STATE_CHANGING = {"POST", "PUT", "PATCH", "DELETE"}
+NOT_AUDITED = ("/api/v1/auth/login", "/api/v1/predict/")  # login audits itself; predictions are logged elsewhere
+CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+       "connect-src 'self' ws: wss:; frame-ancestors 'none'; base-uri 'self'")
+
+
+@app.middleware("http")
+async def guard(request: Request, call_next):
+    """Rate limiting, security headers and audit logging of state-changing requests."""
+    path = request.url.path
+    if path.startswith("/api/"):
+        key, limit = rate_limit_key(request)
+        retry = limiter.check(key, limit)
+        if retry is not None:
+            audit(None, "rate_limited", request, 429, {"bucket": key.split(":")[0]})
+            return JSONResponse(status_code=429, content={"detail": "rate limit exceeded"},
+                                headers={"Retry-After": str(int(retry) + 1)})
+    response = await call_next(request)
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "DENY"
+    response.headers["Referrer-Policy"] = "no-referrer"
+    if not path.startswith(("/docs", "/redoc", "/openapi.json")):  # Swagger UI loads its assets from a CDN
+        response.headers["Content-Security-Policy"] = CSP
+    if request.method in STATE_CHANGING and path.startswith("/api/") and not path.startswith(NOT_AUDITED):
+        audit(getattr(request.state, "principal", None), "request", request, response.status_code)
+    return response
 
 
 @app.exception_handler(psycopg.OperationalError)
@@ -57,6 +89,7 @@ async def database_unavailable(request: Request, exc: Exception) -> JSONResponse
     return JSONResponse(status_code=503, content={"detail": "warehouse database unavailable; retry shortly"})
 
 
+app.include_router(auth.router)
 app.include_router(analytics.router)
 app.include_router(ml.router)
 app.include_router(monitoring.router)
@@ -84,7 +117,7 @@ def health() -> dict[str, Any]:
     return {"status": status, "checks": checks}
 
 
-@app.get("/api/v1/system/services", tags=["system"])
+@app.get("/api/v1/system/services", tags=["system"], dependencies=[Depends(require("read"))])
 def services() -> list[dict[str, Any]]:
     from nexusflow.stack import SERVICES
     s = get_settings()
@@ -101,14 +134,23 @@ def services() -> list[dict[str, Any]]:
     return out
 
 
-@app.get("/api/v1/realtime", tags=["realtime"])
+@app.get("/api/v1/realtime", tags=["realtime"], dependencies=[Depends(require("read"))])
 def realtime() -> dict[str, Any]:
     return feed.snapshot()
 
 
 @app.websocket("/ws/live")
 async def live(ws: WebSocket) -> None:
-    """Pushes the live snapshot every 2 seconds."""
+    """Pushes the live snapshot every 2 seconds. Browsers cannot set headers on WebSockets, so the token
+    comes as the ``token`` query parameter."""
+    try:
+        principal = decode_token(ws.query_params.get("token", ""))
+    except HTTPException:
+        await ws.close(code=4401, reason="authentication required")
+        return
+    if not principal.can("read"):
+        await ws.close(code=4403, reason="forbidden")
+        return
     await ws.accept()
     try:
         while True:

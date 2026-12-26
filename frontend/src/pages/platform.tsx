@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { Check, Play } from "lucide-react";
 import { api, ApiError, useApi } from "../lib/api";
+import { can, useAuth } from "../lib/auth";
 import { useLive } from "../lib/live";
 import { fmt } from "../lib/format";
 import { BarSeriesChart, LineSeriesChart } from "../components/charts";
@@ -132,6 +133,7 @@ interface DQ { latest: Row[]; runs: Row[]; daily: Row[] }
 
 export function DataQuality() {
   const dq = useApi<DQ>("/api/v1/monitoring/data-quality", 30000);
+  const canOperate = can(useAuth().session, "operate");
   const [running, setRunning] = useState(false);
   const [err, setErr] = useState<string>();
   const run = async () => {
@@ -148,9 +150,9 @@ export function DataQuality() {
   return (
     <>
       <PageHeader title="Data quality" subtitle="Checks on the warehouse (freshness, invalid-record rate, required fields, payment integrity, lateness, volume). A failed check stops the warehouse pipeline before dbt.">
-        <button onClick={run} disabled={running} className="inline-flex items-center gap-1 rounded-md bg-brand-strong px-3 py-1 text-sm font-medium text-black hover:bg-brand disabled:opacity-60">
+        {canOperate && <button onClick={run} disabled={running} className="inline-flex items-center gap-1 rounded-md bg-brand-strong px-3 py-1 text-sm font-medium text-black hover:bg-brand disabled:opacity-60">
           <Play size={14} aria-hidden /> {running ? "Running…" : "Run checks"}
-        </button>
+        </button>}
       </PageHeader>
       {err && <ErrorState message={err} />}
       <Async state={dq} isEmpty={(d) => !d.latest.length} emptyHint="Run the checks once to see results.">
@@ -225,6 +227,7 @@ export function Quarantine() {
 export function Alerts() {
   const [all, setAll] = useState(false);
   const a = useApi<Row[]>(`/api/v1/monitoring/alerts?include_acknowledged=${all}&limit=200`, 15000);
+  const canOperate = can(useAuth().session, "operate");
   const ack = async (id: unknown) => {
     await api.post(`/api/v1/monitoring/alerts/${id}/ack`);
     a.reload();
@@ -242,7 +245,7 @@ export function Alerts() {
             { key: "created_at", label: "Raised", render: (r) => fmt.datetime(r.created_at) },
             { key: "severity", label: "Severity", render: (r) => <StatusBadge status={String(r.severity)} /> },
             { key: "source", label: "Source" }, { key: "title", label: "Alert" },
-            { key: "ack", label: "", render: (r) => r.acknowledged_at ? <span className="text-xs text-text-faint">acknowledged</span> : (
+            { key: "ack", label: "", render: (r) => r.acknowledged_at ? <span className="text-xs text-text-faint">acknowledged</span> : !canOperate ? null : (
               <button onClick={() => ack(r.id)} className="inline-flex items-center gap-1 rounded-md border border-ink-line px-2 py-0.5 text-xs hover:bg-ink-3">
                 <Check size={12} aria-hidden /> Acknowledge
               </button>) },

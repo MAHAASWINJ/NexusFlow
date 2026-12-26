@@ -4,12 +4,13 @@ from __future__ import annotations
 from typing import Any
 
 import httpx
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query
 
 from nexusflow.api import db
+from nexusflow.api.security import require
 from nexusflow.config import get_settings
 
-router = APIRouter(prefix="/api/v1/monitoring", tags=["monitoring"])
+router = APIRouter(prefix="/api/v1/monitoring", tags=["monitoring"], dependencies=[Depends(require("read"))])
 
 
 @router.get("/data-quality")
@@ -25,7 +26,7 @@ def data_quality(history: int = Query(20, ge=1, le=500)) -> dict[str, Any]:
     return {"latest": latest, "runs": runs, "daily": daily}
 
 
-@router.post("/data-quality/run")
+@router.post("/data-quality/run", dependencies=[Depends(require("operate"))])
 def run_data_quality() -> list[dict[str, Any]]:
     from nexusflow.quality import run
     return [r.__dict__ for r in run(run_id="api")]
@@ -57,7 +58,7 @@ def drift(limit: int = Query(30, ge=1, le=500)) -> dict[str, Any]:
             "thresholds": {"psi_warn": get_settings().drift_psi_warn, "psi_alert": get_settings().drift_psi_alert}}
 
 
-@router.post("/drift/run")
+@router.post("/drift/run", dependencies=[Depends(require("operate"))])
 def run_drift() -> list[dict[str, Any]]:
     from nexusflow.monitoring.drift import run
     return [r.__dict__ for r in run()]
@@ -71,7 +72,7 @@ def alerts(include_acknowledged: bool = False, limit: int = Query(100, ge=1, le=
     return db.rows(f"SELECT * FROM monitoring.alerts {cond} ORDER BY created_at DESC LIMIT %s", (limit,))
 
 
-@router.post("/alerts/{alert_id}/ack")
+@router.post("/alerts/{alert_id}/ack", dependencies=[Depends(require("operate"))])
 def acknowledge(alert_id: int) -> dict[str, Any]:
     if not db.execute("UPDATE monitoring.alerts SET acknowledged_at = now() WHERE id = %s "
                       "AND acknowledged_at IS NULL", (alert_id,)):

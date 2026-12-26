@@ -8,7 +8,7 @@ from nexusflow.config import Settings
 from nexusflow.ml.common import reference_stats
 from nexusflow.monitoring.drift import data_drift, prediction_drift, psi_categorical, psi_numeric
 
-SETTINGS = Settings(postgres_password="x")  # type: ignore[arg-type]
+SETTINGS = Settings(postgres_password="x", jwt_secret="test-secret")  # type: ignore[arg-type]
 rng = np.random.default_rng(7)
 
 

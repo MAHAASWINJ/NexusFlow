@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { ShieldAlert, ShieldCheck } from "lucide-react";
 import { api, ApiError, useApi } from "../lib/api";
+import { can, useAuth } from "../lib/auth";
 import { useLive } from "../lib/live";
 import { fmt } from "../lib/format";
 import { BarSeriesChart, LineSeriesChart } from "../components/charts";
@@ -102,6 +103,7 @@ export function FraudScoring() {
   const [result, setResult] = useState<ScoreResult>();
   const [error, setError] = useState<string>();
   const [busy, setBusy] = useState(false);
+  const canPredict = can(useAuth().session, "predict");
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -139,8 +141,9 @@ export function FraudScoring() {
                 )}
               </label>
             ))}
-            <button disabled={busy} className="rounded-md bg-brand-strong px-4 py-2 text-sm font-medium text-black hover:bg-brand disabled:opacity-60 sm:col-span-2">
-              {busy ? "Scoring…" : "Score payment"}
+            <button disabled={busy || !canPredict} title={canPredict ? undefined : "Your role cannot run predictions"}
+              className="rounded-md bg-brand-strong px-4 py-2 text-sm font-medium text-black hover:bg-brand disabled:opacity-60 sm:col-span-2">
+              {busy ? "Scoring…" : canPredict ? "Score payment" : "Viewers cannot run predictions"}
             </button>
           </form>
         </Card>
