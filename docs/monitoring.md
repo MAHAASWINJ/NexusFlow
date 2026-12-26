@@ -46,3 +46,13 @@ away.
 
 See `docs/warehouse-and-orchestration.md` §4. Data-quality checks run in the warehouse pipeline (as a
 gate) and every 30 minutes in the monitoring flow.
+
+## A second true positive: training data generated differently from live traffic
+
+With live traffic flowing, the fraud model's `session_seconds_to_payment` drifted hard (training mean
+about 6,900 s, live about 390 s). The training history was a backfill generated at 0.3 events per
+second spread over 200 concurrent sessions, which stretches every simulated session to hours; the
+live generator ran at 2 events per second. The monitor caught a genuine difference between the
+process that produced the training data and the one producing live traffic, which is what it is for.
+Retraining on data produced at the live rate (or making session length independent of the global
+event rate in the generator) would remove it.
