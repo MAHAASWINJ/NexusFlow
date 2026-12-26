@@ -10,7 +10,6 @@ annotated-types==0.8.0
 anyio==4.16.0
 apprise==2.4.0
 asgi-lifespan==2.1.0
-ast_serialize==0.13.1
 asyncpg==0.32.0
 attrs==26.1.0
 babel==2.19.0
@@ -95,7 +94,6 @@ jsonschema-specifications==2025.9.1
 kiwisolver==1.5.1
 lazy-importer==0.1.0
 leather==0.4.1
-librt==0.17.0
 locket==1.0.0
 Mako==1.4.3
 Markdown==3.11.5
@@ -111,8 +109,6 @@ mmh3==5.3.2
 more-itertools==10.8.0
 msgpack==1.2.4
 multidict==7.3.0
-mypy==2.5.0
-mypy_extensions==1.2.0
 narwhals==2.31.0
 networkx==3.7
 numpy==2.5.5
