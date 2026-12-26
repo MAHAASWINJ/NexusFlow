@@ -21,7 +21,10 @@ How they are found:
 - **Node.js:** needed only to build the dashboard. Without it, the API runs without a UI.
 
 Tested platforms:
-- **Windows 10**, natively: day-to-day development.
+- **Windows 10**, natively: day-to-day development. On 2026-12-26, a fresh clone ran
+  `python scripts/quickstart.py --verify` to completion: Kafka downloaded and verified, 204,837 events
+  streamed, 80/80 dbt nodes, both models trained (purchase PR-AUC 0.953, fraud 0.903) and the
+  11-step end-to-end check passed (`pip install` was not repeated in that test).
 - **Ubuntu (GitHub Actions)**: the CI quickstart job runs every step below from a fresh clone.
 - **macOS:** the code paths exist (Homebrew paths, `java_home`), but it has not been run on a Mac.
 

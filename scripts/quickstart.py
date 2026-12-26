@@ -27,9 +27,21 @@ PY = sys.executable
 MIN_DAYS = 12
 
 
+# State of the commands run here stays in data/, like the managed services' (nexusflow.stack.child_env):
+# Prefect's database and temp files would otherwise go to the home directory and the system drive.
+LOCAL_STATE = {
+    "PREFECT_HOME": str(ROOT / "data" / "prefect"),
+    "TMP": str(ROOT / "data" / "tmp"),
+    "TEMP": str(ROOT / "data" / "tmp"),
+    "TMPDIR": str(ROOT / "data" / "tmp"),
+}
+
+
 def run(*cmd: str, cwd: Path = ROOT, env: dict[str, str] | None = None) -> None:
     print(f"\n$ {' '.join(cmd)}", flush=True)
-    subprocess.run(cmd, cwd=cwd, check=True, env={**os.environ, "PYTHONUTF8": "1", **(env or {})})
+    for d in ("prefect", "tmp"):
+        (ROOT / "data" / d).mkdir(parents=True, exist_ok=True)
+    subprocess.run(cmd, cwd=cwd, check=True, env={**os.environ, "PYTHONUTF8": "1", **LOCAL_STATE, **(env or {})})
 
 
 def py(*args: str, env: dict[str, str] | None = None) -> None:
@@ -58,6 +70,25 @@ def prerequisites() -> None:
         pass  # reported above
     if problems:
         sys.exit("prerequisites:\n  - " + "\n  - ".join(problems) + "\nsee docs/LOCAL_SETUP.md")
+
+
+def kafka_records() -> int:
+    """Records currently retained in the ingest topics."""
+    from confluent_kafka import TopicPartition
+
+    from nexusflow.config import get_settings
+    from nexusflow.kafka.clients import Consumer
+
+    c = Consumer({"bootstrap.servers": get_settings().kafka_bootstrap, "group.id": "quickstart-probe"})
+    try:
+        total = 0
+        for t in ("ecommerce.activity", "ecommerce.transactions"):
+            for p in c.list_topics(t, timeout=10).topics[t].partitions:
+                lo, hi = c.get_watermark_offsets(TopicPartition(t, p), timeout=10)
+                total += hi - lo
+        return total
+    finally:
+        c.close()
 
 
 def wait_for_streaming(timeout_s: int = 1800) -> None:
@@ -142,8 +173,13 @@ def main() -> int:
     py("-m", "nexusflow.stack", "init")
     py("-m", "nexusflow.stack", "up", "core", "streaming")
     py("-m", "nexusflow.bootstrap")
-    py("-m", "nexusflow.events.publish", "--mode", "backfill", "--days", str(args.days), "--rate", "0.3",
-       "--seed", str(args.seed))  # fmt: skip
+    published = kafka_records()
+    if published:  # a rerun: publishing again would add a second copy of the history
+        print(f"\nhistory already in Kafka ({published:,} records): not publishing again "
+              "(to start over: stack down, delete data/, rerun)")  # fmt: skip
+    else:
+        py("-m", "nexusflow.events.publish", "--mode", "backfill", "--days", str(args.days), "--rate", "0.3",
+           "--seed", str(args.seed))  # fmt: skip
     wait_for_streaming()
     py("-m", "orchestration.flows", "warehouse_pipeline")
     py("-m", "nexusflow.features.store", "apply")
