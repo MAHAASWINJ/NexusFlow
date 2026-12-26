@@ -26,7 +26,9 @@ WINDOWS = {"sys_platform": "win32", "platform_system": "Windows", "os_name": "nt
 
 
 def main() -> int:
-    target = {**default_environment(), **(WINDOWS if "--win" in sys.argv else LINUX)}
+    base: dict[str, str] = {k: str(v) for k, v in default_environment().items()}
+    target = {**base, **(WINDOWS if "--win" in sys.argv else LINUX)}
+    here = base  # the machine running the check: only its packages are installed and inspectable
     pins: dict[str, str] = {}
     foreign: set[str] = set()
     for line in LOCK.read_text(encoding="utf-8").splitlines():
@@ -36,13 +38,13 @@ def main() -> int:
         req = Requirement(line)
         if req.marker and not req.marker.evaluate(target):
             continue
-        name = canonicalize_name(req.name)
+        name = str(canonicalize_name(req.name))
         pins[name] = str(req.specifier).removeprefix("==")
-        if req.marker and not req.marker.evaluate({**default_environment(), **WINDOWS}):
-            foreign.add(name)  # only installable off Windows: no local metadata to inspect
+        if req.marker and not req.marker.evaluate(here):
+            foreign.add(name)  # not installable on this machine (e.g. uvloop on Windows): no metadata to inspect
     problems: list[str] = []
-    todo = [(name, frozenset()) for name in pins]  # (package, extras requested for it)
-    seen: set[tuple[str, frozenset]] = set()
+    todo: list[tuple[str, frozenset[str]]] = [(name, frozenset()) for name in pins]  # (package, extras)
+    seen: set[tuple[str, frozenset[str]]] = set()
     while todo:
         name, extras = todo.pop()
         if (name, extras) in seen:
@@ -59,7 +61,7 @@ def main() -> int:
             envs = [{**target, "extra": e} for e in extras] or [{**target, "extra": ""}]
             if req.marker and not any(req.marker.evaluate(env) for env in envs):
                 continue
-            dep = canonicalize_name(req.name)
+            dep = str(canonicalize_name(req.name))
             if dep not in pins:
                 problems.append(f"{name} requires {raw!r} but {dep} is not pinned")
             elif not req.specifier.contains(pins[dep], prereleases=True):
