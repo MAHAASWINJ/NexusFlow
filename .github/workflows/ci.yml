@@ -227,6 +227,41 @@ jobs:
         if: always()
         run: docker compose -f deploy/compose/distributed.yml down -v
 
+  terraform:
+    name: Terraform (fmt, validate, tflint, checkov; no deployment)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: "1.17.3"
+          terraform_wrapper: false
+      - run: terraform -chdir=infra/aws fmt -check -recursive -diff
+      - name: Validate dev and prod (no backend, no credentials)
+        run: |
+          for env in dev prod; do
+            terraform -chdir=infra/aws/envs/$env init -backend=false -input=false
+            terraform -chdir=infra/aws/envs/$env validate
+          done
+      - uses: terraform-linters/setup-tflint@v4
+        with:
+          tflint_version: v0.66.0
+      - name: tflint
+        env:
+          GITHUB_TOKEN: ${{ github.token }}   # plugin download rate limit
+        run: |
+          tflint --chdir=infra/aws --config="$PWD/infra/aws/.tflint.hcl" --init
+          for env in dev prod; do
+            tflint --chdir=infra/aws/envs/$env --config="$PWD/infra/aws/.tflint.hcl"
+          done
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "${{ env.PYTHON_VERSION }}"
+      - name: checkov
+        run: |
+          pip install checkov==3.4.17
+          checkov -d infra/aws --config-file infra/aws/.checkov.yml
+
   docker:
     name: Docker image build and smoke test
     runs-on: ubuntu-latest

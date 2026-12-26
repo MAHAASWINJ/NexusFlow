@@ -13,7 +13,8 @@ the production-grade upgrade; every later step updates the status columns below.
 | U4 Data engineering | **Implemented and verified** | Contracts + compatibility gate (CI job *Event contracts*, 14 tests); lineage graph checked in CI (6 tests); latency probe p50 96 s → 36.5 s after the validation-partitioning fix (profiled: per-task Python worker start-up, not validation); streaming hard-kill recovery test re-run on the changed plan; `docs/data-engineering.md` |
 | U5 MLOps | Implemented and verified, except independently generated evaluation sets (scenario slices of the held-out window instead) | configs/ml/*.toml; dataset hash/rows/time range in every run; promotion gates (metric floor, Brier, ECE, margin over champion); rollback CLI/API/dashboard with champion history; 3 fraud candidates selected on validation; 9 unit tests (reproducibility, gates, rollback, fingerprint, calibration) and 2 integration tests (online = offline features; API rollback); both models retrained and promoted through the gates (docs/ml.md) |
 | U6 Distributed | Implemented and verified on one machine (native processes; Compose in CI); the full pipeline was not run on it | 3 KRaft brokers (RF 3, min.insync 2) and Spark master + 2 workers in `nexusflow.stack` and deploy/compose/distributed.yml; 5 tests: leader kill mid-stream (30,000 records, 0 lost, 0 duplicated), two brokers down (no acknowledged writes), worker kill mid-job (correct result); docs/distributed.md |
-| U7–U10 | Planned | — |
+| U9 AWS | Implemented but not fully verified: static checks only (fmt and checkov locally; validate and tflint in CI), never deployed; the application still needs S3 and MSK IAM support to run on it (docs/aws.md, gaps) | 8 modules, dev/prod, cost estimate (about $300 and $1,100 a month), scripts |
+| U7, U8, U10 | Planned | — |
 
 ## 1. What exists today (inventory)
 
@@ -46,7 +47,7 @@ the production-grade upgrade; every later step updates the status columns below.
 | Authentication, authorization, rate limiting, audit log | Implemented and verified (U1) |
 | CI/CD | Implemented (U2) |
 | Prometheus/Grafana observability | Implemented and verified (U3) |
-| Cloud deployment / IaC | Not implemented |
+| Cloud deployment / IaC | Implemented but not fully verified (U9: validated, never deployed) |
 | Model rollback, promotion thresholds, calibration, dataset versioning | Implemented and verified (U5) |
 
 ## 2. Findings: gaps, debt and risks (by severity)
