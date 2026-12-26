@@ -175,7 +175,8 @@ def build(manifest_path: Path = MANIFEST) -> Graph:
         if uid in ids:
             for dep in node["depends_on"]["nodes"]:
                 if dep in ids:
-                    g.add(ids[dep], ids[uid], f"warehouse/dbt/{node['original_file_path']}")
+                    path = node["original_file_path"].replace("\\", "/")  # dbt on Windows uses backslashes
+                    g.add(ids[dep], ids[uid], f"warehouse/dbt/{path}")
     for view, relation in feast_sources().items():
         g.add(relation, f"feast:{view}", "nexusflow/features/definitions.py")
     for s, d, via in [*PIPELINE, *api_edges()]:
