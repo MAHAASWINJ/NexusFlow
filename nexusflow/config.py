@@ -36,6 +36,11 @@ class Settings(BaseSettings):
     # Kafka
     kafka_bootstrap: str = Field(default="127.0.0.1:19092", validation_alias="KAFKA_BOOTSTRAP_SERVERS")
     kafka_topic_partitions: int = Field(default=6, ge=1, le=64)
+    # Replication of the platform's topics when they are created. 1 for the single local broker; the
+    # distributed profile (3 brokers) uses 3 and 2, so a write acknowledged with acks=all is on two
+    # brokers and one broker can fail without losing data or availability.
+    kafka_replication_factor: int = Field(default=1, ge=1, le=5)
+    kafka_min_insync_replicas: int = Field(default=1, ge=1, le=5)
 
     # Spark streaming (streaming/jobs/stream_events.py)
     stream_trigger: str = "30 seconds"

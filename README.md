@@ -48,6 +48,7 @@ flowchart LR
 | Observability | Prometheus metrics from every component (Kafka, Spark lag, PostgreSQL, API latency, predictions, drift, data quality, CPU/memory), 14 unit-tested alert rules verified against induced failures, provisioned Grafana dashboard | [observability.md](docs/observability.md) |
 | CI/CD | GitHub Actions: format, lint, mypy, unit + integration tests (PostgreSQL and Kafka containers), coverage, dependency audits, dashboard build, dbt parse, Docker image; approval-gated image release | [ci.md](docs/ci.md) |
 | Dashboard | 18 pages, black/green/red theme, live updates over WebSocket, loading/empty/error/disconnected states | [api.md](docs/api.md#dashboard) |
+| Distributed profile | 3-broker KRaft cluster (replication 3, min.insync 2) and Spark standalone master + 2 workers, natively or with Docker Compose; broker-kill and worker-kill tests (no loss, no duplicates, task retry), run in CI | [distributed.md](docs/distributed.md) |
 | Reliability | 11-step end-to-end script; failure scenarios for PostgreSQL, Kafka, model loading, bad-data surges and Spark crashes | [reliability.md](docs/reliability.md) |
 
 ## Results (measured on a 4-core laptop, 7 GB RAM; see [benchmarks.md](docs/benchmarks.md))

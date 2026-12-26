@@ -19,6 +19,7 @@ testpaths = ["tests"]
 markers = [
     "integration: needs the core services running (python -m nexusflow.stack up core)",
     "streaming: also needs the Spark streaming job running (python -m nexusflow.stack up streaming)",
+    "distributed: needs the distributed profile (python -m nexusflow.stack up distributed, or deploy/compose/distributed.yml)",
 ]
 addopts = "-ra"
 

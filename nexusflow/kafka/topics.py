@@ -32,11 +32,27 @@ def topic_specs(partitions: int = 6) -> list[TopicSpec]:
     ]
 
 
-def ensure_topics(bootstrap: str, partitions: int = 6, timeout: float = 30.0) -> list[str]:
-    """Create missing topics; existing topics are left unchanged. Returns the names created."""
+def ensure_topics(
+    bootstrap: str,
+    partitions: int = 6,
+    timeout: float = 30.0,
+    replication_factor: int | None = None,
+    min_insync_replicas: int | None = None,
+) -> list[str]:
+    """Create missing topics; existing topics are left unchanged. Returns the names created.
+
+    Replication defaults to the settings (``KAFKA_REPLICATION_FACTOR``, ``KAFKA_MIN_INSYNC_REPLICAS``).
+    """
+    from nexusflow.config import get_settings
+
+    s = get_settings()
+    rf = replication_factor or s.kafka_replication_factor
+    min_isr = min_insync_replicas or s.kafka_min_insync_replicas
+    if min_isr > rf:
+        raise ValueError(f"min.insync.replicas {min_isr} > replication factor {rf}: every acks=all write would fail")
     admin = AdminClient({"bootstrap.servers": bootstrap})
     existing = set(admin.list_topics(timeout=timeout).topics)
-    wanted = [s for s in topic_specs(partitions) if s.name not in existing]
+    wanted = [spec for spec in topic_specs(partitions) if spec.name not in existing]
     if not wanted:
         return []
     futures = admin.create_topics(
@@ -44,13 +60,17 @@ def ensure_topics(bootstrap: str, partitions: int = 6, timeout: float = 30.0) ->
             NewTopic(
                 s.name,
                 num_partitions=s.partitions,
-                replication_factor=1,
-                config={"retention.ms": str(s.retention_ms), "cleanup.policy": "delete"},
+                replication_factor=rf,
+                config={
+                    "retention.ms": str(spec.retention_ms),
+                    "cleanup.policy": "delete",
+                    "min.insync.replicas": str(min_isr),
+                },
             )
-            for s in wanted
+            for spec in wanted
         ]
     )
     for name, fut in futures.items():
         fut.result(timeout=timeout)
-        log.info("created topic %s", name)
-    return [s.name for s in wanted]
+        log.info("created topic %s (replication %d, min.insync.replicas %d)", name, rf, min_isr)
+    return [spec.name for spec in wanted]

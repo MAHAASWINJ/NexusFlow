@@ -74,6 +74,21 @@ def build_spark(app_name: str, *, master: str | None = None, driver_memory: str 
         .config("spark.sql.execution.arrow.maxRecordsPerBatch", "5000")
         .config("spark.python.worker.reuse", "true")
     )
+    master_url = master or os.environ.get("SPARK_MASTER", "local[1]")
+    if master_url.startswith("spark://"):
+        # Standalone cluster: executors are separate JVMs on the workers and need the same jars, Python
+        # and a bounded footprint (one 1-core, 512 MB executor per worker on this machine).
+        builder = (
+            builder.config("spark.executor.extraClassPath", driver_class_path())
+            .config("spark.executor.memory", os.environ.get("SPARK_EXECUTOR_MEMORY", "512m"))
+            .config("spark.executor.cores", "1")
+            .config("spark.cores.max", os.environ.get("SPARK_CORES_MAX", "2"))
+            # executors on other machines or containers may have Python at another path
+            .config("spark.pyspark.python", os.environ.get("SPARK_EXECUTOR_PYTHON", sys.executable))
+            .config("spark.driver.host", os.environ.get("SPARK_DRIVER_HOST", "127.0.0.1"))
+        )
+        if os.name == "nt":  # native profile: workers share this machine's data drive (C: is full)
+            builder = builder.config("spark.executor.extraJavaOptions", f"-Djava.io.tmpdir={tmp.as_posix()}")
     if os.name == "nt":
         # Hadoop's local file system needs winutils.exe on Windows; this shim removes that need (D14).
         builder = builder.config("spark.hadoop.fs.file.impl", "nexusflow.hadoop.WindowsLocalFileSystem").config(
