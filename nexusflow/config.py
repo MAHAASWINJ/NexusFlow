@@ -44,7 +44,11 @@ class Settings(BaseSettings):
     rate_limit_per_minute: int = Field(default=300, ge=1)
     rate_limit_login_per_minute: int = Field(default=10, ge=1)
     rate_limit_service_per_minute: int = Field(default=6000, ge=1)
+    grafana_admin_password: SecretStr | None = None
     live_feed_enabled: bool = True  # the API's own Kafka consumer (off in tests without Kafka)
+    # Clients allowed to read /metrics without a token (Prometheus scrapes from the same machine locally;
+    # in container deployments add the scraper's address).
+    metrics_allowed_clients: list[str] = ["127.0.0.1", "::1", "testclient"]
 
     # Services
     api_port: int = 18000

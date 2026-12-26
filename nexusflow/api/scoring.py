@@ -11,6 +11,7 @@ import pandas as pd
 from pydantic import BaseModel, Field
 
 from nexusflow.api import db
+from nexusflow.api.metrics import SCORING_LATENCY
 from nexusflow.features.definitions import PROFILE_FEATURES, PURCHASE_FEATURES
 from nexusflow.ml.features import fraud_frame, purchase_frame
 from nexusflow.monitoring.registry import load_champion
@@ -97,6 +98,7 @@ def score_transaction(tx: TransactionIn, source: str = "api") -> dict[str, Any]:
     score = float(model.model.predict_proba(X)[:, 1][0])
     flagged = score >= model.threshold
     latency = (time.perf_counter() - t0) * 1000
+    SCORING_LATENCY.labels("fraud-detector").observe(latency / 1000)
     features = X.iloc[0].to_dict()
     log_prediction("fraud-detector", model.version, tx.order_id, score, flagged, features, latency)
     return {
@@ -120,6 +122,7 @@ def score_customer(customer_id: str) -> dict[str, Any]:
     X = purchase_frame(pd.DataFrame([feats]))
     score = float(model.model.predict_proba(X)[:, 1][0])
     latency = (time.perf_counter() - t0) * 1000
+    SCORING_LATENCY.labels("purchase-propensity").observe(latency / 1000)
     log_prediction(
         "purchase-propensity", model.version, customer_id, score, score >= model.threshold, X.iloc[0].to_dict(), latency
     )

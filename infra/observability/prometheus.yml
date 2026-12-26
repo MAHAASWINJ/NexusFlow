@@ -1,0 +1,19 @@
+# Prometheus for NexusFlow. Started by `python -m nexusflow.stack up observability` (native mode).
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+  external_labels:
+    platform: nexusflow
+
+rule_files:
+  - alerts.yml
+
+scrape_configs:
+  # The API exposes every platform metric (HTTP, Kafka, Spark, PostgreSQL, ML, data quality, services).
+  - job_name: nexusflow-api
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["127.0.0.1:18000"]
+  - job_name: prometheus
+    static_configs:
+      - targets: ["127.0.0.1:19090"]

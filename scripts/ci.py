@@ -92,6 +92,16 @@ def dbt() -> None:
     run([PY, "-m", "nexusflow.warehouse.dbt", "parse"])
 
 
+def observability() -> None:
+    promtool = (
+        ROOT / "tools" / "prometheus" / "prometheus-3.17.0.windows-amd64" / ("promtool.exe" if WIN else "promtool")
+    )
+    run([str(promtool), "check", "config", "infra/observability/prometheus.yml"])
+    run([str(promtool), "test", "rules", "tests/observability/alerts_test.yml"])
+    run([PY, "infra/observability/build_dashboard.py"])
+    run(["git", "diff", "--exit-code", "infra/observability/grafana/dashboards"])
+
+
 def integration() -> None:
     run([PY, "-m", "nexusflow.bootstrap"])
     run([PY, "-m", "pytest", "tests/integration", "-m", "integration", "-q", "-ra", "-p", "no:cacheprovider"])
@@ -104,9 +114,10 @@ JOBS = {
     "audit": audit,
     "frontend": frontend,
     "dbt": dbt,
+    "observability": observability,
     "integration": integration,
 }
-DEFAULT = ["lint", "typecheck", "unit", "audit", "frontend", "dbt"]
+DEFAULT = ["lint", "typecheck", "unit", "audit", "frontend", "dbt", "observability"]
 
 
 def main() -> int:

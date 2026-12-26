@@ -8,8 +8,9 @@ the production-grade upgrade; every later step updates the status columns below.
 | Step | Status | Evidence |
 |---|---|---|
 | U1 Correctness + security | **Implemented and verified** | 7 unit + 8 integration security tests; regression suite green; `docs/security.md` |
-| U2 CI/CD | **Implemented**; verification = first green GitHub Actions run (see below) | `docs/ci.md`; local `scripts/ci.py` all green |
-| U3–U10 | Planned | — |
+| U2 CI/CD | **Implemented and verified** | 7 jobs green on GitHub Actions (run 51946560692); unit coverage 30 %, with integration 49 % |
+| U3 Observability | **Implemented and verified** | `/metrics` from real sources; Prometheus (14 rules, 6 promtool tests) and Grafana (30 panels); 5 alerts fired on induced failures; `docs/observability.md` |
+| U4–U10 | Planned | — |
 
 ## 1. What exists today (inventory)
 
@@ -41,7 +42,7 @@ the production-grade upgrade; every later step updates the status columns below.
 | Distributed execution (multi-broker Kafka, multi-worker Spark) | Not implemented (single broker, `local[n]`) |
 | Authentication, authorization, rate limiting, audit log | Implemented and verified (U1) |
 | CI/CD | Implemented (U2) |
-| Prometheus/Grafana observability | Not implemented (metrics live only in PostgreSQL and the dashboard) |
+| Prometheus/Grafana observability | Implemented and verified (U3) |
 | Cloud deployment / IaC | Not implemented |
 | Model rollback, promotion thresholds, calibration, dataset versioning | Not implemented (rollback is possible by manual promotion of an older version) |
 

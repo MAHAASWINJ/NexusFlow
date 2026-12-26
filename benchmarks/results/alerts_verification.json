@@ -1,0 +1,31 @@
+{
+  "ran_at": "2026-12-26T12:31:57.128707+00:00",
+  "alerts": {
+    "DeadLetterSpike": {
+      "fired": true,
+      "seconds_after_failure": 1,
+      "failure": "4,000-event bad-data surge"
+    },
+    "QuarantineSpike": {
+      "fired": true,
+      "seconds_after_failure": 319,
+      "failure": "bad-data surge loaded into the warehouse"
+    },
+    "DataQualityCheckFailed": {
+      "fired": true,
+      "seconds_after_failure": 0,
+      "failure": "1-hour invalid-record rate above 5%"
+    },
+    "SparkQueryStalled": {
+      "fired": true,
+      "seconds_after_failure": 211,
+      "failure": "Spark stopped, 2,000 events waiting"
+    },
+    "NexusFlowAPIDown": {
+      "fired": true,
+      "seconds_after_failure": 76,
+      "failure": "API process stopped",
+      "cleared_after_restart_s": 11
+    }
+  }
+}

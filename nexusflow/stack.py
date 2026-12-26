@@ -105,6 +105,7 @@ class Service:
     supervised: bool = False
     ready_timeout: int = 90
     depends: list[str] = field(default_factory=list)
+    env: Callable[[Settings], dict[str, str]] | None = None  # extra environment for the process
 
     def pid_file(self, s: Settings) -> Path:
         return run_dir(s) / f"{self.name}.pid"
@@ -143,6 +144,52 @@ def kafka_command(s: Settings) -> list[str]:
         "kafka.Kafka",
         str(kafka_properties(s)),
     ]
+
+
+PROMETHEUS_HOME = ROOT / "tools" / "prometheus" / "prometheus-3.17.0.windows-amd64"
+GRAFANA_HOME = ROOT / "tools" / "grafana" / "grafana-13.4.1"
+OBSERVABILITY = ROOT / "infra" / "observability"
+
+
+def prometheus_command(s: Settings) -> list[str]:
+    exe = PROMETHEUS_HOME / ("prometheus.exe" if os.name == "nt" else "prometheus")
+    return [
+        str(exe),
+        f"--config.file={OBSERVABILITY / 'prometheus.yml'}",
+        f"--storage.tsdb.path={s.data_dir / 'prometheus'}",
+        "--storage.tsdb.retention.time=7d",
+        "--web.listen-address=127.0.0.1:19090",
+    ]
+
+
+def grafana_command(s: Settings) -> list[str]:
+    exe = GRAFANA_HOME / "bin" / ("grafana.exe" if os.name == "nt" else "grafana")
+    return [str(exe), "server", f"--homepath={GRAFANA_HOME}"]
+
+
+def grafana_env(s: Settings) -> dict[str, str]:
+    data = s.data_dir / "grafana"
+    password = s.grafana_admin_password.get_secret_value() if s.grafana_admin_password else ""
+    if not password:
+        raise SystemExit("set GRAFANA_ADMIN_PASSWORD in .env before starting Grafana")
+    return {
+        "GF_SERVER_HTTP_ADDR": "127.0.0.1",
+        "GF_SERVER_HTTP_PORT": "13000",
+        "GF_PATHS_DATA": str(data),
+        "GF_PATHS_LOGS": str(data / "logs"),
+        "GF_PATHS_PLUGINS": str(data / "plugins"),
+        "GF_PATHS_PROVISIONING": str(OBSERVABILITY / "grafana" / "provisioning"),
+        "GF_SECURITY_ADMIN_USER": "admin",
+        "GF_SECURITY_ADMIN_PASSWORD": password,
+        "GF_USERS_ALLOW_SIGN_UP": "false",
+        "GF_AUTH_ANONYMOUS_ENABLED": "false",
+        "GF_ANALYTICS_REPORTING_ENABLED": "false",
+        "GF_ANALYTICS_CHECK_FOR_UPDATES": "false",
+        "GF_NEWS_NEWS_FEED_ENABLED": "false",
+        "GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH": str(
+            OBSERVABILITY / "grafana" / "dashboards" / "nexusflow-platform.json"
+        ),
+    }
 
 
 SERVICES: dict[str, Service] = {
@@ -194,12 +241,22 @@ SERVICES: dict[str, Service] = {
         supervised=True,
         depends=["postgres"],
     ),
+    "prometheus": Service("prometheus", 19090, lambda s: prometheus_command(s), ready_timeout=60),
+    "grafana": Service(
+        "grafana",
+        13000,
+        lambda s: grafana_command(s),
+        ready_timeout=120,
+        depends=["prometheus"],
+        env=lambda s: grafana_env(s),
+    ),
 }
 GROUPS = {
     "core": ["postgres", "kafka"],
     "streaming": ["spark-streaming"],
     "orchestration": ["prefect", "flows"],
     "app": ["api"],
+    "observability": ["prometheus", "grafana"],
 }
 GROUPS["all"] = [n for g in ("core", "streaming", "orchestration", "app") for n in GROUPS[g]]
 
@@ -413,7 +470,7 @@ def start(name: str, s: Settings) -> None:
             proc = subprocess.Popen(
                 cmd,
                 cwd=ROOT,
-                env=child_env(s),
+                env={**child_env(s), **(svc.env(s) if svc.env else {})},
                 stdout=out,
                 stderr=subprocess.STDOUT,
                 stdin=subprocess.DEVNULL,

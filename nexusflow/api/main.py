@@ -17,12 +17,14 @@ from typing import Any
 import psycopg
 from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
+from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from psycopg_pool import PoolTimeout
 
 from nexusflow.api import db
 from nexusflow.api.live import feed
+from nexusflow.api.metrics import HTTP_LATENCY, HTTP_REQUESTS, REGISTRY, route_template
 from nexusflow.api.routes import analytics, auth, ml, monitoring
 from nexusflow.api.security import audit, decode_token, limiter, rate_limit_key, require
 from nexusflow.config import ROOT, get_settings
@@ -76,6 +78,7 @@ CSP = (
 async def guard(request: Request, call_next):
     """Rate limiting, security headers and audit logging of state-changing requests."""
     path = request.url.path
+    started = time.perf_counter()
     if path.startswith("/api/"):
         key, limit = rate_limit_key(request)
         retry = limiter.check(key, limit)
@@ -85,6 +88,10 @@ async def guard(request: Request, call_next):
                 status_code=429, content={"detail": "rate limit exceeded"}, headers={"Retry-After": str(int(retry) + 1)}
             )
     response = await call_next(request)
+    if path != "/metrics":  # do not measure the scrapes themselves
+        route = route_template(request)
+        HTTP_REQUESTS.labels(request.method, route, str(response.status_code)).inc()
+        HTTP_LATENCY.labels(request.method, route).observe(time.perf_counter() - started)
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
     response.headers["Referrer-Policy"] = "no-referrer"
@@ -130,6 +137,15 @@ def health() -> dict[str, Any]:
             checks[name] = f"unavailable: {exc}"
     status = "ok" if checks["postgres"] == "ok" else "degraded"
     return {"status": status, "checks": checks}
+
+
+@app.get("/metrics", include_in_schema=False)
+def metrics(request: Request) -> Response:
+    """Prometheus metrics. Unauthenticated (scrapers do not log in) but only for allowed client addresses."""
+    client = request.client.host if request.client else ""
+    if client not in get_settings().metrics_allowed_clients:
+        raise HTTPException(403, "metrics are only served to allowed scrapers")
+    return Response(generate_latest(REGISTRY), media_type=CONTENT_TYPE_LATEST)
 
 
 @app.get("/api/v1/system/services", tags=["system"], dependencies=[Depends(require("read"))])

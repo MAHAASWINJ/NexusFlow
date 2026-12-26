@@ -1,0 +1,104 @@
+# promtool unit tests for infra/observability/alerts.yml:
+#   promtool test rules tests/observability/alerts_test.yml
+rule_files:
+  - ../../infra/observability/alerts.yml
+
+evaluation_interval: 15s
+
+tests:
+  - name: API down fires after a minute without scrapes
+    interval: 15s
+    input_series:
+      - series: 'up{job="nexusflow-api", instance="127.0.0.1:18000"}'
+        values: "1 1 0 0 0 0 0 0"
+    alert_rule_test:
+      - eval_time: 30s
+        alertname: NexusFlowAPIDown
+        exp_alerts: []
+      - eval_time: 105s
+        alertname: NexusFlowAPIDown
+        exp_alerts:
+          - exp_labels: {severity: critical, job: nexusflow-api, instance: "127.0.0.1:18000"}
+            exp_annotations:
+              summary: The NexusFlow API is not answering scrapes
+              description: Prometheus could not scrape 127.0.0.1:18000 for 1 minute.
+
+  - name: Spark stalled only when there is lag and no recent batch
+    interval: 1m
+    input_series:
+      - series: 'nexusflow_spark_kafka_lag_records{query="silver"}'
+        values: "0 0 0 0 1200 1200 1200 1200"
+      - series: 'nexusflow_spark_last_batch_age_seconds{query="silver"}'
+        values: "600 660 720 780 840 900 960 1020"
+    alert_rule_test:
+      - eval_time: 3m      # idle: old batch but no lag, so no alert
+        alertname: SparkQueryStalled
+        exp_alerts: []
+      - eval_time: 7m      # lag present for more than 2 minutes with a stale batch
+        alertname: SparkQueryStalled
+        exp_alerts:
+          - exp_labels: {severity: critical, query: silver}
+            exp_annotations:
+              summary: Spark query silver is not processing
+              description: "1200 records are waiting and the last micro-batch is over 5 minutes old."
+
+  - name: Dead-letter spike
+    interval: 1m
+    input_series:
+      - series: 'nexusflow_kafka_topic_end_offset{topic="ecommerce.dlq"}'
+        values: "1000 1010 1020 1030 1600 2200 2800"
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: DeadLetterSpike
+        exp_alerts: []
+      - eval_time: 6m
+        alertname: DeadLetterSpike
+        exp_alerts:
+          - exp_labels: {severity: warning, topic: ecommerce.dlq}
+            exp_annotations: {summary: "1950 records dead-lettered in 10 minutes"}
+
+  - name: Data-quality failure must persist 5 minutes
+    interval: 1m
+    input_series:
+      - series: 'nexusflow_dq_check_status{check="invalid_record_rate_1h"}'
+        values: "0 2 2 2 2 2 2 2"
+    alert_rule_test:
+      - eval_time: 3m
+        alertname: DataQualityCheckFailed
+        exp_alerts: []
+      - eval_time: 7m
+        alertname: DataQualityCheckFailed
+        exp_alerts:
+          - exp_labels: {severity: critical, check: invalid_record_rate_1h}
+            exp_annotations: {summary: Data-quality check invalid_record_rate_1h is failing}
+
+  - name: Abnormal fraud flag rate
+    interval: 1m
+    input_series:
+      - series: 'nexusflow_predictions_last_15m{model="fraud-detector", version="2", decision="positive"}'
+        values: "5 5 40 40 40 40 40 40"
+      - series: 'nexusflow_predictions_last_15m{model="fraud-detector", version="2", decision="negative"}'
+        values: "95 95 60 60 60 60 60 60"
+    alert_rule_test:
+      - eval_time: 1m      # 5% flagged: normal
+        alertname: AbnormalPredictionDistribution
+        exp_alerts: []
+      - eval_time: 8m      # 40% of 100 flagged for over 5 minutes
+        alertname: AbnormalPredictionDistribution
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations: {summary: Prediction distribution looks abnormal}
+
+  - name: API error rate
+    interval: 1m
+    input_series:
+      - series: 'nexusflow_http_requests_total{method="GET", route="/api/v1/models", status="200"}'
+        values: "0+100x12"
+      - series: 'nexusflow_http_requests_total{method="GET", route="/api/v1/models", status="503"}'
+        values: "0+0x2 0+20x10"
+    alert_rule_test:
+      - eval_time: 12m
+        alertname: APIHighErrorRate
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations: {summary: "16.67% of API requests fail"}

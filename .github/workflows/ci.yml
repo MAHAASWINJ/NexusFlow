@@ -98,6 +98,27 @@ jobs:
       - run: pip install "dbt-core==1.11.17" "dbt-postgres==1.9.1"
       - run: dbt parse --project-dir warehouse/dbt --profiles-dir warehouse/dbt
 
+  observability:
+    name: Prometheus rules and Grafana dashboard
+    runs-on: ubuntu-latest
+    env:
+      PROM_VERSION: "3.17.0"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: "${{ env.PYTHON_VERSION }}"}
+      - name: Install promtool (checksum-verified)
+        run: |
+          base=https://github.com/prometheus/prometheus/releases/download/v$PROM_VERSION
+          curl -sSfLO "$base/prometheus-$PROM_VERSION.linux-amd64.tar.gz"
+          curl -sSfL "$base/sha256sums.txt" | grep "linux-amd64.tar.gz" | sha256sum -c -
+          tar xzf "prometheus-$PROM_VERSION.linux-amd64.tar.gz"
+          echo "$PWD/prometheus-$PROM_VERSION.linux-amd64" >> "$GITHUB_PATH"
+      - run: promtool check config infra/observability/prometheus.yml
+      - run: promtool test rules tests/observability/alerts_test.yml
+      - name: Dashboard JSON matches its generator
+        run: python infra/observability/build_dashboard.py && git diff --exit-code infra/observability/grafana/dashboards
+
   integration:
     name: Integration tests (PostgreSQL + Kafka)
     runs-on: ubuntu-latest

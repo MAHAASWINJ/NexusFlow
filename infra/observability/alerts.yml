@@ -1,0 +1,110 @@
+# Alert rules. Unit-tested with `promtool test rules tests/observability/alerts_test.yml`.
+groups:
+  - name: nexusflow-availability
+    rules:
+      - alert: NexusFlowAPIDown
+        expr: up{job="nexusflow-api"} == 0
+        for: 1m
+        labels: {severity: critical}
+        annotations:
+          summary: The NexusFlow API is not answering scrapes
+          description: Prometheus could not scrape {{ $labels.instance }} for 1 minute.
+      - alert: PlatformServiceDown
+        expr: nexusflow_service_up{service=~"postgres|kafka|spark-streaming|api"} == 0
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: "Service {{ $labels.service }} is not running"
+      - alert: MetricsSourceUnavailable
+        expr: nexusflow_collector_up{source=~"kafka|postgres"} == 0
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: "{{ $labels.source }} cannot be read"
+          description: The API's metrics collector failed to read {{ $labels.source }} for 2 minutes.
+
+  - name: nexusflow-streaming
+    rules:
+      - alert: SparkQueryStalled
+        # Lag but no micro-batch for 5 minutes: data is waiting and nothing processes it. An idle pipeline
+        # (no lag) is not an alert, because Spark only reports progress when data arrives.
+        expr: nexusflow_spark_kafka_lag_records > 0 and nexusflow_spark_last_batch_age_seconds > 300
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: "Spark query {{ $labels.query }} is not processing"
+          description: "{{ $value }} records are waiting and the last micro-batch is over 5 minutes old."
+      - alert: SparkConsumerLagHigh
+        expr: nexusflow_spark_kafka_lag_records > 50000
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "Spark query {{ $labels.query }} is {{ $value }} records behind Kafka"
+      - alert: SparkQueryFailed
+        expr: nexusflow_spark_query_running == 0
+        for: 3m
+        labels: {severity: critical}
+        annotations:
+          summary: "Spark query {{ $labels.query }} is not running"
+      - alert: DeadLetterSpike
+        expr: increase(nexusflow_kafka_topic_end_offset{topic="ecommerce.dlq"}[10m]) > 500
+        labels: {severity: warning}
+        annotations:
+          summary: '{{ $value | printf "%.0f" }} records dead-lettered in 10 minutes'
+      - alert: QuarantineSpike
+        expr: nexusflow_quarantine_records_last_hour > 1000
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $value }} records quarantined in the last hour"
+
+  - name: nexusflow-quality-and-ml
+    rules:
+      - alert: DataQualityCheckFailed
+        expr: nexusflow_dq_check_status == 2
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: "Data-quality check {{ $labels.check }} is failing"
+      - alert: ModelDataDrift
+        expr: nexusflow_drift_status{kind="data"} == 2
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: "Input drift on {{ $labels.model }}"
+      - alert: AbnormalPredictionDistribution
+        # Prediction drift alert, or the fraud model suddenly flagging over 20% of 50+ recent payments.
+        expr: |
+          nexusflow_drift_status{kind="prediction"} == 2
+          or on() (
+            sum(nexusflow_predictions_last_15m{model="fraud-detector", decision="positive"})
+              / sum(nexusflow_predictions_last_15m{model="fraud-detector"}) > 0.2
+            and on() sum(nexusflow_predictions_last_15m{model="fraud-detector"}) > 50
+          )
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: Prediction distribution looks abnormal
+
+  - name: nexusflow-api
+    rules:
+      - alert: APIHighErrorRate
+        expr: |
+          sum(rate(nexusflow_http_requests_total{status=~"5.."}[5m]))
+            / sum(rate(nexusflow_http_requests_total[5m])) > 0.05
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: "{{ $value | humanizePercentage }} of API requests fail"
+      - alert: APILatencyHigh
+        expr: histogram_quantile(0.95, sum by (le) (rate(nexusflow_http_request_duration_seconds_bucket[5m]))) > 2
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "API p95 latency is {{ $value }}s"
+      - alert: HostMemoryLow
+        expr: nexusflow_host_memory_available_bytes / nexusflow_host_memory_total_bytes < 0.05
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: Less than 5% of host memory is available
