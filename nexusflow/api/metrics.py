@@ -101,9 +101,10 @@ class PlatformCollector(Collector):
     # -------------------------------------------------------------- sources
 
     def _kafka(self) -> list[Metric]:
-        from confluent_kafka import Consumer, TopicPartition
+        from confluent_kafka import TopicPartition
 
         from nexusflow.events.schema import Topics
+        from nexusflow.kafka.clients import Consumer
 
         c = Consumer(
             {

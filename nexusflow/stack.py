@@ -1,5 +1,6 @@
 """Run the NexusFlow platform natively on one machine (replaces Docker Compose).
 
+    python -m nexusflow.stack fetch                # one-time: Kafka (+ --observability, --aws), checksum-verified
     python -m nexusflow.stack init                 # one-time: PostgreSQL cluster, Kafka storage, Spark shim
     python -m nexusflow.stack up [group|service]   # default group: core (postgres, kafka)
     python -m nexusflow.stack down [group|service] # default: everything
@@ -36,12 +37,58 @@ import psutil
 from nexusflow.config import ROOT, Settings, get_settings
 
 KAFKA_HOME = ROOT / "tools" / "kafka"
+PG_VERSIONS = ("17", "16", "15", "14", "13")
 PG_BIN_CANDIDATES = (
     [Path(os.environ["PG_BIN"])]
     if os.environ.get("PG_BIN")
-    else [Path(r"C:\Program Files\PostgreSQL") / v / "bin" for v in ("17", "16", "15", "14", "13")]
+    else [
+        *(Path(r"C:\Program Files\PostgreSQL") / v / "bin" for v in PG_VERSIONS),  # Windows installer
+        *(Path(f"/usr/lib/postgresql/{v}/bin") for v in PG_VERSIONS),  # Debian, Ubuntu
+        *(Path(f"/usr/pgsql-{v}/bin") for v in PG_VERSIONS),  # RHEL, Fedora (PGDG)
+        *(Path(f"/opt/homebrew/opt/postgresql@{v}/bin") for v in PG_VERSIONS),  # macOS, Homebrew (Apple silicon)
+        *(Path(f"/usr/local/opt/postgresql@{v}/bin") for v in PG_VERSIONS),  # macOS, Homebrew (Intel)
+        Path("/Applications/Postgres.app/Contents/Versions/latest/bin"),
+    ]
 )
-JAVA_HOME = Path(os.environ.get("JAVA_HOME", r"C:\Program Files\Java\jdk-21"))
+
+
+def find_java_home() -> Path:
+    """JAVA_HOME if set; else the JDK behind `java` on PATH; else a JDK in a standard location (17+)."""
+    exe = "java.exe" if os.name == "nt" else "java"
+
+    def ok(home: Path) -> bool:
+        return (home / "bin" / exe).is_file()
+
+    if os.environ.get("JAVA_HOME"):
+        return Path(os.environ["JAVA_HOME"])
+    candidates: list[Path] = []
+    java = shutil.which("java")
+    if java:  # skips launcher shims such as Oracle's javapath, whose parent is not a JDK
+        candidates.append(Path(java).resolve().parent.parent)
+    if sys.platform == "darwin":
+        with contextlib.suppress(OSError, subprocess.SubprocessError):
+            out = subprocess.run(["/usr/libexec/java_home", "-v", "17+"], capture_output=True, text=True, timeout=10)
+            candidates.append(Path(out.stdout.strip()))
+    roots = (
+        [
+            Path(r"C:\Program Files\Java"),
+            Path(r"C:\Program Files\Eclipse Adoptium"),
+            Path(r"C:\Program Files\Microsoft"),
+        ]
+        if os.name == "nt"
+        else [Path("/usr/lib/jvm"), Path("/Library/Java/JavaVirtualMachines")]
+    )
+    for root in roots:
+        if root.is_dir():
+            for d in sorted(root.iterdir(), reverse=True):  # newest version first
+                candidates += [d, d / "Contents" / "Home"]
+    for home in candidates:
+        if ok(home):
+            return home
+    return Path(r"C:\Program Files\Java\jdk-21") if os.name == "nt" else Path("/usr/lib/jvm/default-java")
+
+
+JAVA_HOME = find_java_home()
 SHIM_SRC = ROOT / "infra" / "hadoop-windows" / "src"
 SHIM_JAR = ROOT / "infra" / "hadoop-windows" / "build" / "nexusflow-hadoop-windows.jar"
 PYTHON = Path(sys.executable)
@@ -310,8 +357,14 @@ def spark_worker_command(n: int) -> Callable[[Settings], list[str]]:
     return command
 
 
-PROMETHEUS_HOME = ROOT / "tools" / "prometheus" / "prometheus-3.17.0.windows-amd64"
-GRAFANA_HOME = ROOT / "tools" / "grafana" / "grafana-13.4.1"
+def _tool_dir(name: str) -> Path:
+    """tools/<name>/<name>-<version>[.<os>-<arch>] as unpacked by `stack fetch --observability`."""
+    found = sorted((ROOT / "tools" / name).glob(f"{name}-*"))
+    return found[-1] if found else ROOT / "tools" / name / f"{name}-not-fetched"
+
+
+PROMETHEUS_HOME = _tool_dir("prometheus")
+GRAFANA_HOME = _tool_dir("grafana")
 OBSERVABILITY = ROOT / "infra" / "observability"
 
 
@@ -529,7 +582,7 @@ def init_postgres(s: Settings) -> None:
 
 def init_kafka(s: Settings) -> None:
     if not (KAFKA_HOME / "libs").is_dir():
-        raise SystemExit(f"Kafka not found in {KAFKA_HOME}; see docs/runbook.md (download step)")
+        raise SystemExit(f"Kafka not found in {KAFKA_HOME}; run `python -m nexusflow.stack fetch` first")
     props = kafka_properties(s)
     if (s.data_dir / "kafka" / "logs" / "meta.properties").exists():
         print("kafka: storage already formatted")
@@ -589,15 +642,15 @@ def build_shim(s: Settings) -> None:
     print(f"spark: built {SHIM_JAR.name}")
 
 
-def fetch_spark_jars() -> None:
+def fetch_spark_jars(aws: bool = False) -> None:
     """Download the Spark Kafka connector jars from Maven Central, verified against Maven's SHA-1 files."""
     import hashlib
     import urllib.request
 
-    from streaming.session import SPARK_JARS, SPARK_JARS_DIR
+    from streaming.session import MSK_IAM_JAR, SPARK_JARS, SPARK_JARS_DIR
 
     SPARK_JARS_DIR.mkdir(parents=True, exist_ok=True)
-    for rel in SPARK_JARS:
+    for rel in (*SPARK_JARS, *((MSK_IAM_JAR,) if aws else ())):
         target = SPARK_JARS_DIR / Path(rel).name
         if target.exists():
             continue
@@ -611,6 +664,108 @@ def fetch_spark_jars() -> None:
             raise SystemExit(f"checksum mismatch for {url}: expected {expected}, got {actual}")
         target.write_bytes(data)
         print(f"spark: fetched {target.name} (sha1 verified)")
+
+
+# --------------------------------------------------------------------------- fetch
+
+KAFKA_VERSION = "3.9.1"
+PROMETHEUS_VERSION = "3.17.0"
+GRAFANA_VERSION = "13.4.1"
+
+
+def _platform() -> tuple[str, str]:
+    """(os, arch) in the naming of Prometheus and Grafana releases."""
+    import platform
+
+    osname = {"win32": "windows", "darwin": "darwin"}.get(sys.platform, "linux")
+    machine = platform.machine().lower()
+    arch = "arm64" if machine in ("arm64", "aarch64") else "amd64"
+    return osname, arch
+
+
+def _download(url: str, target: Path) -> Path:
+    import urllib.request
+
+    target.parent.mkdir(parents=True, exist_ok=True)
+    print(f"downloading {url}", flush=True)
+    with urllib.request.urlopen(url, timeout=600) as r, target.open("wb") as f:
+        shutil.copyfileobj(r, f, length=1 << 20)
+    return target
+
+
+def _text(url: str) -> str:
+    import urllib.request
+
+    with urllib.request.urlopen(url, timeout=60) as r:
+        return r.read().decode("utf-8", "replace")
+
+
+def _verify(path: Path, algorithm: str, expected: str) -> None:
+    import hashlib
+
+    h = hashlib.new(algorithm)
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    if h.hexdigest().lower() != expected.lower():
+        path.unlink(missing_ok=True)
+        raise SystemExit(f"checksum mismatch for {path.name}: expected {expected}, got {h.hexdigest()}")
+    print(f"{path.name}: {algorithm} verified", flush=True)
+
+
+def _unpack(archive: Path, into: Path) -> None:
+    import tarfile
+    import zipfile
+
+    into.mkdir(parents=True, exist_ok=True)
+    if archive.name.endswith(".zip"):
+        with zipfile.ZipFile(archive) as z:
+            z.extractall(into)
+    else:
+        with tarfile.open(archive) as t:
+            t.extractall(into, filter="data")  # refuses absolute paths, links out of the tree, devices
+
+
+def fetch(observability: bool = False, aws: bool = False) -> None:
+    """Download the third-party runtimes into tools/, each verified against its publisher's checksum."""
+    cache = ROOT / "tools" / "downloads"
+    if (KAFKA_HOME / "libs").is_dir():
+        print(f"kafka: already in {KAFKA_HOME}")
+    else:
+        name = f"kafka_2.13-{KAFKA_VERSION}.tgz"
+        base = f"https://archive.apache.org/dist/kafka/{KAFKA_VERSION}/{name}"
+        # Apache's .sha512 file: "<name>: HEX HEX ..." (grouped, possibly across lines)
+        expected = "".join(_text(base + ".sha512").split(":", 1)[1].split()).lower()
+        archive = _download(base, cache / name)
+        _verify(archive, "sha512", expected)
+        _unpack(archive, cache / "kafka")
+        shutil.rmtree(KAFKA_HOME, ignore_errors=True)
+        shutil.move(str(cache / "kafka" / f"kafka_2.13-{KAFKA_VERSION}"), str(KAFKA_HOME))
+        print(f"kafka: {KAFKA_VERSION} in {KAFKA_HOME}")
+    fetch_spark_jars(aws)
+    if not observability:
+        print("prometheus/grafana: skipped (optional; add --observability)")
+        return
+    osname, arch = _platform()
+    ext = "zip" if osname == "windows" else "tar.gz"
+    if not (PROMETHEUS_HOME / ("prometheus.exe" if osname == "windows" else "prometheus")).exists():
+        name = f"prometheus-{PROMETHEUS_VERSION}.{osname}-{arch}.{ext}"
+        base = f"https://github.com/prometheus/prometheus/releases/download/v{PROMETHEUS_VERSION}"
+        sums: dict[str, str] = {}
+        for line in _text(f"{base}/sha256sums.txt").splitlines():  # "<sha256>  <file name>"
+            if line.strip():
+                digest, file_name = line.split()
+                sums[file_name] = digest
+        archive = _download(f"{base}/{name}", cache / name)
+        _verify(archive, "sha256", sums[name])
+        _unpack(archive, ROOT / "tools" / "prometheus")
+    if not (GRAFANA_HOME / "bin").is_dir():
+        name = f"grafana-{GRAFANA_VERSION}.{osname}-{arch}.{ext}"
+        url = f"https://dl.grafana.com/oss/release/{name}"
+        archive = _download(url, cache / name)
+        _verify(archive, "sha256", _text(url + ".sha256").split()[0])
+        _unpack(archive, ROOT / "tools" / "grafana")
+    print("prometheus and grafana: ready")
 
 
 def init(s: Settings) -> None:
@@ -660,6 +815,7 @@ def start(name: str, s: Settings, wait: bool = True) -> None:
                 stderr=subprocess.STDOUT,
                 stdin=subprocess.DEVNULL,
                 creationflags=DETACHED,
+                start_new_session=os.name != "nt",  # POSIX: outlive the terminal, like DETACHED on Windows
                 close_fds=True,
             )
         svc.pid_file(s).write_text(str(proc.pid))
@@ -748,6 +904,9 @@ def main() -> None:
     p = argparse.ArgumentParser(prog="python -m nexusflow.stack")
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("init")
+    fe = sub.add_parser("fetch", help="download Kafka (and with --observability Prometheus, Grafana), verified")
+    fe.add_argument("--observability", action="store_true", help="also Prometheus and Grafana")
+    fe.add_argument("--aws", action="store_true", help="also AWS's MSK IAM login jar for Spark")
     up = sub.add_parser("up")
     up.add_argument("targets", nargs="*", default=["core"])
     down = sub.add_parser("down")
@@ -760,7 +919,9 @@ def main() -> None:
     sv.add_argument("service")
     args = p.parse_args()
     s = get_settings()
-    if args.cmd == "init":
+    if args.cmd == "fetch":
+        fetch(args.observability, args.aws)
+    elif args.cmd == "init":
         init(s)
     elif args.cmd == "up":
         pending = []

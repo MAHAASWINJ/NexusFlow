@@ -35,6 +35,7 @@ from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
 from pyspark.sql.streaming import StreamingQueryListener
 
+from nexusflow.aws import msk
 from nexusflow.config import get_settings
 from streaming.session import build_spark, checkpoint_path, lake_path
 from streaming.transforms import PARSED_DDL, parse_and_validate
@@ -59,6 +60,7 @@ def kafka_source(spark: SparkSession, topics: str) -> DataFrame:
         .option("maxOffsetsPerTrigger", str(get_settings().max_offsets_per_trigger))
         # Records removed by retention before they were read are reported, not silently skipped.
         .option("failOnDataLoss", os.environ.get("FAIL_ON_DATA_LOSS", "true"))
+        .options(**msk.spark_options())  # IAM authentication when KAFKA_AUTH=aws-msk-iam, else nothing
         .load()
         .select(
             F.col("value").cast("string").alias("value"),
@@ -171,7 +173,9 @@ def quarantine_query(spark: SparkSession):
                 )
             ).alias("value"),
         )
-        dlq.write.format("kafka").option("kafka.bootstrap.servers", bootstrap).option("topic", DLQ_TOPIC).save()
+        dlq.write.format("kafka").option("kafka.bootstrap.servers", bootstrap).options(**msk.spark_options()).option(
+            "topic", DLQ_TOPIC
+        ).save()
 
     df = (
         parsed(spark)

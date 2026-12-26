@@ -11,8 +11,9 @@ from __future__ import annotations
 
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
 
-from pydantic import Field, SecretStr, field_validator
+from pydantic import AliasChoices, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -41,6 +42,15 @@ class Settings(BaseSettings):
     # brokers and one broker can fail without losing data or availability.
     kafka_replication_factor: int = Field(default=1, ge=1, le=5)
     kafka_min_insync_replicas: int = Field(default=1, ge=1, le=5)
+
+    # Optional AWS integrations (docs/AWS_SETUP.md). All off by default: the platform runs entirely locally.
+    # "aws-msk-iam" authenticates every Kafka client to Amazon MSK with IAM (SASL/OAUTHBEARER over TLS),
+    # using the standard AWS credential chain. "none" is plain local Kafka.
+    kafka_auth: Literal["none", "aws-msk-iam"] = "none"
+    aws_region: str | None = Field(default=None, validation_alias=AliasChoices("AWS_REGION", "AWS_DEFAULT_REGION"))
+    # An existing bucket/prefix the lake can be synced to and from (s3://bucket/prefix). Never created here.
+    lake_s3_uri: str | None = Field(default=None, validation_alias="NEXUSFLOW_LAKE_S3_URI")
+    msk_cluster_arn: str | None = Field(default=None, validation_alias="NEXUSFLOW_MSK_CLUSTER_ARN")
 
     # Spark streaming (streaming/jobs/stream_events.py)
     stream_trigger: str = "30 seconds"
@@ -80,6 +90,19 @@ class Settings(BaseSettings):
         if v.get_secret_value() in {"", "CHANGE_ME"}:
             raise ValueError("secret is unset or still the CHANGE_ME placeholder; run scripts/init_env.py")
         return v
+
+    @field_validator("lake_s3_uri")
+    @classmethod
+    def _s3_uri(cls, v: str | None) -> str | None:
+        if v and not (v.startswith("s3://") and len(v) > 5 and not v[5:].startswith("/")):
+            raise ValueError("NEXUSFLOW_LAKE_S3_URI must look like s3://bucket or s3://bucket/prefix")
+        return v.rstrip("/") if v else v
+
+    @model_validator(mode="after")
+    def _aws_needs_region(self) -> Settings:
+        if self.kafka_auth == "aws-msk-iam" and not self.aws_region:
+            raise ValueError("KAFKA_AUTH=aws-msk-iam needs AWS_REGION (the MSK cluster's region)")
+        return self
 
     @property
     def lake_root(self) -> Path:

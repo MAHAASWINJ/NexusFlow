@@ -23,15 +23,23 @@ SPARK_JARS = (
 )
 
 
+# AWS's IAM login module for Amazon MSK (KAFKA_AUTH=aws-msk-iam only): python -m nexusflow.stack fetch --aws
+MSK_IAM_JAR = "software/amazon/msk/aws-msk-iam-auth/2.4.1/aws-msk-iam-auth-2.4.1-all.jar"
+
+
 def driver_class_path() -> str:
     jars = [SPARK_JARS_DIR / Path(j).name for j in SPARK_JARS]
+    if get_settings().kafka_auth == "aws-msk-iam":
+        jars.append(SPARK_JARS_DIR / Path(MSK_IAM_JAR).name)
     missing = [j.name for j in jars if not j.exists()]
     if os.name == "nt":
         jars.append(WINDOWS_FS_JAR)
         if not WINDOWS_FS_JAR.exists():
             missing.append(WINDOWS_FS_JAR.name)
     if missing:
-        raise RuntimeError(f"missing {', '.join(missing)}; run `python -m nexusflow.stack init`")
+        raise RuntimeError(
+            f"missing {', '.join(missing)}; run `python -m nexusflow.stack fetch` (add --aws for MSK IAM)"
+        )
     return os.pathsep.join(j.as_posix() for j in jars)
 
 

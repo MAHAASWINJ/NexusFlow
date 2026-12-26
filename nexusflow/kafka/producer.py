@@ -15,10 +15,11 @@ from collections import Counter
 from datetime import UTC, datetime
 from typing import Any
 
-from confluent_kafka import KafkaError, Message, Producer
+from confluent_kafka import KafkaError, Message
 
 from nexusflow.events.schema import Topics
 from nexusflow.events.validation import format_timestamp
+from nexusflow.kafka.clients import Producer
 from nexusflow.kafka.dlq import dlq_headers, dlq_record
 
 log = logging.getLogger("nexusflow.kafka.producer")

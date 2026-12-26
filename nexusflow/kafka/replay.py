@@ -17,10 +17,11 @@ from collections.abc import Callable, Iterable
 from datetime import date, datetime
 from typing import Any
 
-from confluent_kafka import Consumer, TopicPartition
+from confluent_kafka import TopicPartition
 
 from nexusflow.events.schema import Topics
 from nexusflow.events.validation import validate
+from nexusflow.kafka.clients import Consumer
 from nexusflow.kafka.producer import EventProducer
 
 log = logging.getLogger("nexusflow.kafka.replay")

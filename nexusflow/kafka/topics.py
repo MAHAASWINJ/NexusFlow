@@ -5,9 +5,10 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 
-from confluent_kafka.admin import AdminClient, NewTopic
+from confluent_kafka.admin import NewTopic
 
 from nexusflow.events.schema import Topics
+from nexusflow.kafka.clients import AdminClient
 
 log = logging.getLogger("nexusflow.kafka.topics")
 

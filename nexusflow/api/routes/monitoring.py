@@ -137,10 +137,10 @@ def streaming(minutes: int = Query(60, ge=1, le=1440)) -> dict[str, Any]:
 
 @router.get("/kafka")
 def kafka() -> dict[str, Any]:
-    from confluent_kafka import Consumer, TopicPartition
-    from confluent_kafka.admin import AdminClient
+    from confluent_kafka import TopicPartition
 
     from nexusflow.events.schema import Topics
+    from nexusflow.kafka.clients import AdminClient, Consumer
 
     bootstrap = get_settings().kafka_bootstrap
     try:
