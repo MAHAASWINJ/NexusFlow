@@ -55,19 +55,21 @@ def run_checks(conn: psycopg.Connection, s: Settings, window_hours: int = 24) ->
     (age,) = q("SELECT extract(epoch FROM now() - max(loaded_at)) / 60 FROM raw.events")
     results.append(CheckResult("warehouse_freshness_minutes", _grade(age, 90, 24 * 60), age, 90, 24 * 60, {}))
 
-    # 2. Invalid rate: rejected / (valid + rejected) among records that arrived in the window.
-    valid, rejected = q(
-        "SELECT (SELECT count(*) FROM raw.events WHERE kafka_ts > now() - make_interval(hours => %s)), "
-        "(SELECT count(*) FROM raw.quarantine WHERE kafka_ts > now() - make_interval(hours => %s))",
-        window_hours, window_hours)
-    total = valid + rejected
-    rate = rejected / total if total else None
+    # 2. Invalid rate: rejected / (valid + rejected) among records that arrived in the window. The last hour
+    #    catches a sudden surge that a day of good data would dilute; the day catches slow degradation.
     alert = s.dq_invalid_rate_alert
-    reasons = dict(conn.execute(
-        "SELECT errors ->> 0, count(*) FROM raw.quarantine WHERE kafka_ts > now() - make_interval(hours => %s) "
-        "GROUP BY 1 ORDER BY 2 DESC LIMIT 5", (window_hours,)).fetchall())
-    results.append(CheckResult("invalid_record_rate", _grade(rate, alert / 2, alert), rate, alert / 2, alert,
-                               {"valid": valid, "rejected": rejected, "top_reasons": reasons}))
+    for name, hours in (("invalid_record_rate_1h", 1), ("invalid_record_rate", window_hours)):
+        valid, rejected = q(
+            "SELECT (SELECT count(*) FROM raw.events WHERE kafka_ts > now() - make_interval(hours => %s)), "
+            "(SELECT count(*) FROM raw.quarantine WHERE kafka_ts > now() - make_interval(hours => %s))",
+            hours, hours)
+        total = valid + rejected
+        rate = rejected / total if total else None
+        reasons = dict(conn.execute(
+            "SELECT errors ->> 0, count(*) FROM raw.quarantine WHERE kafka_ts > now() - make_interval(hours => %s) "
+            "GROUP BY 1 ORDER BY 2 DESC LIMIT 5", (hours,)).fetchall())
+        results.append(CheckResult(name, _grade(rate, alert / 2, alert), rate, alert / 2, alert,
+                                   {"valid": valid, "rejected": rejected, "top_reasons": reasons}))
 
     # 3. Required fields: null customer_id / event_ts / event_type in the warehouse (should be impossible).
     (nulls,) = q("SELECT count(*) FROM raw.events WHERE customer_id IS NULL OR event_ts IS NULL OR event_type IS NULL")

@@ -1,0 +1,188 @@
+{
+  "finished_at": "2026-12-26T08:59:04.989719+00:00",
+  "passed": true,
+  "total_seconds": 331.3,
+  "steps": [
+    {
+      "step": 1,
+      "name": "Platform services running",
+      "ok": true,
+      "seconds": 3.4,
+      "detail": {
+        "status": [
+          "postgres         running  127.0.0.1:15432 ",
+          "kafka            running  127.0.0.1:19092   249 MB",
+          "spark-streaming  running                    1,315 MB"
+        ]
+      }
+    },
+    {
+      "step": 2,
+      "name": "Generate events with injected faults and publish to Kafka",
+      "ok": true,
+      "seconds": 2.9,
+      "detail": {
+        "seed": 275213,
+        "summary": "6017 records in 1.2s (4936/s); per topic {'ecommerce.activity': 5314, 'ecommerce.transactions': 703}; producer {'sent': 6017, 'delivered': 6017}; undelivered 0; injected {'fault:schema_v2': 311, 'fault:out_of_order': 184, 'fault:missing_field': 60, '"
+      }
+    },
+    {
+      "step": 3,
+      "name": "Spark streams Bronze, Silver and Quarantine (validated, de-duplicated)",
+      "ok": true,
+      "seconds": 150.9,
+      "detail": {
+        "kafka_offsets": 211631,
+        "processed": {
+          "bronze": 211762,
+          "quarantine": 211665,
+          "silver": 211762
+        }
+      }
+    },
+    {
+      "step": 4,
+      "name": "Incremental warehouse load (upsert on event_id)",
+      "ok": true,
+      "seconds": 4.8,
+      "detail": {
+        "files": 67,
+        "rows_inserted": 7655,
+        "duplicates": 0
+      }
+    },
+    {
+      "step": 5,
+      "name": "Data-quality checks",
+      "ok": true,
+      "seconds": 0.5,
+      "detail": {
+        "warehouse_freshness_minutes": "pass",
+        "invalid_record_rate": "pass",
+        "required_field_nulls": "pass",
+        "payment_integrity": "pass",
+        "late_event_rate": "warn",
+        "volume_vs_7d_hourly_avg": "pass"
+      }
+    },
+    {
+      "step": 6,
+      "name": "dbt build (models and tests)",
+      "ok": true,
+      "seconds": 28.5,
+      "detail": {
+        "pass": 59,
+        "success": 21
+      }
+    },
+    {
+      "step": 7,
+      "name": "Feast: apply definitions and materialize the online store",
+      "ok": true,
+      "seconds": 17.2,
+      "detail": {
+        "objects": [
+          "customer",
+          "customer_activity",
+          "customer_profile",
+          "purchase_model_v1",
+          "fraud_model_v1"
+        ],
+        "materialized_to": "2026-12-26T08:56:54.347894+00:00"
+      }
+    },
+    {
+      "step": 8,
+      "name": "Train, evaluate and register both models (MLflow)",
+      "ok": true,
+      "seconds": 111.3,
+      "detail": {
+        "purchase": {
+          "version": 3,
+          "promoted": false,
+          "pr_auc": 0.9522
+        },
+        "fraud": {
+          "version": 3,
+          "promoted": false,
+          "pr_auc": 0.8702
+        }
+      }
+    },
+    {
+      "step": 9,
+      "name": "Serve predictions through the API",
+      "ok": true,
+      "seconds": 6.5,
+      "detail": {
+        "health": "ok",
+        "fraud": {
+          "score": 0.8898,
+          "decision": "review",
+          "reasons": [
+            "country differs from usual (US)",
+            "device differs from usual (mobile)",
+            "payment method differs from usual (card)",
+            "3 failed payment attempts on this order"
+          ],
+          "latency_ms": 1988.3
+        },
+        "purchase": {
+          "probability_purchase_7d": 0.7621,
+          "segment": "high",
+          "latency_ms": 629.0
+        }
+      }
+    },
+    {
+      "step": 10,
+      "name": "Monitoring: drift reports, live scoring, alerts",
+      "ok": true,
+      "seconds": 2.5,
+      "detail": {
+        "drift": [
+          [
+            "purchase-propensity",
+            "data",
+            "alert"
+          ],
+          [
+            "purchase-propensity",
+            "prediction",
+            "alert"
+          ],
+          [
+            "fraud-detector",
+            "data",
+            "alert"
+          ],
+          [
+            "fraud-detector",
+            "prediction",
+            "alert"
+          ]
+        ],
+        "live_feed_connected": true,
+        "payments_scored_live": 342,
+        "open_alerts": 14
+      }
+    },
+    {
+      "step": 11,
+      "name": "Dashboard served with live data",
+      "ok": true,
+      "seconds": 2.8,
+      "detail": {
+        "pages": {
+          "/": 200,
+          "/live": 200,
+          "/fraud": 200,
+          "/models": 200,
+          "/drift": 200,
+          "/pipeline": 200
+        },
+        "predictions_logged_since_publish": 338
+      }
+    }
+  ]
+}

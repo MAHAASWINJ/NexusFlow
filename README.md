@@ -5,7 +5,7 @@ Kafka ingestion, Spark Structured Streaming into a Bronze/Silver/Gold Parquet la
 in PostgreSQL, a Feast feature store, scikit-learn models tracked in MLflow, FastAPI inference and
 monitoring services, Airflow orchestration and a React dashboard.
 
-> **Status: under construction (Phases 1–7 complete).** This README is expanded as each phase is
+> **Status: under construction (Phases 1–8 complete).** This README is expanded as each phase is
 > implemented and verified. See [docs/implementation-plan.md](docs/implementation-plan.md) for the
 > plan, the environment findings and the phase exit criteria, and
 > [docs/design-decisions.md](docs/design-decisions.md) for decisions made so far.
@@ -34,6 +34,8 @@ monitoring services, Airflow orchestration and a React dashboard.
   monitoring with alerts ([docs/api.md](docs/api.md), [docs/monitoring.md](docs/monitoring.md)).
 - React dashboard with 18 pages in a black/green/red theme: business KPIs, live stream, fraud monitoring and
   scoring, model registry and drift, pipeline health, data quality, quarantine and alerts.
+- Scripted 11-step end-to-end workflow (passes in 331 s) and failure scenarios for PostgreSQL, Kafka,
+  model loading, bad-data surges and Spark crashes ([docs/reliability.md](docs/reliability.md)).
 
 ## Quick start (runs natively, no Docker)
 

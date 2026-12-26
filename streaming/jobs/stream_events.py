@@ -239,13 +239,29 @@ class ProgressRecorder(StreamingQueryListener):
 
     def __init__(self) -> None:
         super().__init__()
-        import psycopg  # imported lazily: only the driver needs it
-        self._conn = psycopg.connect(get_settings().warehouse_dsn, autocommit=True)
-        self._conn.execute(self.DDL)
+        self._conn = None
+        self._execute(self.DDL)
         self._names: dict[str, str] = {}
 
+    def _execute(self, sql: str, params: tuple = ()) -> None:
+        """Run a statement, reconnecting once if PostgreSQL was restarted since the last call.
+
+        Monitoring must never take the pipeline down: failures are logged and the next call retries.
+        """
+        import psycopg  # imported lazily: only the driver needs it
+        for attempt in (1, 2):
+            try:
+                if self._conn is None or self._conn.closed:
+                    self._conn = psycopg.connect(get_settings().warehouse_dsn, autocommit=True, connect_timeout=5)
+                self._conn.execute(sql, params)
+                return
+            except psycopg.Error as exc:
+                self._conn = None
+                if attempt == 2:
+                    log.warning("could not record streaming progress: %s", exc)
+
     def _status(self, name: str, status: str, run_id: str | None, message: str | None = None) -> None:
-        self._conn.execute(
+        self._execute(
             "INSERT INTO monitoring.stream_status (query_name, status, run_id, message, updated_at) "
             "VALUES (%s, %s, %s, %s, now()) ON CONFLICT (query_name) DO UPDATE SET status = EXCLUDED.status, "
             "run_id = EXCLUDED.run_id, message = EXCLUDED.message, updated_at = now()",
@@ -258,20 +274,17 @@ class ProgressRecorder(StreamingQueryListener):
     def onQueryProgress(self, event) -> None:
         p = json.loads(event.progress.json)
         state = p.get("stateOperators") or []
-        try:
-            self._conn.execute(
-                "INSERT INTO monitoring.stream_progress (query_name, run_id, batch_id, batch_timestamp, "
-                "num_input_rows, input_rows_per_second, processed_rows_per_second, batch_duration_ms, "
-                "trigger_execution_ms, watermark, state_rows, rows_dropped_by_watermark, sink_rows, raw) "
-                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING",
-                (p.get("name") or "unnamed", p["runId"], p["batchId"], p["timestamp"], p.get("numInputRows"),
-                 p.get("inputRowsPerSecond"), p.get("processedRowsPerSecond"), p.get("batchDuration"),
-                 (p.get("durationMs") or {}).get("triggerExecution"), (p.get("eventTime") or {}).get("watermark"),
-                 sum(s.get("numRowsTotal", 0) for s in state),
-                 sum(s.get("numRowsDroppedByWatermark", 0) for s in state),
-                 (p.get("sink") or {}).get("numOutputRows"), json.dumps(p)))
-        except Exception as exc:  # monitoring must never take the pipeline down
-            log.warning("could not record progress: %s", exc)
+        self._execute(
+            "INSERT INTO monitoring.stream_progress (query_name, run_id, batch_id, batch_timestamp, "
+            "num_input_rows, input_rows_per_second, processed_rows_per_second, batch_duration_ms, "
+            "trigger_execution_ms, watermark, state_rows, rows_dropped_by_watermark, sink_rows, raw) "
+            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING",
+            (p.get("name") or "unnamed", p["runId"], p["batchId"], p["timestamp"], p.get("numInputRows"),
+             p.get("inputRowsPerSecond"), p.get("processedRowsPerSecond"), p.get("batchDuration"),
+             (p.get("durationMs") or {}).get("triggerExecution"), (p.get("eventTime") or {}).get("watermark"),
+             sum(s.get("numRowsTotal", 0) for s in state),
+             sum(s.get("numRowsDroppedByWatermark", 0) for s in state),
+             (p.get("sink") or {}).get("numOutputRows"), json.dumps(p)))
 
     def onQueryIdle(self, event) -> None:
         pass

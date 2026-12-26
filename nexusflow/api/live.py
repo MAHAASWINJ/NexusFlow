@@ -71,11 +71,18 @@ class LiveFeed:
                 consumer = Consumer({
                     "bootstrap.servers": get_settings().kafka_bootstrap,
                     "group.id": f"nexusflow-api-live-{uuid.uuid4().hex[:8]}", "enable.auto.commit": False,
-                    "auto.offset.reset": "latest", "socket.timeout.ms": 5000, "session.timeout.ms": 10000})
+                    "auto.offset.reset": "latest", "socket.timeout.ms": 5000, "session.timeout.ms": 10000,
+                    "error_cb": self._on_kafka_error})
                 consumer.subscribe(list(Topics.INGEST))
+                last_probe = 0.0
                 while not self._stop.is_set():
                     msgs = consumer.consume(500, timeout=1.0)
-                    self.connected = True
+                    # The client does not raise when the broker disappears (it retries and logs), so
+                    # reachability is confirmed with a cheap metadata request every 10 seconds.
+                    if msgs or time.monotonic() - last_probe > 10:
+                        if not msgs:
+                            consumer.list_topics(timeout=3)
+                        self.connected, self.last_error, last_probe = True, None, time.monotonic()
                     for m in msgs:
                         if m.error():
                             continue
@@ -87,6 +94,11 @@ class LiveFeed:
             finally:
                 if consumer is not None:
                     consumer.close()
+
+    def _on_kafka_error(self, err) -> None:
+        from confluent_kafka import KafkaError
+        if err.code() in (KafkaError._ALL_BROKERS_DOWN, KafkaError._TRANSPORT):
+            self.connected, self.last_error = False, err.str()
 
     # ------------------------------------------------------------------ processing
     def _handle(self, topic: str, raw: bytes | None) -> None:

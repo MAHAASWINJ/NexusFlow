@@ -72,6 +72,9 @@ def health() -> dict[str, Any]:
         checks["postgres"] = f"error: {exc}"
     checks["kafka_live_feed"] = "ok" if feed.connected else f"disconnected: {feed.last_error}"
     for name in ("purchase-propensity", "fraud-detector"):
+        if checks["postgres"] != "ok":  # the registry lives on the same server; do not wait on its retries
+            checks[name] = "unavailable: database down"
+            continue
         try:
             from nexusflow.monitoring.registry import champion_version
             checks[name] = f"champion v{champion_version(name).version}"
