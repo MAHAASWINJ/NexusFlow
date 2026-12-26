@@ -88,6 +88,9 @@ def build_spark(app_name: str, *, master: str | None = None, driver_memory: str 
             .config("spark.executor.cores", "1")
             .config("spark.cores.max", os.environ.get("SPARK_CORES_MAX", "2"))
             .config("spark.driver.host", os.environ.get("SPARK_DRIVER_HOST", "127.0.0.1"))
+            # Executors that report the same host read each other's shuffle files straight from disk. True
+            # for native workers on one machine; containers sharing a host name but not a disk need false.
+            .config("spark.shuffle.readHostLocalDisk", os.environ.get("SPARK_READ_HOST_LOCAL_DISK", "true"))
         )
         if os.name == "nt":  # native profile: workers share this machine's data drive (C: is full)
             builder = builder.config("spark.executor.extraJavaOptions", f"-Djava.io.tmpdir={tmp.as_posix()}")

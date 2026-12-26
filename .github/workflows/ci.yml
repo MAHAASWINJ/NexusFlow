@@ -225,6 +225,7 @@ jobs:
       POSTGRES_PASSWORD: unused-here
       JWT_SECRET: unused-here
       SPARK_EXECUTOR_PYTHON: /opt/venv/bin/python   # the executors' interpreter inside the Spark image
+      SPARK_READ_HOST_LOCAL_DISK: "false"   # worker containers share the host name 127.0.0.1, not a disk
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
