@@ -1,23 +1,21 @@
-"""Shared ML plumbing: MLflow setup, evaluation metrics, reference statistics and model promotion.
+"""Shared ML plumbing: MLflow setup, candidate models, evaluation and calibration metrics, reference statistics.
 
-Registry convention: each registered model has a ``champion`` alias (served by the API) and a
-``challenger`` alias (the best model of the latest training run). A challenger is promoted when it beats
-the current champion on the *same* holdout set (the champion is re-scored on the new holdout), by the
-model's primary metric.
+Promotion, rollback and the champion history live in ``nexusflow.ml.lifecycle``.
 """
 
 from __future__ import annotations
 
-import json
 import logging
 import os
-from dataclasses import dataclass
+from collections.abc import Sequence
 from typing import Any
 
 import mlflow
 import numpy as np
 import pandas as pd
-from mlflow import MlflowClient
+from sklearn.compose import ColumnTransformer
+from sklearn.ensemble import HistGradientBoostingClassifier, IsolationForest, RandomForestClassifier
+from sklearn.linear_model import LogisticRegression
 from sklearn.metrics import (
     average_precision_score,
     brier_score_loss,
@@ -26,11 +24,12 @@ from sklearn.metrics import (
     recall_score,
     roc_auc_score,
 )
+from sklearn.pipeline import Pipeline
+from sklearn.preprocessing import OneHotEncoder, StandardScaler
 
 from nexusflow.config import get_settings
 
 log = logging.getLogger("nexusflow.ml")
-CHAMPION, CHALLENGER = "champion", "challenger"
 # Models are saved in skops format (no arbitrary code on load). These are scikit-learn's own tree
 # classes, which skops does not trust by default; nothing else is allowed.
 SKOPS_TRUSTED_TYPES = ["sklearn.tree._tree.Tree", "sklearn.ensemble._hist_gradient_boosting.predictor.TreePredictor"]
@@ -66,6 +65,7 @@ def setup_mlflow(experiment: str) -> str:
 
 
 def classification_metrics(y: np.ndarray, score: np.ndarray, threshold: float) -> dict[str, float]:
+    y, score = np.asarray(y), np.asarray(score)
     pred = (score >= threshold).astype(int)
     out = {
         "roc_auc": roc_auc_score(y, score) if len(set(y)) > 1 else float("nan"),
@@ -78,9 +78,47 @@ def classification_metrics(y: np.ndarray, score: np.ndarray, threshold: float) -
     }
     if np.all((score >= 0) & (score <= 1)):
         out["brier"] = brier_score_loss(y, score)
+        out["ece"] = calibration(y, score)["ece"]
     k = max(1, len(score) // 10)  # precision among the top-scored 10 %
     out["precision_at_top10pct"] = float(np.mean(y[np.argsort(-score)[:k]]))
     return {k: float(v) for k, v in out.items()}
+
+
+def calibration(y: np.ndarray, score: np.ndarray, bins: int = 10) -> dict[str, Any]:
+    """Reliability curve on equal-width bins and the expected calibration error (count-weighted gap)."""
+    y, score = np.asarray(y, float), np.asarray(score, float)
+    idx = np.minimum((score * bins).astype(int), bins - 1)
+    curve, ece = [], 0.0
+    for b in range(bins):
+        mask = idx == b
+        n = int(mask.sum())
+        if not n:
+            continue
+        mean_pred, frac_pos = float(score[mask].mean()), float(y[mask].mean())
+        ece += n / len(y) * abs(mean_pred - frac_pos)
+        curve.append(
+            {"bin": f"{b / bins:.1f}-{(b + 1) / bins:.1f}", "n": n, "mean_score": mean_pred, "positive_rate": frac_pos}
+        )
+    return {"ece": float(ece), "bins": bins, "curve": curve}
+
+
+def build_model(kind: str, params: dict[str, Any], seed: int, categorical: Sequence[str] = ()) -> Any:
+    """A candidate from a training config: ``kind`` is a ``[models.<kind>]`` section name."""
+    onehot = ("cat", OneHotEncoder(handle_unknown="ignore", sparse_output=False), list(categorical))
+    if kind == "random_forest":
+        model = RandomForestClassifier(n_jobs=2, random_state=seed, **params)
+        pre = ColumnTransformer([onehot], remainder="passthrough")
+    elif kind == "gradient_boosting":
+        model = HistGradientBoostingClassifier(random_state=seed, **params)
+        pre = ColumnTransformer([onehot], remainder="passthrough")
+    elif kind == "logistic_regression":
+        model = LogisticRegression(random_state=seed, **params)
+        pre = ColumnTransformer([onehot], remainder=StandardScaler())
+    elif kind == "isolation_forest":
+        return IsolationForest(random_state=seed, contamination="auto", **params)
+    else:
+        raise ValueError(f"unknown model kind {kind!r}")
+    return Pipeline([("pre", pre), ("model", model)])
 
 
 def best_f1_threshold(y: np.ndarray, score: np.ndarray) -> float:
@@ -115,57 +153,3 @@ def reference_stats(features: pd.DataFrame, scores: np.ndarray, bins: int = 10) 
         "mean": float(np.mean(scores)),
     }
     return ref
-
-
-@dataclass
-class Promotion:
-    model_name: str
-    version: str
-    promoted: bool
-    reason: str
-    challenger_metric: float
-    champion_metric: float | None
-
-
-def register_and_promote(
-    model_name: str, run_id: str, artifact_path: str, metric: str, challenger_score: float, score_champion
-) -> Promotion:
-    """Register the run's model, alias it challenger, and promote it to champion if it wins.
-
-    ``score_champion(model_uri) -> float`` evaluates the current champion on the new holdout set.
-    """
-    client = MlflowClient()
-    mv = mlflow.register_model(f"runs:/{run_id}/{artifact_path}", model_name)
-    client.set_registered_model_alias(model_name, CHALLENGER, mv.version)
-    try:
-        champ = client.get_model_version_by_alias(model_name, CHAMPION)
-    except mlflow.exceptions.MlflowException:
-        champ = None
-    champion_score = None
-    if champ is None:
-        promoted, reason = True, "no champion yet"
-    else:
-        champion_score = float(score_champion(f"models:/{model_name}@{CHAMPION}"))
-        promoted = challenger_score > champion_score
-        reason = (
-            f"{metric} {challenger_score:.4f} vs champion v{champ.version} {champion_score:.4f} on the same holdout"
-        )
-    if promoted:
-        client.set_registered_model_alias(model_name, CHAMPION, mv.version)
-    client.set_model_version_tag(
-        model_name, mv.version, "promotion", json.dumps({"promoted": promoted, "reason": reason, "metric": metric})
-    )
-    log.info(
-        "%s v%s: %s (%s)", model_name, mv.version, "promoted to champion" if promoted else "kept as challenger", reason
-    )
-    return Promotion(model_name, mv.version, promoted, reason, challenger_score, champion_score)
-
-
-def promote(model_name: str, version: str) -> None:
-    """Manual promotion (used by the API/dashboard)."""
-    client = MlflowClient()
-    client.get_model_version(model_name, version)  # raises if it does not exist
-    client.set_registered_model_alias(model_name, CHAMPION, version)
-    client.set_model_version_tag(
-        model_name, version, "promotion", json.dumps({"promoted": True, "reason": "manual promotion"})
-    )

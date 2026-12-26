@@ -41,7 +41,7 @@ flowchart LR
 | Streaming lakehouse | Bronze/Silver/Quarantine/Gold queries with independent checkpoints, de-duplication, 10-minute watermark, late-event flags, per-batch progress in PostgreSQL; hard-kill test shows no record lost or duplicated in the committed output | [data-engineering.md](docs/data-engineering.md) |
 | Warehouse | Incremental load with a manifest (reruns load nothing twice), upsert on `event_id`; dbt staging, intermediate, marts and point-in-time feature tables; 59 tests including a leakage check | [warehouse-and-orchestration.md](docs/warehouse-and-orchestration.md) |
 | Orchestration | Prefect flows: hourly load → quality gate → dbt → Gold, daily training, hourly feature materialization, monitoring every 30 minutes, parameterized backfills; retries verified | same |
-| ML | Feast (PostgreSQL offline/online stores); purchase propensity (3 models compared) and fraud detection (random forest vs isolation-forest baseline) on time-based holdouts; champion/challenger promotion | [ml.md](docs/ml.md) |
+| ML and MLOps | Feast (PostgreSQL offline/online stores); purchase propensity and fraud detection (3 supervised candidates each, plus an isolation-forest baseline) on time-based holdouts; training config files with seeds, dataset versions (content hash, rows, time range), calibration (Brier, reliability curve), fraud scenario metrics; gated champion/challenger promotion, rollback with champion history; training-serving consistency test | [ml.md](docs/ml.md) |
 | Serving and monitoring | Predictions from Feast online features; real-time scoring of every payment on the stream; PSI/KS data drift, prediction drift, live fraud precision/recall once labels arrive; data-quality checks and alerts | [api.md](docs/api.md), [monitoring.md](docs/monitoring.md) |
 | Data contracts and lineage | Versioned JSON Schema event contracts with a backward-compatibility gate in CI; generated lineage graph from Kafka topics to API endpoints (dbt manifest + Feast + pipeline stages); measured end-to-end latency | [data-engineering.md](docs/data-engineering.md), [lineage.md](docs/lineage.md) |
 | Security | JWT sign-in with roles (viewer, analyst, admin), scrypt password hashing, rate limiting, audit log, security headers; automated security tests | [security.md](docs/security.md) |
@@ -54,8 +54,8 @@ flowchart LR
 
 | | Result |
 |---|---|
-| Fraud model (time-based holdout, 2.8 % fraud) | PR-AUC **0.870**, precision 0.75, recall 0.87 (isolation-forest baseline: 0.356) |
-| Purchase-propensity model | ROC-AUC 0.844, PR-AUC 0.951 at a 77 % base rate |
+| Fraud model (time-based holdout, 2.8 % fraud) | PR-AUC **0.902**, precision 0.77, recall 0.84, calibration error 0.015 (isolation-forest baseline: 0.356) |
+| Purchase-propensity model | ROC-AUC 0.833, PR-AUC 0.958 at an 82 % base rate, calibration error 0.040 |
 | End-to-end workflow, 11 steps | **passed in 331 s** |
 | Spark crash mid-batch | no record lost or duplicated in the committed Bronze, Silver and Quarantine output (read through Spark's commit log); recovered in 143 s |
 | Failure scenarios | 4/4 pass (PostgreSQL down, Kafka down while producing, model unloadable, bad-data surge) |

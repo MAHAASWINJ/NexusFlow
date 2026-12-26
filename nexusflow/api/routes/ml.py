@@ -6,7 +6,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query
 from mlflow.exceptions import MlflowException
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from nexusflow.api import db
 from nexusflow.api.scoring import TransactionIn, score_customer, score_latest_snapshot, score_transaction
@@ -90,19 +90,52 @@ def models() -> list[dict[str, Any]]:
 
 
 class PromoteIn(BaseModel):
-    version: str
+    version: str = Field(pattern=r"^\d{1,6}$")
+
+
+class RollbackIn(BaseModel):
+    version: str | None = Field(default=None, pattern=r"^\d{1,6}$")
+
+
+def _registry_alert(title: str) -> None:
+    db.execute(
+        "INSERT INTO monitoring.alerts (source, severity, title, details) VALUES ('registry', 'info', %s, '{}'::jsonb)",
+        (title,),
+    )
+
+
+@router.get("/models/{name}/history", dependencies=[Depends(require("read"))])
+def champion_history(name: str) -> dict[str, Any]:
+    from nexusflow.ml.lifecycle import champion, history
+
+    try:
+        return {"model": name, "champion": champion(name), "history": history(name)}
+    except MlflowException as exc:
+        raise HTTPException(404, f"model {name} not found") from exc
 
 
 @router.post("/models/{name}/promote", dependencies=[Depends(require("admin"))])
 def promote(name: str, body: PromoteIn) -> dict[str, Any]:
-    from nexusflow.ml.common import promote as do_promote
+    from nexusflow.ml.lifecycle import promote as do_promote
 
     try:
         do_promote(name, body.version)
     except MlflowException as exc:
         raise HTTPException(404, f"{name} v{body.version} not found") from exc
-    db.execute(
-        "INSERT INTO monitoring.alerts (source, severity, title, details) VALUES ('registry', 'info', %s, '{}'::jsonb)",
-        (f"{name} v{body.version} promoted to champion",),
-    )
+    _registry_alert(f"{name} v{body.version} promoted to champion")
     return {"model": name, "champion": body.version}
+
+
+@router.post("/models/{name}/rollback", dependencies=[Depends(require("admin"))])
+def rollback(name: str, body: RollbackIn | None = None) -> dict[str, Any]:
+    """Champion back to ``version``, or to the previous champion in the history."""
+    from nexusflow.ml.lifecycle import rollback as do_rollback
+
+    try:
+        version = do_rollback(name, body.version if body else None)
+    except MlflowException as exc:
+        raise HTTPException(404, f"{name} or the requested version not found") from exc
+    except (LookupError, ValueError) as exc:
+        raise HTTPException(409, str(exc)) from exc
+    _registry_alert(f"{name} rolled back to v{version}")
+    return {"model": name, "champion": version}

@@ -11,7 +11,8 @@ the production-grade upgrade; every later step updates the status columns below.
 | U2 CI/CD | **Implemented and verified** | 7 jobs green on GitHub Actions (run 51946560692); unit coverage 30 %, with integration 49 % |
 | U3 Observability | **Implemented and verified** | `/metrics` from real sources; Prometheus (14 rules, 6 promtool tests) and Grafana (30 panels); 5 alerts fired on induced failures; `docs/observability.md` |
 | U4 Data engineering | **Implemented and verified** | Contracts + compatibility gate (CI job *Event contracts*, 14 tests); lineage graph checked in CI (6 tests); latency probe p50 96 s → 36.5 s after the validation-partitioning fix (profiled: per-task Python worker start-up, not validation); streaming hard-kill recovery test re-run on the changed plan; `docs/data-engineering.md` |
-| U5–U10 | Planned | — |
+| U5 MLOps | Implemented and verified, except independently generated evaluation sets (scenario slices of the held-out window instead) | configs/ml/*.toml; dataset hash/rows/time range in every run; promotion gates (metric floor, Brier, ECE, margin over champion); rollback CLI/API/dashboard with champion history; 3 fraud candidates selected on validation; 9 unit tests (reproducibility, gates, rollback, fingerprint, calibration) and 2 integration tests (online = offline features; API rollback); both models retrained and promoted through the gates (docs/ml.md) |
+| U6–U10 | Planned | — |
 
 ## 1. What exists today (inventory)
 
@@ -45,7 +46,7 @@ the production-grade upgrade; every later step updates the status columns below.
 | CI/CD | Implemented (U2) |
 | Prometheus/Grafana observability | Implemented and verified (U3) |
 | Cloud deployment / IaC | Not implemented |
-| Model rollback, promotion thresholds, calibration, dataset versioning | Not implemented (rollback is possible by manual promotion of an older version) |
+| Model rollback, promotion thresholds, calibration, dataset versioning | Implemented and verified (U5) |
 
 ## 2. Findings: gaps, debt and risks (by severity)
 

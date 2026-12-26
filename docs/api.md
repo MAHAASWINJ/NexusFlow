@@ -32,7 +32,7 @@ alerts; **admin** for promoting models, user management (`/auth/users`) and the 
 | | `GET /api/v1/predict/purchase/{customer_id}` | Feast online `customer_activity` → purchase champion |
 | | `GET /api/v1/predict/purchase?limit=` | batch-scores the newest feature snapshot |
 | | `GET /api/v1/predictions/recent`, `/predictions/stats` | `monitoring.predictions` (with labels when they arrive) |
-| Registry | `GET /api/v1/models`, `POST /api/v1/models/{name}/promote` | MLflow registry (aliases `champion`, `challenger`) |
+| Registry | `GET /api/v1/models`, `GET /api/v1/models/{name}/history`, `POST /api/v1/models/{name}/promote`, `POST /api/v1/models/{name}/rollback` (admin) | MLflow registry (aliases `champion`, `challenger`), champion history and rollback: see [ml.md](ml.md#rollback-and-champion-history) |
 | Monitoring | `GET /api/v1/monitoring/data-quality`, `POST …/data-quality/run` | `monitoring.dq_results` |
 | | `GET /api/v1/monitoring/drift`, `POST …/drift/run` | `monitoring.drift_reports` |
 | | `GET /api/v1/monitoring/alerts`, `POST …/alerts/{id}/ack` | `monitoring.alerts` |

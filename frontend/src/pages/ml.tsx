@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Play } from "lucide-react";
+import { Play, Undo2 } from "lucide-react";
 import { api, ApiError, useApi } from "../lib/api";
 import { can, useAuth } from "../lib/auth";
 import { fmt } from "../lib/format";
@@ -31,9 +31,20 @@ export function Models() {
     }
   };
 
+  const rollback = async (name: string) => {
+    if (!confirm(`Roll ${name} back to its previous champion? The API serves it within a minute.`)) return;
+    try {
+      const r = await api.post<{ champion: string }>(`/api/v1/models/${encodeURIComponent(name)}/rollback`, {});
+      setMsg({ ok: true, text: `${name} rolled back: v${r.champion} is champion again.` });
+      m.reload();
+    } catch (e) {
+      setMsg({ ok: false, text: (e as ApiError).message });
+    }
+  };
+
   return (
     <>
-      <PageHeader title="Model registry" subtitle="MLflow registered models. The API serves the version behind the champion alias; training promotes a challenger only when it beats the champion on the same holdout set.">
+      <PageHeader title="Model registry" subtitle="MLflow registered models. The API serves the version behind the champion alias; training promotes a challenger only when it passes the promotion gates in configs/ml (metric floor, calibration, and beating the champion on the same holdout set). Every champion change is recorded, so it can be rolled back.">
         <Updated at={m.updatedAt} loading={m.loading} />
       </PageHeader>
       {msg && (msg.ok ? <div className="mb-3 text-sm text-brand">{msg.text}</div> : <ErrorState message={msg.text} />)}
@@ -41,7 +52,12 @@ export function Models() {
         {(d) => (
           <div className="space-y-4">
             {d.map((rm) => (
-              <Card key={rm.name} title={rm.name} subtitle={`champion v${rm.aliases.champion ?? "—"} · challenger v${rm.aliases.challenger ?? "—"}`}>
+              <Card key={rm.name} title={rm.name} subtitle={`champion v${rm.aliases.champion ?? "—"} · challenger v${rm.aliases.challenger ?? "—"}`}
+                action={isAdmin && rm.aliases.champion ? (
+                  <button onClick={() => rollback(rm.name)}
+                    className="inline-flex items-center gap-1 rounded-md border border-danger/50 px-2 py-0.5 text-xs text-danger hover:bg-danger-soft">
+                    <Undo2 size={12} aria-hidden /> Roll back
+                  </button>) : undefined}>
                 <DataTable rows={rm.versions as unknown as Row[]} columns={[
                   { key: "version", label: "Version", render: (r) => `v${r.version}` },
                   { key: "aliases", label: "Alias", render: (r) => (r.aliases as string[]).length
@@ -52,6 +68,8 @@ export function Models() {
                   { key: "precision", label: "Precision", align: "right", render: (r) => fmt.num((r.metrics as Record<string, number>).precision, 3) },
                   { key: "recall", label: "Recall", align: "right", render: (r) => fmt.num((r.metrics as Record<string, number>).recall, 3) },
                   { key: "f1", label: "F1", align: "right", render: (r) => fmt.num((r.metrics as Record<string, number>).f1, 3) },
+                  { key: "brier", label: "Brier", align: "right", render: (r) => fmt.num((r.metrics as Record<string, number>).brier, 3) },
+                  { key: "ece", label: "Calib. error", align: "right", render: (r) => fmt.num((r.metrics as Record<string, number>).ece, 3) },
                   { key: "created_at", label: "Registered", render: (r) => fmt.datetime(new Date(Number(r.created_at)).toISOString()) },
                   { key: "promotion", label: "Promotion decision", render: (r) => <span className="text-xs text-text-muted">{(r.promotion as ModelVersion["promotion"]).reason ?? "—"}</span> },
                   { key: "action", label: "", render: (r) => !isAdmin || (r.aliases as string[]).includes("champion") ? null : (

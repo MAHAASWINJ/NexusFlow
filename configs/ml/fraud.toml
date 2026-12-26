@@ -1,0 +1,33 @@
+# Fraud-detector training configuration (python -m nexusflow.ml.train_fraud [--config PATH]).
+# Every run logs this file's content and SHA-256 to MLflow, so a run can be repeated exactly.
+seed = 42
+primary_metric = "pr_auc"   # fraud is rare (about 3 %): PR-AUC, not accuracy or ROC-AUC
+
+[split]                     # time-ordered: train | validation | test (the latest window, never used for selection)
+test_fraction = 0.25
+val_fraction = 0.2
+min_positives = 20
+
+[promotion]                 # a challenger must pass every gate on the test window to replace the champion
+min_primary_metric = 0.50   # a no-skill model scores the fraud rate (about 0.03)
+min_improvement = 0.0       # must beat the champion, re-scored on the same window, by more than this
+max_brier = 0.05
+max_ece = 0.05              # expected calibration error, 10 equal-width bins
+
+# No class_weight: on this data, balanced weighting inflated the scores (ECE 0.024 vs 0.015 for the random
+# forest) and lowered validation PR-AUC (0.937 vs 0.952). The decision threshold is tuned on validation anyway.
+[models.random_forest]
+n_estimators = 300
+max_depth = 12
+min_samples_leaf = 3
+
+[models.gradient_boosting]
+max_iter = 300
+learning_rate = 0.05
+max_leaf_nodes = 31
+
+[models.logistic_regression]
+max_iter = 2000
+
+[models.isolation_forest]   # unsupervised baseline: never sees labels, never promoted
+n_estimators = 200
