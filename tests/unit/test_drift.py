@@ -1,4 +1,5 @@
 """Drift statistics: stable data stays quiet, an injected shift raises an alert."""
+
 from __future__ import annotations
 
 import numpy as np
@@ -13,8 +14,13 @@ rng = np.random.default_rng(7)
 
 
 def training_frame(n: int = 5000) -> pd.DataFrame:
-    return pd.DataFrame({"amount_usd": rng.lognormal(4.5, 0.6, n), "views_7d": rng.poisson(8, n).astype(float),
-                         "country": rng.choice(["US", "DE", "IN"], n, p=[0.5, 0.3, 0.2])})
+    return pd.DataFrame(
+        {
+            "amount_usd": rng.lognormal(4.5, 0.6, n),
+            "views_7d": rng.poisson(8, n).astype(float),
+            "country": rng.choice(["US", "DE", "IN"], n, p=[0.5, 0.3, 0.2]),
+        }
+    )
 
 
 def test_psi_is_near_zero_for_the_same_distribution():

@@ -5,6 +5,7 @@
 Interactive docs at /docs. The built dashboard (frontend/dist) is served from / when present.
 Every /api route requires a bearer token (see nexusflow.api.security); /health stays public for probes.
 """
+
 from __future__ import annotations
 
 import asyncio
@@ -37,6 +38,7 @@ async def lifespan(app: FastAPI):
         with db.pool().connection() as conn:  # monitoring, audit and user tables
             from nexusflow.api.security import ensure_schema as ensure_auth_schema
             from nexusflow.monitoring.drift import ensure_schema
+
             ensure_schema(conn)
             ensure_auth_schema(conn)
     except (psycopg.OperationalError, PoolTimeout) as exc:  # start anyway; /health reports it
@@ -48,15 +50,26 @@ async def lifespan(app: FastAPI):
     db.pool().close()
 
 
-app = FastAPI(title="NexusFlow API", version="1.0.0", lifespan=lifespan,
-              description="Real-time e-commerce analytics, ML predictions and platform monitoring.")
-app.add_middleware(CORSMiddleware, allow_origins=get_settings().cors_origins, allow_credentials=False,
-                   allow_methods=["GET", "POST"], allow_headers=["Authorization", "Content-Type"])
+app = FastAPI(
+    title="NexusFlow API",
+    version="1.0.0",
+    lifespan=lifespan,
+    description="Real-time e-commerce analytics, ML predictions and platform monitoring.",
+)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=get_settings().cors_origins,
+    allow_credentials=False,
+    allow_methods=["GET", "POST"],
+    allow_headers=["Authorization", "Content-Type"],
+)
 
 STATE_CHANGING = {"POST", "PUT", "PATCH", "DELETE"}
 NOT_AUDITED = ("/api/v1/auth/login", "/api/v1/predict/")  # login audits itself; predictions are logged elsewhere
-CSP = ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
-       "connect-src 'self' ws: wss:; frame-ancestors 'none'; base-uri 'self'")
+CSP = (
+    "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+    "connect-src 'self' ws: wss:; frame-ancestors 'none'; base-uri 'self'"
+)
 
 
 @app.middleware("http")
@@ -68,8 +81,9 @@ async def guard(request: Request, call_next):
         retry = limiter.check(key, limit)
         if retry is not None:
             audit(None, "rate_limited", request, 429, {"bucket": key.split(":")[0]})
-            return JSONResponse(status_code=429, content={"detail": "rate limit exceeded"},
-                                headers={"Retry-After": str(int(retry) + 1)})
+            return JSONResponse(
+                status_code=429, content={"detail": "rate limit exceeded"}, headers={"Retry-After": str(int(retry) + 1)}
+            )
     response = await call_next(request)
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["X-Frame-Options"] = "DENY"
@@ -110,6 +124,7 @@ def health() -> dict[str, Any]:
             continue
         try:
             from nexusflow.monitoring.registry import champion_version
+
             checks[name] = f"champion v{champion_version(name).version}"
         except Exception as exc:
             checks[name] = f"unavailable: {exc}"
@@ -120,6 +135,7 @@ def health() -> dict[str, Any]:
 @app.get("/api/v1/system/services", tags=["system"], dependencies=[Depends(require("read"))])
 def services() -> list[dict[str, Any]]:
     from nexusflow.stack import SERVICES
+
     s = get_settings()
     out = []
     for name, svc in SERVICES.items():

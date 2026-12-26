@@ -5,6 +5,7 @@ Files written by an attempt that failed before committing may remain in the dire
 listed there, so a reader that simply lists the directory can see partial or duplicated batches.
 ``committed_files`` reads the log (latest ``N.compact`` file plus later batch files) instead.
 """
+
 from __future__ import annotations
 
 import json
@@ -64,8 +65,9 @@ def read_table(*parts: str, columns: list[str] | None = None, settings: Settings
     files = committed_files(base)
     if not files:
         return pa.table({})
-    dataset = ds.dataset(files, format="parquet", partitioning=ds.partitioning(flavor="hive"),
-                         partition_base_dir=base.as_posix())
+    dataset = ds.dataset(
+        files, format="parquet", partitioning=ds.partitioning(flavor="hive"), partition_base_dir=base.as_posix()
+    )
     return dataset.to_table(columns=columns)
 
 
@@ -74,6 +76,7 @@ def read_directory(*parts: str, columns: list[str] | None = None, settings: Sett
     base = table_path(*parts, settings=settings)
     if not base.exists():  # only a table that does not exist yet reads as empty
         return pa.table({})
-    dataset = ds.dataset(base.as_posix(), format="parquet", partitioning="hive", exclude_invalid_files=True,
-                         ignore_prefixes=[".", "_"])
+    dataset = ds.dataset(
+        base.as_posix(), format="parquet", partitioning="hive", exclude_invalid_files=True, ignore_prefixes=[".", "_"]
+    )
     return dataset.to_table(columns=columns)

@@ -6,6 +6,7 @@ fail fast at startup instead of surfacing later as confusing connection errors.
 Everything runs natively on the host (no containers): PostgreSQL and Kafka listen on 127.0.0.1, and
 the lakehouse, checkpoints, MLflow artifacts and service state live under ``data_dir``.
 """
+
 from __future__ import annotations
 
 from functools import lru_cache
@@ -75,8 +76,10 @@ class Settings(BaseSettings):
         return self.data_dir / "mlartifacts"
 
     def dsn(self, db: str | None = None) -> str:
-        return (f"postgresql://{self.postgres_user}:{self.postgres_password.get_secret_value()}"
-                f"@{self.postgres_host}:{self.postgres_port}/{db or self.postgres_db}")
+        return (
+            f"postgresql://{self.postgres_user}:{self.postgres_password.get_secret_value()}"
+            f"@{self.postgres_host}:{self.postgres_port}/{db or self.postgres_db}"
+        )
 
     @property
     def warehouse_dsn(self) -> str:
@@ -90,4 +93,4 @@ class Settings(BaseSettings):
 
 @lru_cache
 def get_settings() -> Settings:
-    return Settings()  # type: ignore[call-arg]  # required fields come from the environment
+    return Settings()  # required fields come from the environment

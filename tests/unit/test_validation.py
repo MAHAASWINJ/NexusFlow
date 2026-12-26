@@ -11,11 +11,21 @@ NOW = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
 
 def payment(**overrides):
     rec = {
-        "event_id": "0b7a5a1e-1c2d-4e5f-8a9b-0c1d2e3f4a5b", "event_type": "payment_completed",
-        "event_timestamp": "2026-12-01T11:59:00.000Z", "ingestion_timestamp": "2026-12-01T11:59:01.250Z",
-        "customer_id": "C000042", "session_id": "s-1", "order_id": "O000000000001", "amount": 120.5,
-        "currency": "EUR", "payment_method": "card", "device_type": "mobile", "device_os": "ios",
-        "country": "DE", "source": "payment-service", "schema_version": 1,
+        "event_id": "0b7a5a1e-1c2d-4e5f-8a9b-0c1d2e3f4a5b",
+        "event_type": "payment_completed",
+        "event_timestamp": "2026-12-01T11:59:00.000Z",
+        "ingestion_timestamp": "2026-12-01T11:59:01.250Z",
+        "customer_id": "C000042",
+        "session_id": "s-1",
+        "order_id": "O000000000001",
+        "amount": 120.5,
+        "currency": "EUR",
+        "payment_method": "card",
+        "device_type": "mobile",
+        "device_os": "ios",
+        "country": "DE",
+        "source": "payment-service",
+        "schema_version": 1,
     }
     rec.update(overrides)
     return rec
@@ -51,10 +61,15 @@ def test_invalid_amounts_are_rejected(amount):
     assert not validate(payment(amount=amount), NOW).ok
 
 
-@pytest.mark.parametrize("ts,reason", [
-    ("not-a-timestamp", "unparseable"), ("31/12/2026 10:00", "unparseable"),
-    ("1970-01-01T00:00:00Z", "implausibly old"), ("2999-01-01T00:00:00Z", "future"),
-])
+@pytest.mark.parametrize(
+    "ts,reason",
+    [
+        ("not-a-timestamp", "unparseable"),
+        ("31/12/2026 10:00", "unparseable"),
+        ("1970-01-01T00:00:00Z", "implausibly old"),
+        ("2999-01-01T00:00:00Z", "future"),
+    ],
+)
 def test_invalid_timestamps_are_rejected(ts, reason):
     r = validate(payment(event_timestamp=ts), NOW)
     assert not r.ok and reason in r.errors[0]
@@ -81,10 +96,19 @@ def test_unknown_type_version_and_malformed_ids():
 
 @pytest.mark.parametrize("qty,ok", [(1, True), (100, True), (0, False), (101, False), (2.5, False), (True, False)])
 def test_quantity_bounds(qty, ok):
-    rec = {"event_id": "0b7a5a1e-1c2d-4e5f-8a9b-0c1d2e3f4a5b", "event_type": "add_to_cart",
-           "event_timestamp": "2026-12-01T11:00:00Z", "customer_id": "C000001", "session_id": "s",
-           "product_id": "P00001", "quantity": qty, "device_type": "desktop", "country": "US",
-           "source": "web-frontend", "schema_version": 1}
+    rec = {
+        "event_id": "0b7a5a1e-1c2d-4e5f-8a9b-0c1d2e3f4a5b",
+        "event_type": "add_to_cart",
+        "event_timestamp": "2026-12-01T11:00:00Z",
+        "customer_id": "C000001",
+        "session_id": "s",
+        "product_id": "P00001",
+        "quantity": qty,
+        "device_type": "desktop",
+        "country": "US",
+        "source": "web-frontend",
+        "schema_version": 1,
+    }
     assert validate(rec, NOW).ok is ok
 
 

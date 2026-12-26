@@ -1,4 +1,5 @@
 """ML flows: refresh Feast, retrain both models, register and (if they win) promote them."""
+
 from __future__ import annotations
 
 from prefect import flow, get_run_logger, task
@@ -9,6 +10,7 @@ from orchestration.flows import dbt_build
 @task(retries=2, retry_delay_seconds=30)
 def apply_and_materialize_features() -> str:
     from nexusflow.features.store import apply, materialize
+
     apply()
     return materialize().isoformat()
 
@@ -16,6 +18,7 @@ def apply_and_materialize_features() -> str:
 @task(retries=1, retry_delay_seconds=60, timeout_seconds=3600)
 def train_purchase_model() -> dict:
     from nexusflow.ml.train_purchase import train
+
     promo = train()
     get_run_logger().info("purchase-propensity v%s: %s", promo.version, promo.reason)
     return promo.__dict__
@@ -24,6 +27,7 @@ def train_purchase_model() -> dict:
 @task(retries=1, retry_delay_seconds=60, timeout_seconds=3600)
 def train_fraud_model() -> dict:
     from nexusflow.ml.train_fraud import train
+
     promo = train()
     get_run_logger().info("fraud-detector v%s: %s", promo.version, promo.reason)
     return promo.__dict__

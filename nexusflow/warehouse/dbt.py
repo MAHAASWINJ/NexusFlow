@@ -2,6 +2,7 @@
 
 Usage: python -m nexusflow.warehouse.dbt build      (any dbt arguments: run, test, source freshness, ...)
 """
+
 from __future__ import annotations
 
 import logging
@@ -24,9 +25,14 @@ class DbtResult:
 
 
 def dbt_env(s: Settings) -> dict[str, str]:
-    return {"NEXUSFLOW_PG_HOST": s.postgres_host, "NEXUSFLOW_PG_PORT": str(s.postgres_port),
-            "NEXUSFLOW_PG_USER": s.postgres_user, "NEXUSFLOW_PG_PASSWORD": s.postgres_password.get_secret_value(),
-            "NEXUSFLOW_PG_DB": s.postgres_db, "DBT_SEND_ANONYMOUS_USAGE_STATS": "false"}
+    return {
+        "NEXUSFLOW_PG_HOST": s.postgres_host,
+        "NEXUSFLOW_PG_PORT": str(s.postgres_port),
+        "NEXUSFLOW_PG_USER": s.postgres_user,
+        "NEXUSFLOW_PG_PASSWORD": s.postgres_password.get_secret_value(),
+        "NEXUSFLOW_PG_DB": s.postgres_db,
+        "DBT_SEND_ANONYMOUS_USAGE_STATS": "false",
+    }
 
 
 def run_dbt(*args: str, settings: Settings | None = None) -> DbtResult:

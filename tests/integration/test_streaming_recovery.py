@@ -3,6 +3,7 @@
 Requires the core services and the streaming job:
     python -m nexusflow.stack up core streaming
 """
+
 from __future__ import annotations
 
 import json
@@ -105,8 +106,11 @@ def test_hard_kill_and_restart_neither_loses_nor_duplicates(tmp_path):
     killed_at = time.monotonic()
 
     # Invalid records are matched by their full content: a fault may have removed the event_id.
-    invalid = Counter(canonical(e.value) for e, r in zip(sent, results, strict=True)
-                      if not r.ok and isinstance(e.value, dict) and serializable(e.value))
+    invalid = Counter(
+        canonical(e.value)
+        for e, r in zip(sent, results, strict=True)
+        if not r.ok and isinstance(e.value, dict) and serializable(e.value)
+    )
     deadline = time.monotonic() + 900
     silver_ids: Counter = Counter()
     quarantined: Counter = Counter()

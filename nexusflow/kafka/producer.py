@@ -5,6 +5,7 @@ Kafka without producer-side duplicates from internal retries. A record whose del
 after librdkafka's retries (or that cannot be serialized) is written to the DLQ topic, never dropped
 silently. Duplicates that exist in the source data are passed through; they are removed downstream.
 """
+
 from __future__ import annotations
 
 import json
@@ -24,14 +25,27 @@ log = logging.getLogger("nexusflow.kafka.producer")
 
 
 class EventProducer:
-    def __init__(self, bootstrap: str, *, client_id: str = "nexusflow-producer", linger_ms: int = 20,
-                 dlq_topic: str = Topics.DLQ, extra_config: dict[str, Any] | None = None) -> None:
+    def __init__(
+        self,
+        bootstrap: str,
+        *,
+        client_id: str = "nexusflow-producer",
+        linger_ms: int = 20,
+        dlq_topic: str = Topics.DLQ,
+        extra_config: dict[str, Any] | None = None,
+    ) -> None:
         self.dlq_topic = dlq_topic
         config = {
-            "bootstrap.servers": bootstrap, "client.id": client_id,
-            "enable.idempotence": True, "acks": "all",
-            "compression.type": "lz4", "linger.ms": linger_ms, "batch.size": 131072,
-            "message.send.max.retries": 10, "retry.backoff.ms": 200, "retry.backoff.max.ms": 5000,
+            "bootstrap.servers": bootstrap,
+            "client.id": client_id,
+            "enable.idempotence": True,
+            "acks": "all",
+            "compression.type": "lz4",
+            "linger.ms": linger_ms,
+            "batch.size": 131072,
+            "message.send.max.retries": 10,
+            "retry.backoff.ms": 200,
+            "retry.backoff.max.ms": 5000,
             "delivery.timeout.ms": 120000,
             **(extra_config or {}),
         }
@@ -49,8 +63,9 @@ class EventProducer:
             record = dlq_record(original=msg.value(), errors=errors, stage="produce", source_topic=msg.topic())
             self._produce_raw(self.dlq_topic, msg.key(), record, dlq_headers("produce", errors, msg.topic()))
 
-    def _produce_raw(self, topic: str, key: bytes | str | None, value: bytes,
-                     headers: list[tuple[str, bytes]] | None = None) -> None:
+    def _produce_raw(
+        self, topic: str, key: bytes | str | None, value: bytes, headers: list[tuple[str, bytes]] | None = None
+    ) -> None:
         while True:
             try:
                 self._producer.produce(topic, value=value, key=key, headers=headers, on_delivery=self._on_delivery)
@@ -70,16 +85,23 @@ class EventProducer:
         except (TypeError, ValueError) as exc:
             self.stats["serialization_failed"] += 1
             errors = [f"serialization failed: {exc}"]
-            self._produce_raw(self.dlq_topic, key, dlq_record(original=repr(payload), errors=errors, stage="serialize",
-                                                          source_topic=topic), dlq_headers("serialize", errors, topic))
+            self._produce_raw(
+                self.dlq_topic,
+                key,
+                dlq_record(original=repr(payload), errors=errors, stage="serialize", source_topic=topic),
+                dlq_headers("serialize", errors, topic),
+            )
             return
-        headers = [("event_type", str(payload.get("event_type", payload.get("label_type", ""))).encode()),
-                   ("schema_version", str(payload.get("schema_version", "")).encode())]
+        headers = [
+            ("event_type", str(payload.get("event_type", payload.get("label_type", ""))).encode()),
+            ("schema_version", str(payload.get("schema_version", "")).encode()),
+        ]
         self._produce_raw(topic, key, body, headers)
         self.stats["sent"] += 1
 
-    def send_raw(self, topic: str, key: str | bytes | None, value: bytes,
-                 headers: list[tuple[str, bytes]] | None = None) -> None:
+    def send_raw(
+        self, topic: str, key: str | bytes | None, value: bytes, headers: list[tuple[str, bytes]] | None = None
+    ) -> None:
         """Enqueue an already-serialized record unchanged (used for replays)."""
         self._produce_raw(topic, key, value, headers)
         self.stats["sent"] += 1

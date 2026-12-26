@@ -1,4 +1,5 @@
 """The Spark mapInPandas transform, exercised with pandas only (no Spark needed)."""
+
 from __future__ import annotations
 
 import json
@@ -14,16 +15,30 @@ from nexusflow.lake import committed_files, read_directory, read_table
 from streaming.transforms import PARSED_COLUMNS, parse_and_validate
 
 NOW = datetime(2026, 12, 1, 12, tzinfo=UTC)
-VIEW = {"event_id": "0b7a5a1e-1c2d-4e5f-8a9b-0c1d2e3f4a5b", "event_type": "product_view",
-        "event_timestamp": "2026-12-01T11:00:00Z", "customer_id": "C000001", "session_id": "s",
-        "product_id": "P00001", "device_type": "desktop", "country": "US", "source": "web-frontend",
-        "schema_version": 1}
+VIEW = {
+    "event_id": "0b7a5a1e-1c2d-4e5f-8a9b-0c1d2e3f4a5b",
+    "event_type": "product_view",
+    "event_timestamp": "2026-12-01T11:00:00Z",
+    "customer_id": "C000001",
+    "session_id": "s",
+    "product_id": "P00001",
+    "device_type": "desktop",
+    "country": "US",
+    "source": "web-frontend",
+    "schema_version": 1,
+}
 
 
 def run(values):
-    pdf = pd.DataFrame({"value": values, "topic": ["ecommerce.activity"] * len(values),
-                        "partition": range(len(values)), "offset": range(100, 100 + len(values)),
-                        "kafka_ts": [pd.Timestamp(NOW)] * len(values)})
+    pdf = pd.DataFrame(
+        {
+            "value": values,
+            "topic": ["ecommerce.activity"] * len(values),
+            "partition": range(len(values)),
+            "offset": range(100, 100 + len(values)),
+            "kafka_ts": [pd.Timestamp(NOW)] * len(values),
+        }
+    )
     return next(parse_and_validate(iter([pdf]), NOW))
 
 

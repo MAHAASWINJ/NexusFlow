@@ -12,6 +12,7 @@ Processing contract:
 5. Offsets are committed synchronously only after the whole batch was handled, so a crash replays
    at most the uncommitted batch: at-least-once, never at-most-once.
 """
+
 from __future__ import annotations
 
 import json
@@ -69,18 +70,29 @@ class ConsumerConfig:
 
 
 class ValidatingConsumer:
-    def __init__(self, config: ConsumerConfig, handler: Handler | None = None,
-                 dlq_producer: EventProducer | None = None, clock: Callable[[], datetime] | None = None) -> None:
+    def __init__(
+        self,
+        config: ConsumerConfig,
+        handler: Handler | None = None,
+        dlq_producer: EventProducer | None = None,
+        clock: Callable[[], datetime] | None = None,
+    ) -> None:
         self.cfg = config
         self.handler = handler or (lambda record, meta: None)
         self.clock = clock
-        self._consumer = Consumer({
-            "bootstrap.servers": config.bootstrap, "group.id": config.group_id,
-            "enable.auto.commit": False, "auto.offset.reset": config.auto_offset_reset,
-            "partition.assignment.strategy": "cooperative-sticky", "session.timeout.ms": 15000,
-        })
-        self._dlq = dlq_producer or EventProducer(config.bootstrap, client_id=f"{config.group_id}-dlq",
-                                                  dlq_topic=config.dlq_topic)
+        self._consumer = Consumer(
+            {
+                "bootstrap.servers": config.bootstrap,
+                "group.id": config.group_id,
+                "enable.auto.commit": False,
+                "auto.offset.reset": config.auto_offset_reset,
+                "partition.assignment.strategy": "cooperative-sticky",
+                "session.timeout.ms": 15000,
+            }
+        )
+        self._dlq = dlq_producer or EventProducer(
+            config.bootstrap, client_id=f"{config.group_id}-dlq", dlq_topic=config.dlq_topic
+        )
         self._dedup = DedupCache(config.dedup_window)
         self.stats: Counter[str] = Counter()
         self._subscribed = False
@@ -93,10 +105,18 @@ class ValidatingConsumer:
     def _dead_letter(self, msg: Any, errors: list[str], stage: str) -> None:
         self.stats["dlq"] += 1
         self.stats[f"dlq:{stage}"] += 1
-        self._dlq.send_dlq(msg.key(), dlq_record(original=msg.value(), errors=errors, stage=stage,
-                                                 source_topic=msg.topic(), partition=msg.partition(),
-                                                 offset=msg.offset()),
-                           dlq_headers(stage, errors, msg.topic()))
+        self._dlq.send_dlq(
+            msg.key(),
+            dlq_record(
+                original=msg.value(),
+                errors=errors,
+                stage=stage,
+                source_topic=msg.topic(),
+                partition=msg.partition(),
+                offset=msg.offset(),
+            ),
+            dlq_headers(stage, errors, msg.topic()),
+        )
 
     def _handle(self, record: dict[str, Any], meta: dict[str, Any], msg: Any) -> None:
         for attempt in range(1, self.cfg.max_handler_attempts + 1):
@@ -119,15 +139,19 @@ class ValidatingConsumer:
         except (TypeError, UnicodeDecodeError, json.JSONDecodeError) as exc:
             self._dead_letter(msg, [f"not valid JSON: {exc}"], "parse")
             return
-        meta = {"topic": msg.topic(), "partition": msg.partition(), "offset": msg.offset(),
-                "kafka_timestamp_ms": msg.timestamp()[1]}
+        meta = {
+            "topic": msg.topic(),
+            "partition": msg.partition(),
+            "offset": msg.offset(),
+            "kafka_timestamp_ms": msg.timestamp()[1],
+        }
         if self.cfg.validate_records:
             result = validate(raw, self.clock() if self.clock else None)
             if not result.ok:
                 self.stats["invalid"] += 1
                 self._dead_letter(msg, result.errors, "validate")
                 return
-            record = result.record
+            record = result.valid_record
         else:
             record = raw
         key = str(record.get("event_id") or "")
@@ -135,7 +159,7 @@ class ValidatingConsumer:
             self.stats["duplicates"] += 1
             return
         self.stats["valid"] += 1
-        self._handle(record, meta, msg)  # type: ignore[arg-type]
+        self._handle(record, meta, msg)
 
     def poll_batch(self) -> int:
         """Poll, process and commit one batch. Returns the number of records consumed."""
@@ -155,8 +179,13 @@ class ValidatingConsumer:
             self.stats["commits"] += 1
         return n
 
-    def run(self, *, max_records: int | None = None, idle_timeout: float | None = None,
-            should_stop: Callable[[], bool] | None = None) -> None:
+    def run(
+        self,
+        *,
+        max_records: int | None = None,
+        idle_timeout: float | None = None,
+        should_stop: Callable[[], bool] | None = None,
+    ) -> None:
         """Consume until ``max_records`` were read, no record arrived for ``idle_timeout`` seconds, or stopped."""
         last = time.monotonic()
         while not (should_stop and should_stop()):

@@ -1,4 +1,5 @@
 """Security primitives: password hashing, tokens, permissions, rate limiting (no services needed)."""
+
 from __future__ import annotations
 
 import base64
@@ -54,11 +55,16 @@ def test_wrong_secret_expired_and_none_algorithm_are_rejected():
     now = datetime.now(UTC)
     base = {"sub": "eve", "role": "admin", "iss": "nexusflow", "iat": now, "exp": now + timedelta(minutes=5)}
     _expect_401(jwt.encode(base, "not-the-secret", algorithm="HS256"))
-    _expect_401(jwt.encode({**base, "exp": now - timedelta(seconds=1)}, get_settings().jwt_secret.get_secret_value(),
-                           algorithm="HS256"), "token expired")
+    _expect_401(
+        jwt.encode(
+            {**base, "exp": now - timedelta(seconds=1)}, get_settings().jwt_secret.get_secret_value(), algorithm="HS256"
+        ),
+        "token expired",
+    )
     _expect_401(jwt.encode(base, None, algorithm="none"))  # "alg: none" attack
-    _expect_401(jwt.encode({**base, "iss": "someone-else"}, get_settings().jwt_secret.get_secret_value(),
-                           algorithm="HS256"))
+    _expect_401(
+        jwt.encode({**base, "iss": "someone-else"}, get_settings().jwt_secret.get_secret_value(), algorithm="HS256")
+    )
     _expect_401(jwt.encode({**base, "role": "root"}, get_settings().jwt_secret.get_secret_value(), algorithm="HS256"))
     _expect_401("garbage")
 

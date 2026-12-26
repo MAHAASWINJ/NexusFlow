@@ -9,6 +9,7 @@ Scheduled:         python -m nexusflow.stack up orchestration   (Prefect server 
 Retries: every task retries with a delay. ``NEXUSFLOW_FAIL_ONCE=<task name>[,<task name>]`` makes the
 named tasks fail on their first attempt only; it exists so tests can prove retries work end to end.
 """
+
 from __future__ import annotations
 
 import os
@@ -34,6 +35,7 @@ def _fail_once(name: str) -> None:
 def load_warehouse() -> dict:
     _fail_once("load_warehouse")
     from nexusflow.warehouse.load import run
+
     result = run()
     get_run_logger().info("loaded %d files, %d new rows", result.files, result.rows_inserted)
     return {"files": result.files, "rows_inserted": result.rows_inserted, "per_source": result.per_source}
@@ -52,6 +54,7 @@ def _retry_unless_data_problem(task, task_run, state) -> bool:
 def data_quality_gate(fail_on_error: bool = True) -> list[dict]:
     _fail_once("data_quality_gate")
     from nexusflow.quality import run
+
     ctx = get_run_context()
     results = run(run_id=str(ctx.task_run.flow_run_id))
     failed = [r.check_name for r in results if r.status == "fail"]
@@ -65,6 +68,7 @@ def data_quality_gate(fail_on_error: bool = True) -> list[dict]:
 def dbt_build(select: str | None = None, full_refresh: bool = False) -> dict:
     _fail_once("dbt_build")
     from nexusflow.warehouse.dbt import run_dbt
+
     args = ["build"] + (["--select", select] if select else []) + (["--full-refresh"] if full_refresh else [])
     result = run_dbt(*args)
     if not result.success:
@@ -78,10 +82,8 @@ def gold_batch(days: int | None = 2, on_date: date | None = None) -> str:
     # Spark runs in a child process so its JVM memory is released as soon as the job ends.
     cmd = [sys.executable, "-m", "streaming.jobs.gold_batch"]
     cmd += ["--date", on_date.isoformat()] if on_date else (["--days", str(days)] if days else [])
-    env = {**os.environ, "SPARK_DRIVER_MEMORY": os.environ.get("GOLD_DRIVER_MEMORY", "512m"),
-           "PYTHONPATH": str(ROOT)}
-    proc = subprocess.run(cmd, cwd=ROOT, env=env, capture_output=True, text=True, encoding="utf-8",
-                          errors="replace")
+    env = {**os.environ, "SPARK_DRIVER_MEMORY": os.environ.get("GOLD_DRIVER_MEMORY", "512m"), "PYTHONPATH": str(ROOT)}
+    proc = subprocess.run(cmd, cwd=ROOT, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace")
     summary = [line for line in proc.stdout.splitlines() + proc.stderr.splitlines() if "nexusflow.gold_batch" in line]
     if proc.returncode != 0:
         raise RuntimeError(f"gold batch exited {proc.returncode}: {(proc.stderr or proc.stdout)[-2000:]}")

@@ -9,6 +9,7 @@ Results are stored in ``monitoring.drift_reports``; a PSI above ``DRIFT_PSI_ALER
 Recent inputs come from ``monitoring.predictions`` (logged by the API) and, when too few predictions
 exist, from the newest rows of the dbt feature tables (what the model would see).
 """
+
 from __future__ import annotations
 
 import json
@@ -27,8 +28,13 @@ log = logging.getLogger("nexusflow.monitoring.drift")
 EPS = 1e-4
 # Cumulative "to date" features grow with the age of the data by construction (every account gets older),
 # so their drift is reported for information but never graded into warnings or alerts.
-CUMULATIVE_FEATURES = {"tenure_days", "events_to_date", "purchases_to_date", "countries_to_date",
-                       "days_since_last_purchase"}
+CUMULATIVE_FEATURES = {
+    "tenure_days",
+    "events_to_date",
+    "purchases_to_date",
+    "countries_to_date",
+    "days_since_last_purchase",
+}
 
 DDL = """
 CREATE SCHEMA IF NOT EXISTS monitoring;
@@ -60,8 +66,13 @@ def psi_numeric(edges: list[float], ref_props: list[float], values: np.ndarray) 
 def psi_categorical(ref_props: dict[str, float], values: pd.Series) -> float:
     cur = values.astype(str).value_counts(normalize=True).to_dict()
     keys = set(ref_props) | set(cur)
-    return float(sum((max(cur.get(k, 0), EPS) - max(ref_props.get(k, 0), EPS))
-                     * np.log(max(cur.get(k, 0), EPS) / max(ref_props.get(k, 0), EPS)) for k in keys))
+    return float(
+        sum(
+            (max(cur.get(k, 0), EPS) - max(ref_props.get(k, 0), EPS))
+            * np.log(max(cur.get(k, 0), EPS) / max(ref_props.get(k, 0), EPS))
+            for k in keys
+        )
+    )
 
 
 @dataclass
@@ -109,10 +120,17 @@ def _data_drift(reference: dict, current: pd.DataFrame, s: Settings) -> list[Fea
             values = pd.to_numeric(col, errors="coerce").dropna().to_numpy(float)
             psi = psi_numeric(ref["edges"], ref["proportions"], values)
             ks = ks_2samp(ref["sample"], values) if len(values) and ref.get("sample") else None
-            out.append(FeatureDrift(name, round(psi, 4), grade(psi, s),
-                                    round(float(ks.statistic), 4) if ks else None,
-                                    round(float(ks.pvalue), 6) if ks else None, ref.get("mean"),
-                                    float(values.mean()) if len(values) else None))
+            out.append(
+                FeatureDrift(
+                    name,
+                    round(psi, 4),
+                    grade(psi, s),
+                    round(float(ks.statistic), 4) if ks else None,
+                    round(float(ks.pvalue), 6) if ks else None,
+                    ref.get("mean"),
+                    float(values.mean()) if len(values) else None,
+                )
+            )
         else:
             psi = psi_categorical(ref["proportions"], col)
             out.append(FeatureDrift(name, round(psi, 4), grade(psi, s)))
@@ -133,54 +151,102 @@ def save(conn: psycopg.Connection, report: DriftReport) -> None:
     conn.execute(
         "INSERT INTO monitoring.drift_reports (model_name, model_version, kind, status, summary, details, "
         "sample_source, sample_rows) VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
-        (report.model_name, report.model_version, report.kind, report.status, json.dumps(report.summary),
-         json.dumps(report.details, default=str), report.sample_source, report.sample_rows))
+        (
+            report.model_name,
+            report.model_version,
+            report.kind,
+            report.status,
+            json.dumps(report.summary),
+            json.dumps(report.details, default=str),
+            report.sample_source,
+            report.sample_rows,
+        ),
+    )
     if report.status == "alert":
-        conn.execute("INSERT INTO monitoring.alerts (source, severity, title, details) VALUES (%s, %s, %s, %s)",
-                     ("drift", "warning", f"{report.kind.capitalize()} drift on {report.model_name} "
-                      f"v{report.model_version}", json.dumps(report.summary)))
+        conn.execute(
+            "INSERT INTO monitoring.alerts (source, severity, title, details) VALUES (%s, %s, %s, %s)",
+            (
+                "drift",
+                "warning",
+                f"{report.kind.capitalize()} drift on {report.model_name} v{report.model_version}",
+                json.dumps(report.summary),
+            ),
+        )
 
 
 def ensure_schema(conn: psycopg.Connection) -> None:
     from nexusflow.quality import DDL as QUALITY_DDL
+
     conn.execute(QUALITY_DDL)  # monitoring.alerts
     conn.execute(DDL)
 
 
-def current_inputs(conn: psycopg.Connection, model_name: str, feature_cols: list[str], min_rows: int = 200,
-                   hours: int = 24) -> tuple[pd.DataFrame, np.ndarray, str]:
+def current_inputs(
+    conn: psycopg.Connection, model_name: str, feature_cols: list[str], min_rows: int = 200, hours: int = 24
+) -> tuple[pd.DataFrame, np.ndarray, str]:
     """Recent serving inputs and scores; falls back to the newest feature-table rows."""
     rows = conn.execute(
         "SELECT features, score FROM monitoring.predictions WHERE model_name = %s "
-        "AND predicted_at > now() - make_interval(hours => %s)", (model_name, hours)).fetchall()
+        "AND predicted_at > now() - make_interval(hours => %s)",
+        (model_name, hours),
+    ).fetchall()
     if len(rows) >= min_rows:
         return pd.DataFrame([r[0] for r in rows]), np.array([r[1] for r in rows], float), "predictions"
     return pd.DataFrame(columns=feature_cols), np.array([]), "none"
 
 
-def run_for_model(conn: psycopg.Connection, model_name: str, s: Settings,
-                  fallback: pd.DataFrame | None = None, fallback_scores: np.ndarray | None = None) -> list[DriftReport]:
+def run_for_model(
+    conn: psycopg.Connection,
+    model_name: str,
+    s: Settings,
+    fallback: pd.DataFrame | None = None,
+    fallback_scores: np.ndarray | None = None,
+) -> list[DriftReport]:
     from nexusflow.monitoring.registry import champion_reference
 
     version, reference = champion_reference(model_name)
     cols = list(reference["features"])
     frame, scores, source = current_inputs(conn, model_name, cols)
     if source == "none" and fallback is not None:
-        frame, scores, source = fallback, fallback_scores if fallback_scores is not None else np.array([]), \
-            "feature_table"
+        frame, scores, source = (
+            fallback,
+            fallback_scores if fallback_scores is not None else np.array([]),
+            "feature_table",
+        )
     reports: list[DriftReport] = []
     if len(frame):
         feats = data_drift(reference, frame, s)
         status = overall([f.status for f in feats])
         drifted = [f.feature for f in feats if f.status in ("warn", "alert")]
-        reports.append(DriftReport(model_name, version, "data", status, source, len(frame),
-                                   {"max_psi": max((f.psi for f in feats), default=0), "drifted_features": drifted,
-                                    "features_checked": len(feats)}, [asdict(f) for f in feats]))
+        reports.append(
+            DriftReport(
+                model_name,
+                version,
+                "data",
+                status,
+                source,
+                len(frame),
+                {
+                    "max_psi": max((f.psi for f in feats), default=0),
+                    "drifted_features": drifted,
+                    "features_checked": len(feats),
+                },
+                [asdict(f) for f in feats],
+            )
+        )
     if len(scores):
         psi, status = prediction_drift(reference, scores, s)
-        reports.append(DriftReport(model_name, version, "prediction", status, source, len(scores),
-                                   {"psi": psi, "reference_mean": reference["prediction"]["mean"],
-                                    "current_mean": float(np.mean(scores))}))
+        reports.append(
+            DriftReport(
+                model_name,
+                version,
+                "prediction",
+                status,
+                source,
+                len(scores),
+                {"psi": psi, "reference_mean": reference["prediction"]["mean"], "current_mean": float(np.mean(scores))},
+            )
+        )
     for r in reports:
         save(conn, r)
     return reports
@@ -192,10 +258,12 @@ def fraud_performance(conn: psycopg.Connection, s: Settings, days: int = 7) -> D
         "SELECT p.score, p.decision, l.is_fraud, p.model_version FROM monitoring.predictions p "
         "JOIN raw.fraud_labels l ON l.order_id = p.entity_id "
         "WHERE p.model_name = 'fraud-detector' AND p.predicted_at > now() - make_interval(days => %s)",
-        (days,)).fetchall()
+        (days,),
+    ).fetchall()
     if len(rows) < 30:
         return None
     from nexusflow.ml.common import classification_metrics
+
     y = np.array([int(r[2]) for r in rows])
     score = np.array([r[0] for r in rows])
     decision = np.array([bool(r[1]) for r in rows])
@@ -204,9 +272,21 @@ def fraud_performance(conn: psycopg.Connection, s: Settings, days: int = 7) -> D
     precision = tp / max(int(decision.sum()), 1)
     recall = tp / max(int(y.sum()), 1)
     status = "alert" if y.sum() and recall < 0.3 else "ok"
-    report = DriftReport("fraud-detector", str(rows[-1][3]), "performance", status, "labelled_predictions",
-                         len(rows), {"precision": round(precision, 4), "recall": round(recall, 4),
-                                     "pr_auc": round(m["pr_auc"], 4), "labelled": len(rows), "frauds": int(y.sum())})
+    report = DriftReport(
+        "fraud-detector",
+        str(rows[-1][3]),
+        "performance",
+        status,
+        "labelled_predictions",
+        len(rows),
+        {
+            "precision": round(precision, 4),
+            "recall": round(recall, 4),
+            "pr_auc": round(m["pr_auc"], 4),
+            "labelled": len(rows),
+            "frauds": int(y.sum()),
+        },
+    )
     save(conn, report)
     return report
 
@@ -214,6 +294,7 @@ def fraud_performance(conn: psycopg.Connection, s: Settings, days: int = 7) -> D
 def run(settings: Settings | None = None) -> list[DriftReport]:
     s = settings or get_settings()
     from nexusflow.monitoring.registry import feature_table_sample
+
     reports: list[DriftReport] = []
     with psycopg.connect(s.warehouse_dsn, autocommit=True) as conn:
         ensure_schema(conn)

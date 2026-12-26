@@ -43,9 +43,18 @@ def test_only_content_faults_make_records_invalid():
 
 
 def test_fault_rates_follow_configuration():
-    g, _ = run(n=20000, faults=FaultConfig(duplicate_rate=0.05, missing_field_rate=0.02, invalid_amount_rate=0,
-                                           late_event_rate=0.04, out_of_order_rate=0, invalid_timestamp_rate=0,
-                                           schema_v2_rate=0.10))
+    g, _ = run(
+        n=20000,
+        faults=FaultConfig(
+            duplicate_rate=0.05,
+            missing_field_rate=0.02,
+            invalid_amount_rate=0,
+            late_event_rate=0.04,
+            out_of_order_rate=0,
+            invalid_timestamp_rate=0,
+            schema_v2_rate=0.10,
+        ),
+    )
     n = sum(v for k, v in g.stats.items() if not k.startswith("fault:"))
     for fault, rate in {"duplicate": 0.05, "missing_field": 0.02, "late": 0.04, "schema_v2": 0.10}.items():
         observed = g.stats.get(f"fault:{fault}", 0) / n
@@ -54,9 +63,23 @@ def test_fault_rates_follow_configuration():
 
 
 def test_duplicates_repeat_the_same_event_id():
-    _, ems = run(n=10000, faults=FaultConfig(duplicate_rate=0.05, **{k: 0 for k in (
-        "missing_field_rate", "invalid_amount_rate", "late_event_rate", "out_of_order_rate",
-        "invalid_timestamp_rate", "schema_v2_rate")}))
+    _, ems = run(
+        n=10000,
+        faults=FaultConfig(
+            duplicate_rate=0.05,
+            **{
+                k: 0
+                for k in (
+                    "missing_field_rate",
+                    "invalid_amount_rate",
+                    "late_event_rate",
+                    "out_of_order_rate",
+                    "invalid_timestamp_rate",
+                    "schema_v2_rate",
+                )
+            },
+        ),
+    )
     dups = [e for e in ems if "duplicate" in e.faults]
     ids = Counter(e.value["event_id"] for e in ems if e.topic != Topics.LABELS)
     assert dups and all(ids[d.value["event_id"]] == 2 for d in dups)

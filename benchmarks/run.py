@@ -10,6 +10,7 @@ Producer and Spark benchmarks use a throwaway Kafka broker (127.0.0.1:29092, dat
 platform's topics stay untouched; on Windows topics cannot be deleted while Kafka runs, but the whole
 throwaway broker can be stopped and its directory removed. Every number is measured, never estimated.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -40,8 +41,12 @@ S = get_settings()
 BENCH_DIR = S.data_dir / "bench"
 BROKER = "127.0.0.1:29092"
 RESULTS = ROOT / "benchmarks" / "results" / "benchmarks.json"
-TOPICS = {"ecommerce.activity": "bench.activity", "ecommerce.transactions": "bench.transactions",
-          "ecommerce.labels": "bench.labels", "ecommerce.dlq": "bench.dlq"}
+TOPICS = {
+    "ecommerce.activity": "bench.activity",
+    "ecommerce.transactions": "bench.transactions",
+    "ecommerce.labels": "bench.labels",
+    "ecommerce.dlq": "bench.dlq",
+}
 
 
 def record(section: str, key: str, value: Any) -> None:
@@ -54,15 +59,18 @@ def record(section: str, key: str, value: Any) -> None:
 
 # --------------------------------------------------------------------------- throwaway broker
 
+
 class BenchBroker:
     def __enter__(self) -> BenchBroker:
         import base64
         import uuid
+
         shutil.rmtree(BENCH_DIR / "kafka", ignore_errors=True)
         logs = BENCH_DIR / "kafka" / "logs"
         logs.mkdir(parents=True)
         props = BENCH_DIR / "kafka" / "server.properties"
-        props.write_text(f"""process.roles=broker,controller
+        props.write_text(
+            f"""process.roles=broker,controller
 node.id=1
 controller.quorum.voters=1@127.0.0.1:29093
 listeners=PLAINTEXT://127.0.0.1:29092,CONTROLLER://127.0.0.1:29093
@@ -76,17 +84,36 @@ offsets.topic.replication.factor=1
 transaction.state.log.replication.factor=1
 transaction.state.log.min.isr=1
 log.retention.hours=-1
-""", encoding="utf-8")
+""",
+            encoding="utf-8",
+        )
         java = str(JAVA_HOME / "bin" / "java")
         cp = f"{(KAFKA_HOME / 'libs').as_posix()}/*"
         cluster = base64.urlsafe_b64encode(uuid.uuid4().bytes).decode().rstrip("=")
-        subprocess.run([java, "-cp", cp, "kafka.tools.StorageTool", "format", "-t", cluster, "-c", str(props)],
-                       check=True, capture_output=True, env=child_env(S))
+        subprocess.run(
+            [java, "-cp", cp, "kafka.tools.StorageTool", "format", "-t", cluster, "-c", str(props)],
+            check=True,
+            capture_output=True,
+            env=child_env(S),
+        )
         log = open(BENCH_DIR / "kafka.log", "wb")
         self.proc = subprocess.Popen(
-            [java, "-Xms256m", "-Xmx512m", "-XX:+UseG1GC", f"-Dkafka.logs.dir={(BENCH_DIR / 'kafka-logs').as_posix()}",
-             f"-Dlog4j.configuration=file:{(KAFKA_HOME / 'config' / 'log4j.properties').as_posix()}",
-             "-cp", cp, "kafka.Kafka", str(props)], stdout=log, stderr=subprocess.STDOUT, env=child_env(S))
+            [
+                java,
+                "-Xms256m",
+                "-Xmx512m",
+                "-XX:+UseG1GC",
+                f"-Dkafka.logs.dir={(BENCH_DIR / 'kafka-logs').as_posix()}",
+                f"-Dlog4j.configuration=file:{(KAFKA_HOME / 'config' / 'log4j.properties').as_posix()}",
+                "-cp",
+                cp,
+                "kafka.Kafka",
+                str(props),
+            ],
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            env=child_env(S),
+        )
         self.log = log
         deadline = time.monotonic() + 120
         while True:
@@ -98,15 +125,18 @@ log.retention.hours=-1
                 raise RuntimeError(f"benchmark broker did not start; see {BENCH_DIR / 'kafka.log'}")
             time.sleep(1)
         from confluent_kafka.admin import AdminClient, NewTopic
+
         admin = AdminClient({"bootstrap.servers": BROKER})
-        for fut in admin.create_topics([NewTopic(t, num_partitions=6, replication_factor=1)
-                                        for t in TOPICS.values()]).values():
+        for fut in admin.create_topics(
+            [NewTopic(t, num_partitions=6, replication_factor=1) for t in TOPICS.values()]
+        ).values():
             fut.result(30)
         return self
 
     def __exit__(self, *exc) -> None:
         alive = self.proc.poll() is None
-        family = [self.proc, *psutil.Process(self.proc.pid).children(recursive=True)] if alive else []
+        parent = psutil.Process(self.proc.pid) if alive else None
+        family = [parent, *parent.children(recursive=True)] if parent else []
         for p in family:
             with contextlib.suppress(psutil.NoSuchProcess):
                 p.kill()
@@ -120,6 +150,7 @@ log.retention.hours=-1
 def generate_into(broker: str, n: int, seed: int) -> dict[str, Any]:
     from nexusflow.events.generator import HOURLY_INTENSITY, EventGenerator, GeneratorConfig
     from nexusflow.kafka.producer import EventProducer
+
     rate = 50.0
     start = datetime.now(UTC) - timedelta(seconds=n / (rate * min(HOURLY_INTENSITY)))
     gen = EventGenerator(GeneratorConfig(seed=seed, start=start, events_per_second=rate))
@@ -136,10 +167,16 @@ def generate_into(broker: str, n: int, seed: int) -> dict[str, Any]:
     undelivered = producer.flush(300)
     elapsed = time.perf_counter() - t0
     total = sum(counts.values())
-    return {"business_events": n, "records": total, "seconds": round(elapsed, 1),
-            "records_per_second": round(total / elapsed), "undelivered": undelivered,
-            "delivered": producer.stats.get("delivered", 0), "peak_rss_mb": round(peak_rss / 2**20),
-            "per_topic": dict(counts)}
+    return {
+        "business_events": n,
+        "records": total,
+        "seconds": round(elapsed, 1),
+        "records_per_second": round(total / elapsed),
+        "undelivered": undelivered,
+        "delivered": producer.stats.get("delivered", 0),
+        "peak_rss_mb": round(peak_rss / 2**20),
+        "per_topic": dict(counts),
+    }
 
 
 def bench_producer(sizes: list[int]) -> None:
@@ -154,6 +191,7 @@ def bench_producer(sizes: list[int]) -> None:
 def bench_validation(size: int) -> None:
     from nexusflow.events.generator import EventGenerator, GeneratorConfig
     from nexusflow.events.validation import validate
+
     start = datetime.now(UTC) - timedelta(days=10)
     gen = EventGenerator(GeneratorConfig(seed=3, start=start, events_per_second=50))
     # Kept as JSON text (as consumers receive them) to bound memory; timing covers parsing + validation.
@@ -161,8 +199,16 @@ def bench_validation(size: int) -> None:
     t0 = time.perf_counter()
     ok = sum(validate(json.loads(r)).ok for r in records)
     elapsed = time.perf_counter() - t0
-    record("validation", str(len(records)), {"records": len(records), "valid": ok, "seconds": round(elapsed, 1),
-                                             "records_per_second": round(len(records) / elapsed)})
+    record(
+        "validation",
+        str(len(records)),
+        {
+            "records": len(records),
+            "valid": ok,
+            "seconds": round(elapsed, 1),
+            "records_per_second": round(len(records) / elapsed),
+        },
+    )
 
 
 def bench_spark(sizes: list[int]) -> None:
@@ -180,11 +226,21 @@ def bench_spark(sizes: list[int]) -> None:
             gen = generate_into(BROKER, n, seed=7_000 + n % 997)
             # Read only this size's records: everything currently in the topics was just produced for it.
             t0 = time.perf_counter()
-            raw = (spark.read.format("kafka").option("kafka.bootstrap.servers", BROKER)
-                   .option("subscribe", f"{TOPICS['ecommerce.activity']},{TOPICS['ecommerce.transactions']}")
-                   .option("startingOffsets", "earliest").option("endingOffsets", "latest").load()
-                   .select(F.col("value").cast("string").alias("value"), "topic", "partition", "offset",
-                           F.col("timestamp").alias("kafka_ts")))
+            raw = (
+                spark.read.format("kafka")
+                .option("kafka.bootstrap.servers", BROKER)
+                .option("subscribe", f"{TOPICS['ecommerce.activity']},{TOPICS['ecommerce.transactions']}")
+                .option("startingOffsets", "earliest")
+                .option("endingOffsets", "latest")
+                .load()
+                .select(
+                    F.col("value").cast("string").alias("value"),
+                    "topic",
+                    "partition",
+                    "offset",
+                    F.col("timestamp").alias("kafka_ts"),
+                )
+            )
             parsed = raw.mapInPandas(parse_and_validate, PARSED_DDL)
             out = (BENCH_DIR / "silver" / str(n)).resolve()
             shutil.rmtree(out, ignore_errors=True)
@@ -193,9 +249,18 @@ def bench_spark(sizes: list[int]) -> None:
             elapsed = time.perf_counter() - t0
             written = spark.read.parquet(out.as_uri()).count()
             total = raw.count()
-            record("spark_batch", str(n), {"input_records": total, "silver_rows_written": written,
-                                           "seconds": round(elapsed, 1), "records_per_second": round(total / elapsed),
-                                           "master": os.environ["SPARK_MASTER"], "generation": gen["seconds"]})
+            record(
+                "spark_batch",
+                str(n),
+                {
+                    "input_records": total,
+                    "silver_rows_written": written,
+                    "seconds": round(elapsed, 1),
+                    "records_per_second": round(total / elapsed),
+                    "master": os.environ["SPARK_MASTER"],
+                    "generation": gen["seconds"],
+                },
+            )
             # Topics are not emptied between sizes: each run reads everything produced so far and reports
             # its exact input count.
         spark.stop()
@@ -207,6 +272,7 @@ def bench_api(requests: int, concurrency: int) -> None:
     import httpx
 
     from nexusflow.api.client import api_client
+
     custs = [c["customer_id"] for c in api_client().get("/api/v1/analytics/customers?limit=300").json()]
     local = threading.local()
 
@@ -218,8 +284,14 @@ def bench_api(requests: int, concurrency: int) -> None:
         return local.c
 
     def fraud(i: int) -> float:
-        body = {"customer_id": custs[i % len(custs)], "amount_usd": 50 + i % 400, "country": "US",
-                "device_type": "mobile", "payment_method": "card", "session_views": 4}
+        body = {
+            "customer_id": custs[i % len(custs)],
+            "amount_usd": 50 + i % 400,
+            "country": "US",
+            "device_type": "mobile",
+            "payment_method": "card",
+            "session_views": 4,
+        }
         t = time.perf_counter()
         client().post("/api/v1/predict/fraud", json=body).raise_for_status()
         return (time.perf_counter() - t) * 1000
@@ -235,6 +307,7 @@ def bench_api(requests: int, concurrency: int) -> None:
         return (time.perf_counter() - t) * 1000
 
     import statistics
+
     for name, fn in (("predict_fraud", fraud), ("predict_purchase", purchase), ("analytics_overview", overview)):
         fn(0)  # warm-up (model load, connection pool)
         for conc in (1, concurrency):
@@ -242,28 +315,66 @@ def bench_api(requests: int, concurrency: int) -> None:
             with ThreadPoolExecutor(conc) as pool:
                 lat = sorted(pool.map(fn, range(requests)))
             wall = time.perf_counter() - t0
-            record("api", f"{name}_c{conc}", {
-                "requests": requests, "concurrency": conc, "p50_ms": round(statistics.median(lat), 1),
-                "p95_ms": round(lat[int(len(lat) * 0.95) - 1], 1), "p99_ms": round(lat[int(len(lat) * 0.99) - 1], 1),
-                "throughput_rps": round(requests / wall, 1)})
+            record(
+                "api",
+                f"{name}_c{conc}",
+                {
+                    "requests": requests,
+                    "concurrency": conc,
+                    "p50_ms": round(statistics.median(lat), 1),
+                    "p95_ms": round(lat[int(len(lat) * 0.95) - 1], 1),
+                    "p99_ms": round(lat[int(len(lat) * 0.99) - 1], 1),
+                    "throughput_rps": round(requests / wall, 1),
+                },
+            )
 
 
 def hardware() -> None:
     import importlib.metadata as md
+
     cpu = platform.processor()
     try:
-        out = subprocess.run(["powershell", "-NoProfile", "-Command",
-                              "(Get-CimInstance Win32_Processor).Name"], capture_output=True, text=True, timeout=30)
+        out = subprocess.run(
+            ["powershell", "-NoProfile", "-Command", "(Get-CimInstance Win32_Processor).Name"],
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
         cpu = out.stdout.strip() or cpu
     except OSError:
         pass
-    record("environment", "machine", {
-        "cpu": cpu, "logical_cpus": psutil.cpu_count(), "physical_cpus": psutil.cpu_count(logical=False),
-        "ram_gb": round(psutil.virtual_memory().total / 2**30, 1), "os": platform.platform(),
-        "python": platform.python_version(), "data_disk": str(S.data_dir.drive or S.data_dir),
-        "versions": {p: md.version(p) for p in ("pyspark", "confluent-kafka", "dbt-core", "feast", "mlflow", "prefect",
-                                                "fastapi", "scikit-learn", "pandas", "pyarrow")},
-        "kafka": "3.9.1", "postgresql": "13.23", "java": "21", "measured_at": datetime.now(UTC).isoformat()})
+    record(
+        "environment",
+        "machine",
+        {
+            "cpu": cpu,
+            "logical_cpus": psutil.cpu_count(),
+            "physical_cpus": psutil.cpu_count(logical=False),
+            "ram_gb": round(psutil.virtual_memory().total / 2**30, 1),
+            "os": platform.platform(),
+            "python": platform.python_version(),
+            "data_disk": str(S.data_dir.drive or S.data_dir),
+            "versions": {
+                p: md.version(p)
+                for p in (
+                    "pyspark",
+                    "confluent-kafka",
+                    "dbt-core",
+                    "feast",
+                    "mlflow",
+                    "prefect",
+                    "fastapi",
+                    "scikit-learn",
+                    "pandas",
+                    "pyarrow",
+                )
+            },
+            "kafka": "3.9.1",
+            "postgresql": "13.23",
+            "java": "21",
+            "measured_at": datetime.now(UTC).isoformat(),
+        },
+    )
 
 
 def main() -> None:

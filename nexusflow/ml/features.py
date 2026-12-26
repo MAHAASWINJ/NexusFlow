@@ -1,4 +1,5 @@
 """Model input definitions shared by training and serving, so both build features the same way."""
+
 from __future__ import annotations
 
 import numpy as np
@@ -9,13 +10,25 @@ from nexusflow.features.definitions import PROFILE_FEATURES, PURCHASE_FEATURES
 PURCHASE_MODEL_COLUMNS = list(PURCHASE_FEATURES)
 
 # Facts of the transaction itself, known when it is scored (from the payment request and its session).
-FRAUD_REQUEST_NUMERIC = ["amount_usd", "event_hour", "failed_attempts_this_order", "session_views",
-                         "session_cart_additions", "session_seconds_to_payment"]
+FRAUD_REQUEST_NUMERIC = [
+    "amount_usd",
+    "event_hour",
+    "failed_attempts_this_order",
+    "session_views",
+    "session_cart_additions",
+    "session_seconds_to_payment",
+]
 FRAUD_REQUEST_CATEGORICAL = ["payment_method", "device_type", "country"]
 FRAUD_PROFILE = list(PROFILE_FEATURES)  # from Feast customer_profile, as of the transaction time
 
-FRAUD_DERIVED = ["has_history", "is_home_country", "is_usual_device", "is_usual_payment_method",
-                 "amount_to_avg_purchase", "amount_to_max_purchase"]
+FRAUD_DERIVED = [
+    "has_history",
+    "is_home_country",
+    "is_usual_device",
+    "is_usual_payment_method",
+    "amount_to_avg_purchase",
+    "amount_to_max_purchase",
+]
 PROFILE_NUMERIC = ["purchases_to_date", "events_to_date", "failed_payments_7d", "countries_to_date", "tenure_days"]
 FRAUD_MODEL_NUMERIC = [*FRAUD_REQUEST_NUMERIC, *PROFILE_NUMERIC, *FRAUD_DERIVED]
 FRAUD_MODEL_CATEGORICAL = FRAUD_REQUEST_CATEGORICAL

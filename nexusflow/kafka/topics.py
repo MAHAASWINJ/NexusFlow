@@ -1,4 +1,5 @@
 """Kafka topic definitions and idempotent creation."""
+
 from __future__ import annotations
 
 import logging
@@ -38,11 +39,17 @@ def ensure_topics(bootstrap: str, partitions: int = 6, timeout: float = 30.0) ->
     wanted = [s for s in topic_specs(partitions) if s.name not in existing]
     if not wanted:
         return []
-    futures = admin.create_topics([
-        NewTopic(s.name, num_partitions=s.partitions, replication_factor=1,
-                 config={"retention.ms": str(s.retention_ms), "cleanup.policy": "delete"})
-        for s in wanted
-    ])
+    futures = admin.create_topics(
+        [
+            NewTopic(
+                s.name,
+                num_partitions=s.partitions,
+                replication_factor=1,
+                config={"retention.ms": str(s.retention_ms), "cleanup.policy": "delete"},
+            )
+            for s in wanted
+        ]
+    )
     for name, fut in futures.items():
         fut.result(timeout=timeout)
         log.info("created topic %s", name)

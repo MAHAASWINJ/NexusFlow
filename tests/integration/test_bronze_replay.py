@@ -1,4 +1,5 @@
 """Bronze replay republishes archived raw records unchanged (needs data already in Bronze)."""
+
 from __future__ import annotations
 
 import json
@@ -23,13 +24,19 @@ def test_replay_one_day_of_bronze_into_an_isolated_topic(kafka_topics):
     if bronze.num_rows == 0:
         pytest.skip("Bronze is empty; start the streaming job and publish events first")
     day = pc.max(bronze.column("ingest_date")).as_py()
-    expected = bronze.filter(pc.and_(pc.equal(bronze.column("ingest_date"), day),
-                                     pc.equal(bronze.column("topic"), Topics.TRANSACTIONS)))
+    expected = bronze.filter(
+        pc.and_(pc.equal(bronze.column("ingest_date"), day), pc.equal(bronze.column("topic"), Topics.TRANSACTIONS))
+    )
 
     with pytest.raises(ValueError):  # replaying into the live topics needs an explicit opt-in
         replay_bronze(kafka_topics.bootstrap, date_from=day, date_to=day, target_topic=lambda t: t)
-    stats = replay_bronze(kafka_topics.bootstrap, date_from=day, date_to=day, topics=[Topics.TRANSACTIONS],
-                          target_topic=lambda t: kafka_topics.replay)
+    stats = replay_bronze(
+        kafka_topics.bootstrap,
+        date_from=day,
+        date_to=day,
+        topics=[Topics.TRANSACTIONS],
+        target_topic=lambda t: kafka_topics.replay,
+    )
     assert stats[kafka_topics.replay] == expected.num_rows and stats["undelivered"] == 0
 
     got = kafka_topics.read(kafka_topics.replay, expected.num_rows, timeout=60)

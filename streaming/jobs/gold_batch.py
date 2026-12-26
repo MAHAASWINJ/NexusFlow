@@ -9,6 +9,7 @@ Each dataset is written with dynamic partition overwrite: only the recomputed pa
 replaced, so reruns and backfills are idempotent. Each partition is written as a single file to
 avoid the small-file problem of the streaming layers.
 """
+
 from __future__ import annotations
 
 import argparse
@@ -35,51 +36,78 @@ def _rate(num, den):
 def daily_revenue(ev: DataFrame) -> DataFrame:
     paid = F.col("event_type") == "payment_completed"
     refund = F.col("event_type") == "refund_issued"
-    return (ev.groupBy("event_date").agg(
-        F.round(F.sum(F.when(paid, F.col("amount_usd")).otherwise(0.0)), 2).alias("gross_revenue_usd"),
-        F.round(F.sum(F.when(refund, F.col("amount_usd")).otherwise(0.0)), 2).alias("refunds_usd"),
-        F.countDistinct(F.when(F.col("event_type") == "order_created", F.col("order_id"))).alias("orders_created"),
-        F.countDistinct(F.when(paid, F.col("order_id"))).alias("orders_paid"),
-        F.countDistinct(F.when(F.col("event_type") == "order_cancelled", F.col("order_id"))).alias("orders_cancelled"),
-        F.countDistinct(F.when(paid, F.col("customer_id"))).alias("paying_customers"))
+    return (
+        ev.groupBy("event_date")
+        .agg(
+            F.round(F.sum(F.when(paid, F.col("amount_usd")).otherwise(0.0)), 2).alias("gross_revenue_usd"),
+            F.round(F.sum(F.when(refund, F.col("amount_usd")).otherwise(0.0)), 2).alias("refunds_usd"),
+            F.countDistinct(F.when(F.col("event_type") == "order_created", F.col("order_id"))).alias("orders_created"),
+            F.countDistinct(F.when(paid, F.col("order_id"))).alias("orders_paid"),
+            F.countDistinct(F.when(F.col("event_type") == "order_cancelled", F.col("order_id"))).alias(
+                "orders_cancelled"
+            ),
+            F.countDistinct(F.when(paid, F.col("customer_id"))).alias("paying_customers"),
+        )
         .withColumn("net_revenue_usd", F.round(F.col("gross_revenue_usd") - F.col("refunds_usd"), 2))
-        .withColumn("avg_order_value_usd", F.round(F.col("gross_revenue_usd") / F.when(F.col("orders_paid") > 0,
-                                                                                        F.col("orders_paid")), 2)))
+        .withColumn(
+            "avg_order_value_usd",
+            F.round(F.col("gross_revenue_usd") / F.when(F.col("orders_paid") > 0, F.col("orders_paid")), 2),
+        )
+    )
 
 
 def product_performance(ev: DataFrame) -> DataFrame:
-    paid_sessions = ev.filter(F.col("event_type") == "payment_completed").select("session_id").distinct() \
+    paid_sessions = (
+        ev.filter(F.col("event_type") == "payment_completed")
+        .select("session_id")
+        .distinct()
         .withColumn("session_paid", F.lit(True))
+    )
     carts = ev.filter(F.col("product_id").isNotNull()).join(paid_sessions, "session_id", "left")
-    return (carts.groupBy("event_date", "product_id").agg(
-        _count("product_view").alias("views"),
-        F.countDistinct(F.when(F.col("event_type") == "product_view", F.col("customer_id"))).alias("unique_viewers"),
-        _count("add_to_cart").alias("cart_additions"),
-        _count("remove_from_cart").alias("cart_removals"),
-        F.sum(F.when(F.col("event_type") == "add_to_cart", F.col("quantity")).otherwise(0)).alias("units_added"),
-        # Orders carry no line items, so purchases are attributed to products added in sessions that paid.
-        F.sum(F.when((F.col("event_type") == "add_to_cart") & F.col("session_paid"), F.col("quantity"))
-              .otherwise(0)).alias("units_in_paid_sessions"))
-        .withColumn("view_to_cart_rate", _rate(F.col("cart_additions"), F.col("views"))))
+    return (
+        carts.groupBy("event_date", "product_id")
+        .agg(
+            _count("product_view").alias("views"),
+            F.countDistinct(F.when(F.col("event_type") == "product_view", F.col("customer_id"))).alias(
+                "unique_viewers"
+            ),
+            _count("add_to_cart").alias("cart_additions"),
+            _count("remove_from_cart").alias("cart_removals"),
+            F.sum(F.when(F.col("event_type") == "add_to_cart", F.col("quantity")).otherwise(0)).alias("units_added"),
+            # Orders carry no line items, so purchases are attributed to products added in sessions that paid.
+            F.sum(
+                F.when((F.col("event_type") == "add_to_cart") & F.col("session_paid"), F.col("quantity")).otherwise(0)
+            ).alias("units_in_paid_sessions"),
+        )
+        .withColumn("view_to_cart_rate", _rate(F.col("cart_additions"), F.col("views")))
+    )
 
 
 def customer_activity(ev: DataFrame) -> DataFrame:
     paid = F.col("event_type") == "payment_completed"
-    return (ev.groupBy("event_date", "customer_id").agg(
-        F.countDistinct("session_id").alias("sessions"), F.count("*").alias("events"),
-        _count("product_view").alias("views"), _count("add_to_cart").alias("cart_additions"),
-        _count("checkout_started").alias("checkouts"), _count("order_created").alias("orders"),
-        _count("payment_completed").alias("payments_completed"), _count("payment_failed").alias("payments_failed"),
+    return ev.groupBy("event_date", "customer_id").agg(
+        F.countDistinct("session_id").alias("sessions"),
+        F.count("*").alias("events"),
+        _count("product_view").alias("views"),
+        _count("add_to_cart").alias("cart_additions"),
+        _count("checkout_started").alias("checkouts"),
+        _count("order_created").alias("orders"),
+        _count("payment_completed").alias("payments_completed"),
+        _count("payment_failed").alias("payments_failed"),
         F.round(F.sum(F.when(paid, F.col("amount_usd")).otherwise(0.0)), 2).alias("spend_usd"),
-        F.countDistinct("country").alias("countries_seen"), F.countDistinct("device_type").alias("devices_seen")))
+        F.countDistinct("country").alias("countries_seen"),
+        F.countDistinct("device_type").alias("devices_seen"),
+    )
 
 
 def conversion_funnel(ev: DataFrame) -> DataFrame:
     stages = ["product_view", "add_to_cart", "checkout_started", "order_created", "payment_completed"]
     per_session = ev.groupBy("event_date", "session_id").agg(
-        *[F.max(F.when(F.col("event_type") == s, 1).otherwise(0)).alias(s) for s in stages])
+        *[F.max(F.when(F.col("event_type") == s, 1).otherwise(0)).alias(s) for s in stages]
+    )
     out = per_session.groupBy("event_date").agg(
-        F.count("*").alias("sessions"), *[F.sum(s).alias(f"sessions_{s}") for s in stages])
+        F.count("*").alias("sessions"), *[F.sum(s).alias(f"sessions_{s}") for s in stages]
+    )
     for prev, cur in pairwise(stages):
         out = out.withColumn(f"rate_{prev}_to_{cur}", _rate(F.col(f"sessions_{cur}"), F.col(f"sessions_{prev}")))
     return out.withColumn("overall_conversion", _rate(F.col("sessions_payment_completed"), F.col("sessions")))
@@ -87,14 +115,22 @@ def conversion_funnel(ev: DataFrame) -> DataFrame:
 
 def payment_analytics(ev: DataFrame) -> DataFrame:
     pay = ev.filter(F.col("event_type").isin("payment_completed", "payment_failed"))
-    return (pay.groupBy("event_date", "payment_method", "country").agg(
-        F.count("*").alias("attempts"), _count("payment_completed").alias("completed"),
-        _count("payment_failed").alias("failed"),
-        F.round(F.sum(F.when(F.col("event_type") == "payment_completed", F.col("amount_usd")).otherwise(0.0)), 2)
-        .alias("revenue_usd"),
-        *[F.sum(F.when(F.col("failure_reason") == r, 1).otherwise(0)).alias(f"failed_{r}")
-          for r in ("insufficient_funds", "card_declined", "gateway_timeout", "suspected_fraud_block")])
-        .withColumn("failure_rate", _rate(F.col("failed"), F.col("attempts"))))
+    return (
+        pay.groupBy("event_date", "payment_method", "country")
+        .agg(
+            F.count("*").alias("attempts"),
+            _count("payment_completed").alias("completed"),
+            _count("payment_failed").alias("failed"),
+            F.round(
+                F.sum(F.when(F.col("event_type") == "payment_completed", F.col("amount_usd")).otherwise(0.0)), 2
+            ).alias("revenue_usd"),
+            *[
+                F.sum(F.when(F.col("failure_reason") == r, 1).otherwise(0)).alias(f"failed_{r}")
+                for r in ("insufficient_funds", "card_declined", "gateway_timeout", "suspected_fraud_block")
+            ],
+        )
+        .withColumn("failure_rate", _rate(F.col("failed"), F.col("attempts")))
+    )
 
 
 def labels(spark: SparkSession) -> DataFrame | None:
@@ -102,43 +138,60 @@ def labels(spark: SparkSession) -> DataFrame | None:
         bronze = spark.read.parquet(lake_path("bronze", "events"))
     except Exception:  # Bronze not written yet
         return None
-    schema = ("label_type STRING, order_id STRING, customer_id STRING, is_fraud BOOLEAN, "
-              "transaction_timestamp STRING, label_timestamp STRING")
-    parsed = (bronze.filter(F.col("topic") == "ecommerce.labels")
-              .select(F.from_json("value", schema).alias("l")).select("l.*")
-              .filter(F.col("label_type") == "fraud")
-              .withColumn("label_ts", F.to_timestamp("label_timestamp")))
+    schema = (
+        "label_type STRING, order_id STRING, customer_id STRING, is_fraud BOOLEAN, "
+        "transaction_timestamp STRING, label_timestamp STRING"
+    )
+    parsed = (
+        bronze.filter(F.col("topic") == "ecommerce.labels")
+        .select(F.from_json("value", schema).alias("l"))
+        .select("l.*")
+        .filter(F.col("label_type") == "fraud")
+        .withColumn("label_ts", F.to_timestamp("label_timestamp"))
+    )
     # Latest label per order (labels could be corrected and re-sent).
-    return parsed.groupBy("order_id").agg(F.max_by("is_fraud", "label_ts").alias("is_fraud"),
-                                          F.max("label_ts").alias("label_ts"))
+    return parsed.groupBy("order_id").agg(
+        F.max_by("is_fraud", "label_ts").alias("is_fraud"), F.max("label_ts").alias("label_ts")
+    )
 
 
 def fraud_statistics(ev: DataFrame, lbl: DataFrame | None) -> DataFrame | None:
     if lbl is None:
         return None
-    payments = ev.filter(F.col("event_type") == "payment_completed") \
-        .select("event_date", "order_id", "country", "device_type", "amount_usd")
+    payments = ev.filter(F.col("event_type") == "payment_completed").select(
+        "event_date", "order_id", "country", "device_type", "amount_usd"
+    )
     joined = payments.join(lbl, "order_id", "inner")
-    return (joined.groupBy("event_date", "country", "device_type").agg(
-        F.count("*").alias("labelled_transactions"),
-        F.sum(F.col("is_fraud").cast("int")).alias("fraud_transactions"),
-        F.round(F.sum(F.when(F.col("is_fraud"), F.col("amount_usd")).otherwise(0.0)), 2).alias("fraud_amount_usd"),
-        F.round(F.sum("amount_usd"), 2).alias("labelled_amount_usd"))
-        .withColumn("fraud_rate", _rate(F.col("fraud_transactions"), F.col("labelled_transactions"))))
+    return (
+        joined.groupBy("event_date", "country", "device_type")
+        .agg(
+            F.count("*").alias("labelled_transactions"),
+            F.sum(F.col("is_fraud").cast("int")).alias("fraud_transactions"),
+            F.round(F.sum(F.when(F.col("is_fraud"), F.col("amount_usd")).otherwise(0.0)), 2).alias("fraud_amount_usd"),
+            F.round(F.sum("amount_usd"), 2).alias("labelled_amount_usd"),
+        )
+        .withColumn("fraud_rate", _rate(F.col("fraud_transactions"), F.col("labelled_transactions")))
+    )
 
 
 def customer_purchase_behaviour(all_events: DataFrame, as_of: date) -> DataFrame:
     """Snapshot per customer from all Silver history up to ``as_of`` (inclusive)."""
     pay = all_events.filter((F.col("event_type") == "payment_completed") & (F.col("event_date") <= F.lit(as_of)))
-    return (pay.groupBy("customer_id").agg(
-        F.countDistinct("order_id").alias("orders"), F.round(F.sum("amount_usd"), 2).alias("total_spend_usd"),
-        F.round(F.avg("amount_usd"), 2).alias("avg_order_value_usd"),
-        F.min("event_ts").alias("first_purchase_ts"), F.max("event_ts").alias("last_purchase_ts"),
-        F.countDistinct("event_date").alias("purchase_days"))
+    return (
+        pay.groupBy("customer_id")
+        .agg(
+            F.countDistinct("order_id").alias("orders"),
+            F.round(F.sum("amount_usd"), 2).alias("total_spend_usd"),
+            F.round(F.avg("amount_usd"), 2).alias("avg_order_value_usd"),
+            F.min("event_ts").alias("first_purchase_ts"),
+            F.max("event_ts").alias("last_purchase_ts"),
+            F.countDistinct("event_date").alias("purchase_days"),
+        )
         .withColumn("days_since_last_purchase", F.datediff(F.lit(as_of), F.to_date("last_purchase_ts")))
         .withColumn("customer_tenure_days", F.datediff(F.lit(as_of), F.to_date("first_purchase_ts")) + 1)
         .withColumn("purchase_frequency_per_30d", F.round(F.col("orders") * 30.0 / F.col("customer_tenure_days"), 3))
-        .withColumn("snapshot_date", F.lit(as_of)))
+        .withColumn("snapshot_date", F.lit(as_of))
+    )
 
 
 def write(df: DataFrame | None, name: str, partition: str) -> int:
@@ -147,8 +200,12 @@ def write(df: DataFrame | None, name: str, partition: str) -> int:
         return 0
     df = df.repartition(partition).cache()  # one file per partition value
     n = df.count()
-    (df.write.mode("overwrite").option("partitionOverwriteMode", "dynamic")
-     .partitionBy(partition).parquet(lake_path("gold", name)))
+    (
+        df.write.mode("overwrite")
+        .option("partitionOverwriteMode", "dynamic")
+        .partitionBy(partition)
+        .parquet(lake_path("gold", name))
+    )
     df.unpersist()
     log.info("%s: %d rows", name, n)
     return n
@@ -169,7 +226,7 @@ def main() -> None:
     if args.date:
         dates = [args.date]
     elif args.days:
-        dates = dates[-args.days:]
+        dates = dates[-args.days :]
     if not dates:
         log.info("Silver is empty; nothing to do")
         return
@@ -182,8 +239,9 @@ def main() -> None:
         "conversion_funnel": write(conversion_funnel(ev), "conversion_funnel", "event_date"),
         "payment_analytics": write(payment_analytics(ev), "payment_analytics", "event_date"),
         "fraud_statistics": write(fraud_statistics(ev, labels(spark)), "fraud_statistics", "event_date"),
-        "customer_purchase_behaviour": write(customer_purchase_behaviour(silver, max(dates)),
-                                             "customer_purchase_behaviour", "snapshot_date"),
+        "customer_purchase_behaviour": write(
+            customer_purchase_behaviour(silver, max(dates)), "customer_purchase_behaviour", "snapshot_date"
+        ),
     }
     log.info("gold batch finished at %s: %s", datetime.now(UTC).isoformat(), results)
 

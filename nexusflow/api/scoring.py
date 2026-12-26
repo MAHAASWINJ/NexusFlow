@@ -1,4 +1,5 @@
 """Online scoring with the champion models: Feast online features + the shared feature functions."""
+
 from __future__ import annotations
 
 import json
@@ -35,12 +36,14 @@ def online_features(service: str, feature_names: list[str], customer_id: str) ->
     import psycopg
 
     from nexusflow.features.store import get_store
+
     with _feast_lock:  # the Feast client is not documented as thread-safe
         for attempt in (1, 2):
             store = get_store()
             try:
-                resp = store.get_online_features(features=store.get_feature_service(service),
-                                                 entity_rows=[{"customer_id": customer_id}]).to_dict()
+                resp = store.get_online_features(
+                    features=store.get_feature_service(service), entity_rows=[{"customer_id": customer_id}]
+                ).to_dict()
                 break
             except psycopg.OperationalError:
                 # Feast's online store keeps one connection; after a PostgreSQL restart it is dead for good.
@@ -51,11 +54,20 @@ def online_features(service: str, feature_names: list[str], customer_id: str) ->
     return {f: (resp.get(f) or [None])[0] for f in feature_names}
 
 
-def log_prediction(model_name: str, version: str, entity_id: str | None, score: float, decision: bool | None,
-                   features: dict[str, Any], latency_ms: float) -> None:
-    db.execute("INSERT INTO monitoring.predictions (model_name, model_version, entity_id, score, decision, features, "
-               "latency_ms) VALUES (%s, %s, %s, %s, %s, %s, %s)",
-               (model_name, version, entity_id, score, decision, json.dumps(features, default=str), latency_ms))
+def log_prediction(
+    model_name: str,
+    version: str,
+    entity_id: str | None,
+    score: float,
+    decision: bool | None,
+    features: dict[str, Any],
+    latency_ms: float,
+) -> None:
+    db.execute(
+        "INSERT INTO monitoring.predictions (model_name, model_version, entity_id, score, decision, features, "
+        "latency_ms) VALUES (%s, %s, %s, %s, %s, %s, %s)",
+        (model_name, version, entity_id, score, decision, json.dumps(features, default=str), latency_ms),
+    )
 
 
 def fraud_reasons(row: pd.Series, profile: dict[str, Any]) -> list[str]:
@@ -87,10 +99,18 @@ def score_transaction(tx: TransactionIn, source: str = "api") -> dict[str, Any]:
     latency = (time.perf_counter() - t0) * 1000
     features = X.iloc[0].to_dict()
     log_prediction("fraud-detector", model.version, tx.order_id, score, flagged, features, latency)
-    return {"model": "fraud-detector", "model_version": model.version, "score": round(score, 4),
-            "threshold": round(model.threshold, 4), "decision": "review" if flagged else "approve",
-            "reasons": fraud_reasons(X.iloc[0], profile), "profile_found": profile.get("events_to_date") is not None,
-            "features": features, "latency_ms": round(latency, 1), "source": source}
+    return {
+        "model": "fraud-detector",
+        "model_version": model.version,
+        "score": round(score, 4),
+        "threshold": round(model.threshold, 4),
+        "decision": "review" if flagged else "approve",
+        "reasons": fraud_reasons(X.iloc[0], profile),
+        "profile_found": profile.get("events_to_date") is not None,
+        "features": features,
+        "latency_ms": round(latency, 1),
+        "source": source,
+    }
 
 
 def score_customer(customer_id: str) -> dict[str, Any]:
@@ -100,25 +120,44 @@ def score_customer(customer_id: str) -> dict[str, Any]:
     X = purchase_frame(pd.DataFrame([feats]))
     score = float(model.model.predict_proba(X)[:, 1][0])
     latency = (time.perf_counter() - t0) * 1000
-    log_prediction("purchase-propensity", model.version, customer_id, score, score >= model.threshold,
-                   X.iloc[0].to_dict(), latency)
-    return {"model": "purchase-propensity", "model_version": model.version, "customer_id": customer_id,
-            "probability_purchase_7d": round(score, 4), "threshold": round(model.threshold, 4),
-            "segment": "high" if score >= 0.7 else "medium" if score >= 0.4 else "low",
-            "features_found": any(v is not None for v in feats.values()), "features": X.iloc[0].to_dict(),
-            "latency_ms": round(latency, 1)}
+    log_prediction(
+        "purchase-propensity", model.version, customer_id, score, score >= model.threshold, X.iloc[0].to_dict(), latency
+    )
+    return {
+        "model": "purchase-propensity",
+        "model_version": model.version,
+        "customer_id": customer_id,
+        "probability_purchase_7d": round(score, 4),
+        "threshold": round(model.threshold, 4),
+        "segment": "high" if score >= 0.7 else "medium" if score >= 0.4 else "low",
+        "features_found": any(v is not None for v in feats.values()),
+        "features": X.iloc[0].to_dict(),
+        "latency_ms": round(latency, 1),
+    }
 
 
 def score_latest_snapshot(limit: int = 50) -> list[dict[str, Any]]:
     """Batch-score every customer in the newest feature snapshot (offline table), highest first."""
     model = load_champion("purchase-propensity")
-    df = pd.DataFrame(db.rows("SELECT * FROM features.feat_customer_daily WHERE snapshot_date = "
-                              "(SELECT max(snapshot_date) FROM features.feat_customer_daily)"))
+    df = pd.DataFrame(
+        db.rows(
+            "SELECT * FROM features.feat_customer_daily WHERE snapshot_date = "
+            "(SELECT max(snapshot_date) FROM features.feat_customer_daily)"
+        )
+    )
     if df.empty:
         return []
     df["score"] = model.model.predict_proba(purchase_frame(df))[:, 1]
     top = df.sort_values("score", ascending=False).head(limit)
-    return [{"customer_id": r.customer_id, "probability_purchase_7d": round(float(r.score), 4),
-             "views_7d": int(r.views_7d), "cart_additions_7d": int(r.cart_additions_7d),
-             "purchases_30d": int(r.purchases_30d), "days_since_last_purchase": int(r.days_since_last_purchase),
-             "snapshot_date": str(r.snapshot_date)} for r in top.itertuples()]
+    return [
+        {
+            "customer_id": r.customer_id,
+            "probability_purchase_7d": round(float(r.score), 4),
+            "views_7d": int(r.views_7d),
+            "cart_additions_7d": int(r.cart_additions_7d),
+            "purchases_30d": int(r.purchases_30d),
+            "days_since_last_purchase": int(r.days_since_last_purchase),
+            "snapshot_date": str(r.snapshot_date),
+        }
+        for r in top.itertuples()
+    ]

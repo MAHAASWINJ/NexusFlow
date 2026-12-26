@@ -4,6 +4,7 @@ Schema version 1 is the original contract. Version 2 (introduced mid-stream to e
 evolution) nests device information (``device: {type, os}``) instead of ``device_type`` and sends
 ``amount`` as a decimal string. ``nexusflow.events.validation`` normalizes both to the canonical form.
 """
+
 from __future__ import annotations
 
 from enum import StrEnum
@@ -22,13 +23,28 @@ class EventType(StrEnum):
     REFUND_ISSUED = "refund_issued"
 
 
-ACTIVITY_TYPES = frozenset({EventType.PRODUCT_VIEW, EventType.PRODUCT_SEARCH, EventType.ADD_TO_CART,
-                            EventType.REMOVE_FROM_CART, EventType.CHECKOUT_STARTED})
-TRANSACTION_TYPES = frozenset({EventType.ORDER_CREATED, EventType.PAYMENT_COMPLETED, EventType.PAYMENT_FAILED,
-                               EventType.ORDER_CANCELLED, EventType.REFUND_ISSUED})
+ACTIVITY_TYPES = frozenset(
+    {
+        EventType.PRODUCT_VIEW,
+        EventType.PRODUCT_SEARCH,
+        EventType.ADD_TO_CART,
+        EventType.REMOVE_FROM_CART,
+        EventType.CHECKOUT_STARTED,
+    }
+)
+TRANSACTION_TYPES = frozenset(
+    {
+        EventType.ORDER_CREATED,
+        EventType.PAYMENT_COMPLETED,
+        EventType.PAYMENT_FAILED,
+        EventType.ORDER_CANCELLED,
+        EventType.REFUND_ISSUED,
+    }
+)
 # Event types that carry money and must have a valid positive amount.
-MONETARY_TYPES = frozenset({EventType.ORDER_CREATED, EventType.PAYMENT_COMPLETED, EventType.PAYMENT_FAILED,
-                            EventType.REFUND_ISSUED})
+MONETARY_TYPES = frozenset(
+    {EventType.ORDER_CREATED, EventType.PAYMENT_COMPLETED, EventType.PAYMENT_FAILED, EventType.REFUND_ISSUED}
+)
 
 
 class Topics:
@@ -45,8 +61,17 @@ def topic_for(event_type: str) -> str:
 
 
 # Fields every event must carry, whatever its type.
-COMMON_REQUIRED = ("event_id", "event_type", "event_timestamp", "customer_id", "session_id",
-                   "device_type", "country", "source", "schema_version")
+COMMON_REQUIRED = (
+    "event_id",
+    "event_type",
+    "event_timestamp",
+    "customer_id",
+    "session_id",
+    "device_type",
+    "country",
+    "source",
+    "schema_version",
+)
 
 # Additional fields required per event type (canonical names, after v2 normalization).
 TYPE_REQUIRED: dict[str, tuple[str, ...]] = {
@@ -64,9 +89,26 @@ TYPE_REQUIRED: dict[str, tuple[str, ...]] = {
 
 # Canonical column order used by Spark, the lakehouse and the warehouse.
 CANONICAL_FIELDS = (
-    "event_id", "event_type", "event_timestamp", "ingestion_timestamp", "customer_id", "product_id",
-    "session_id", "order_id", "amount", "currency", "amount_usd", "quantity", "search_query",
-    "payment_method", "failure_reason", "device_type", "device_os", "country", "source", "schema_version",
+    "event_id",
+    "event_type",
+    "event_timestamp",
+    "ingestion_timestamp",
+    "customer_id",
+    "product_id",
+    "session_id",
+    "order_id",
+    "amount",
+    "currency",
+    "amount_usd",
+    "quantity",
+    "search_query",
+    "payment_method",
+    "failure_reason",
+    "device_type",
+    "device_os",
+    "country",
+    "source",
+    "schema_version",
 )
 
 SUPPORTED_SCHEMA_VERSIONS = (1, 2)

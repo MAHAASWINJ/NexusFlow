@@ -1,4 +1,5 @@
 """Warehouse load, dbt and orchestration against the running PostgreSQL (and Prefect, where noted)."""
+
 from __future__ import annotations
 
 import os
@@ -36,8 +37,10 @@ def test_load_is_incremental_and_idempotent(conn):
     if after[0] == 0:
         pytest.skip("lake is empty; nothing to reconcile")
     # Every file in the manifest was loaded exactly once.
-    dup = conn.execute("SELECT count(*) FROM (SELECT file_path FROM raw.load_manifest "
-                       "GROUP BY source, file_path HAVING count(*) > 1) d").fetchone()[0]
+    dup = conn.execute(
+        "SELECT count(*) FROM (SELECT file_path FROM raw.load_manifest "
+        "GROUP BY source, file_path HAVING count(*) > 1) d"
+    ).fetchone()[0]
     assert dup == 0
 
 

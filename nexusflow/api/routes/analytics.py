@@ -1,4 +1,5 @@
 """Business analytics from the dbt marts (event time, UTC days) and streaming Gold windows."""
+
 from __future__ import annotations
 
 import time
@@ -25,42 +26,70 @@ def _require(table: str) -> None:
 def overview() -> dict[str, Any]:
     _require("marts.mart_daily_kpis")
     days = db.rows("SELECT * FROM marts.mart_daily_kpis ORDER BY date_day DESC LIMIT 2")
-    totals = db.one("SELECT sum(orders_paid) AS orders, round(sum(gross_revenue_usd), 2) AS revenue_usd, "
-                    "round(sum(net_revenue_usd), 2) AS net_revenue_usd, count(*) AS days, min(date_day) AS first_day, "
-                    "max(date_day) AS last_day FROM marts.mart_daily_kpis")
-    customers = db.one("SELECT count(*) AS customers, count(*) FILTER (WHERE paid_orders > 0) AS buyers "
-                       "FROM marts.dim_customers")
-    fraud = db.one("SELECT sum(fraud_orders) AS fraud_orders, sum(labelled_orders) AS labelled, "
-                   "round(sum(fraud_amount_usd), 2) AS fraud_amount_usd FROM marts.mart_fraud_daily")
-    dq = db.one("SELECT sum(valid_records) AS valid, sum(rejected_records) AS rejected "
-                "FROM marts.mart_data_quality_daily")
-    return {"today": days[0] if days else None, "previous_day": days[1] if len(days) > 1 else None,
-            "totals": totals, "customers": customers, "fraud": fraud, "data_quality": dq,
-            "time_basis": "event time, UTC days"}
+    totals = db.one(
+        "SELECT sum(orders_paid) AS orders, round(sum(gross_revenue_usd), 2) AS revenue_usd, "
+        "round(sum(net_revenue_usd), 2) AS net_revenue_usd, count(*) AS days, min(date_day) AS first_day, "
+        "max(date_day) AS last_day FROM marts.mart_daily_kpis"
+    )
+    customers = db.one(
+        "SELECT count(*) AS customers, count(*) FILTER (WHERE paid_orders > 0) AS buyers FROM marts.dim_customers"
+    )
+    fraud = db.one(
+        "SELECT sum(fraud_orders) AS fraud_orders, sum(labelled_orders) AS labelled, "
+        "round(sum(fraud_amount_usd), 2) AS fraud_amount_usd FROM marts.mart_fraud_daily"
+    )
+    dq = db.one(
+        "SELECT sum(valid_records) AS valid, sum(rejected_records) AS rejected FROM marts.mart_data_quality_daily"
+    )
+    return {
+        "today": days[0] if days else None,
+        "previous_day": days[1] if len(days) > 1 else None,
+        "totals": totals,
+        "customers": customers,
+        "fraud": fraud,
+        "data_quality": dq,
+        "time_basis": "event time, UTC days",
+    }
 
 
 @router.get("/revenue")
 def revenue(days: int = Query(30, ge=1, le=365)) -> list[dict[str, Any]]:
     _require("marts.mart_daily_kpis")
-    return db.rows("SELECT * FROM (SELECT * FROM marts.mart_daily_kpis ORDER BY date_day DESC LIMIT %s) d "
-                   "ORDER BY date_day", (days,))
+    return db.rows(
+        "SELECT * FROM (SELECT * FROM marts.mart_daily_kpis ORDER BY date_day DESC LIMIT %s) d ORDER BY date_day",
+        (days,),
+    )
 
 
 @router.get("/funnel")
 def funnel(days: int = Query(30, ge=1, le=365)) -> dict[str, Any]:
     _require("marts.mart_conversion_funnel")
-    daily = db.rows("SELECT * FROM (SELECT * FROM marts.mart_conversion_funnel ORDER BY session_date DESC "
-                    "LIMIT %s) d ORDER BY session_date", (days,))
+    daily = db.rows(
+        "SELECT * FROM (SELECT * FROM marts.mart_conversion_funnel ORDER BY session_date DESC "
+        "LIMIT %s) d ORDER BY session_date",
+        (days,),
+    )
     stages = ["sessions", "viewed", "added_to_cart", "started_checkout", "ordered", "paid"]
     totals = {s: sum(int(d[s]) for d in daily) for s in stages}
-    return {"stages": [{"stage": s, "sessions": totals[s],
-                        "rate_from_start": round(totals[s] / totals["sessions"], 4) if totals["sessions"] else None}
-                       for s in stages], "daily": daily}
+    return {
+        "stages": [
+            {
+                "stage": s,
+                "sessions": totals[s],
+                "rate_from_start": round(totals[s] / totals["sessions"], 4) if totals["sessions"] else None,
+            }
+            for s in stages
+        ],
+        "daily": daily,
+    }
 
 
 @router.get("/products")
-def products(days: int = Query(7, ge=1, le=365), limit: int = Query(20, ge=1, le=200),
-             sort: str = Query("views", pattern="^(views|cart_additions|units_in_paid_sessions)$")) -> list[dict]:
+def products(
+    days: int = Query(7, ge=1, le=365),
+    limit: int = Query(20, ge=1, le=200),
+    sort: str = Query("views", pattern="^(views|cart_additions|units_in_paid_sessions)$"),
+) -> list[dict]:
     _require("marts.mart_product_performance")
     return db.rows(
         f"SELECT product_id, sum(views) AS views, sum(unique_viewers) AS viewer_days, "
@@ -68,25 +97,36 @@ def products(days: int = Query(7, ge=1, le=365), limit: int = Query(20, ge=1, le
         f"round(sum(cart_additions)::numeric / nullif(sum(views), 0), 4) AS view_to_cart_rate "
         f"FROM marts.mart_product_performance WHERE event_date > "
         f"(SELECT max(event_date) FROM marts.mart_product_performance) - %s "
-        f"GROUP BY product_id ORDER BY {sort} DESC LIMIT %s", (days, limit))
+        f"GROUP BY product_id ORDER BY {sort} DESC LIMIT %s",
+        (days, limit),
+    )
 
 
 @router.get("/payments")
 def payments(days: int = Query(30, ge=1, le=365)) -> dict[str, Any]:
     _require("marts.mart_payment_methods")
     where = "WHERE event_date > (SELECT max(event_date) FROM marts.mart_payment_methods) - %s"
-    by_method = db.rows(f"SELECT payment_method, sum(attempts) AS attempts, sum(completed) AS completed, "
-                        f"sum(failed) AS failed, "
-                        f"round(sum(failed)::numeric / nullif(sum(attempts), 0), 4) AS failure_rate, "
-                        f"round(sum(revenue_usd), 2) AS revenue_usd FROM marts.mart_payment_methods {where} "
-                        f"GROUP BY payment_method ORDER BY attempts DESC", (days,))
-    by_country = db.rows(f"SELECT country, sum(attempts) AS attempts, "
-                         f"round(sum(failed)::numeric / nullif(sum(attempts), 0), 4) AS failure_rate, "
-                         f"round(sum(revenue_usd), 2) AS revenue_usd FROM marts.mart_payment_methods {where} "
-                         f"GROUP BY country ORDER BY revenue_usd DESC", (days,))
-    reasons = db.rows("SELECT failure_reason, count(*) AS failures FROM marts.fct_payments WHERE NOT succeeded "
-                      "AND event_date > (SELECT max(event_date) FROM marts.fct_payments) - %s "
-                      "GROUP BY failure_reason ORDER BY failures DESC", (days,))
+    by_method = db.rows(
+        f"SELECT payment_method, sum(attempts) AS attempts, sum(completed) AS completed, "
+        f"sum(failed) AS failed, "
+        f"round(sum(failed)::numeric / nullif(sum(attempts), 0), 4) AS failure_rate, "
+        f"round(sum(revenue_usd), 2) AS revenue_usd FROM marts.mart_payment_methods {where} "
+        f"GROUP BY payment_method ORDER BY attempts DESC",
+        (days,),
+    )
+    by_country = db.rows(
+        f"SELECT country, sum(attempts) AS attempts, "
+        f"round(sum(failed)::numeric / nullif(sum(attempts), 0), 4) AS failure_rate, "
+        f"round(sum(revenue_usd), 2) AS revenue_usd FROM marts.mart_payment_methods {where} "
+        f"GROUP BY country ORDER BY revenue_usd DESC",
+        (days,),
+    )
+    reasons = db.rows(
+        "SELECT failure_reason, count(*) AS failures FROM marts.fct_payments WHERE NOT succeeded "
+        "AND event_date > (SELECT max(event_date) FROM marts.fct_payments) - %s "
+        "GROUP BY failure_reason ORDER BY failures DESC",
+        (days,),
+    )
     return {"by_method": by_method, "by_country": by_country, "failure_reasons": reasons}
 
 
@@ -94,8 +134,10 @@ def payments(days: int = Query(30, ge=1, le=365)) -> dict[str, Any]:
 def customers(limit: int = Query(25, ge=1, le=500), search: str | None = None) -> list[dict[str, Any]]:
     _require("marts.dim_customers")
     if search:
-        return db.rows("SELECT * FROM marts.dim_customers WHERE customer_id ILIKE %s ORDER BY customer_id LIMIT %s",
-                       (f"%{search}%", limit))
+        return db.rows(
+            "SELECT * FROM marts.dim_customers WHERE customer_id ILIKE %s ORDER BY customer_id LIMIT %s",
+            (f"%{search}%", limit),
+        )
     return db.rows("SELECT * FROM marts.dim_customers ORDER BY lifetime_spend_usd DESC LIMIT %s", (limit,))
 
 
@@ -105,27 +147,39 @@ def customer(customer_id: str = Path(pattern=CUSTOMER_ID)) -> dict[str, Any]:
     profile = db.one("SELECT * FROM marts.dim_customers WHERE customer_id = %s", (customer_id,))
     if not profile:
         raise HTTPException(404, f"customer {customer_id} not found")
-    activity = db.rows("SELECT * FROM intermediate.int_customer_daily WHERE customer_id = %s "
-                       "ORDER BY activity_date", (customer_id,))
-    orders = db.rows("SELECT order_id, created_ts, paid_ts, paid_amount_usd, status, payment_method, country, "
-                     "device_type, failed_attempts, is_fraud FROM marts.fct_orders WHERE customer_id = %s "
-                     "ORDER BY created_ts DESC NULLS LAST LIMIT 50", (customer_id,))
-    features = db.one("SELECT * FROM features.feat_customer_daily WHERE customer_id = %s "
-                      "ORDER BY snapshot_date DESC LIMIT 1", (customer_id,))
+    activity = db.rows(
+        "SELECT * FROM intermediate.int_customer_daily WHERE customer_id = %s ORDER BY activity_date", (customer_id,)
+    )
+    orders = db.rows(
+        "SELECT order_id, created_ts, paid_ts, paid_amount_usd, status, payment_method, country, "
+        "device_type, failed_attempts, is_fraud FROM marts.fct_orders WHERE customer_id = %s "
+        "ORDER BY created_ts DESC NULLS LAST LIMIT 50",
+        (customer_id,),
+    )
+    features = db.one(
+        "SELECT * FROM features.feat_customer_daily WHERE customer_id = %s ORDER BY snapshot_date DESC LIMIT 1",
+        (customer_id,),
+    )
     return {"profile": profile, "daily_activity": activity, "orders": orders, "latest_features": features}
 
 
 @router.get("/fraud")
 def fraud(days: int = Query(30, ge=1, le=365)) -> dict[str, Any]:
     _require("marts.mart_fraud_daily")
-    daily = db.rows("SELECT * FROM (SELECT * FROM marts.mart_fraud_daily ORDER BY order_date DESC LIMIT %s) d "
-                    "ORDER BY order_date", (days,))
-    by_country = db.rows("SELECT country, count(*) FILTER (WHERE is_labelled) AS labelled, "
-                         "count(*) FILTER (WHERE is_fraud) AS fraud, round(count(*) FILTER (WHERE is_fraud)::numeric "
-                         "/ nullif(count(*) FILTER (WHERE is_labelled), 0), 4) AS fraud_rate "
-                         "FROM marts.fct_orders GROUP BY country ORDER BY fraud DESC")
-    recent = db.rows("SELECT order_id, customer_id, paid_ts, paid_amount_usd, country, device_type, payment_method, "
-                     "failed_attempts, label_ts FROM marts.fct_orders WHERE is_fraud ORDER BY paid_ts DESC LIMIT 25")
+    daily = db.rows(
+        "SELECT * FROM (SELECT * FROM marts.mart_fraud_daily ORDER BY order_date DESC LIMIT %s) d ORDER BY order_date",
+        (days,),
+    )
+    by_country = db.rows(
+        "SELECT country, count(*) FILTER (WHERE is_labelled) AS labelled, "
+        "count(*) FILTER (WHERE is_fraud) AS fraud, round(count(*) FILTER (WHERE is_fraud)::numeric "
+        "/ nullif(count(*) FILTER (WHERE is_labelled), 0), 4) AS fraud_rate "
+        "FROM marts.fct_orders GROUP BY country ORDER BY fraud DESC"
+    )
+    recent = db.rows(
+        "SELECT order_id, customer_id, paid_ts, paid_amount_usd, country, device_type, payment_method, "
+        "failed_attempts, label_ts FROM marts.fct_orders WHERE is_fraud ORDER BY paid_ts DESC LIMIT 25"
+    )
     return {"daily": daily, "by_country": by_country, "recent_confirmed_fraud": recent}
 
 
@@ -144,6 +198,7 @@ def realtime_windows(limit: int = Query(120, ge=1, le=1440)) -> dict[str, Any]:
         rows = cached[1]
     else:
         from nexusflow.lake import read_table
+
         table = read_table("gold", "metrics_1min")
         rows = table.to_pylist() if table.num_rows else []
         rows.sort(key=lambda r: r["window_start"])

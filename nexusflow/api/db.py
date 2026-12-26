@@ -1,4 +1,5 @@
 """PostgreSQL access for the API: a small connection pool and dict-returning helpers."""
+
 from __future__ import annotations
 
 from decimal import Decimal
@@ -13,8 +14,14 @@ from nexusflow.config import get_settings
 
 @lru_cache
 def pool() -> ConnectionPool:
-    return ConnectionPool(get_settings().warehouse_dsn, min_size=1, max_size=6, open=True,
-                          kwargs={"autocommit": True, "row_factory": dict_row}, timeout=10)
+    return ConnectionPool(
+        get_settings().warehouse_dsn,
+        min_size=1,
+        max_size=6,
+        open=True,
+        kwargs={"autocommit": True, "row_factory": dict_row},
+        timeout=10,
+    )
 
 
 def _clean(row: dict[str, Any]) -> dict[str, Any]:

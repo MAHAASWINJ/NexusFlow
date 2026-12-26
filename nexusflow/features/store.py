@@ -6,6 +6,7 @@ a feature_store.yaml file.
     python -m nexusflow.features.store apply          # register entities and feature views
     python -m nexusflow.features.store materialize    # load the latest feature values into the online store
 """
+
 from __future__ import annotations
 
 import logging
@@ -22,15 +23,24 @@ REPO_PATH = ROOT / "features"
 
 
 def repo_config(s: Settings) -> RepoConfig:
-    pg = {"host": s.postgres_host, "port": s.postgres_port, "database": s.postgres_db,
-          "user": s.postgres_user, "password": s.postgres_password.get_secret_value(),
-          "sslmode": "disable"}  # the cluster listens on 127.0.0.1 only
+    pg = {
+        "host": s.postgres_host,
+        "port": s.postgres_port,
+        "database": s.postgres_db,
+        "user": s.postgres_user,
+        "password": s.postgres_password.get_secret_value(),
+        "sslmode": "disable",
+    }  # the cluster listens on 127.0.0.1 only
     registry_uri = s.dsn().replace("postgresql://", "postgresql+psycopg://", 1)
     return RepoConfig(
         project="nexusflow",
         provider="local",
-        registry={"registry_type": "sql", "path": registry_uri, "cache_ttl_seconds": 60,
-                  "sqlalchemy_config_kwargs": {"pool_pre_ping": True}},
+        registry={
+            "registry_type": "sql",
+            "path": registry_uri,
+            "cache_ttl_seconds": 60,
+            "sqlalchemy_config_kwargs": {"pool_pre_ping": True},
+        },
         offline_store={"type": "postgres", **pg, "db_schema": "features"},
         online_store={"type": "postgres", **pg, "db_schema": "feast_online"},
         entity_key_serialization_version=3,
@@ -71,4 +81,7 @@ def materialize(end: datetime | None = None, lookback_days: int = 3) -> datetime
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     cmd = sys.argv[1] if len(sys.argv) > 1 else "apply"
-    {"apply": apply, "materialize": materialize}[cmd]()
+    if cmd == "materialize":
+        materialize()
+    else:
+        apply()

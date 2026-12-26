@@ -3,6 +3,7 @@
 Validation is delegated to ``nexusflow.events.validation`` so Kafka consumers and Spark apply
 identical rules.
 """
+
 from __future__ import annotations
 
 import json
@@ -18,9 +19,19 @@ from nexusflow.events.validation import validate
 STRING_FIELDS = [f for f in CANONICAL_FIELDS if f not in {"amount", "amount_usd", "quantity", "schema_version"}]
 PARSED_DDL = ", ".join(
     [f"{f} STRING" for f in STRING_FIELDS]
-    + ["amount DOUBLE", "amount_usd DOUBLE", "quantity INT", "schema_version INT",
-       "is_valid BOOLEAN", "errors STRING", "raw_value STRING",
-       "source_topic STRING", "source_partition INT", "source_offset BIGINT", "kafka_ts TIMESTAMP"]
+    + [
+        "amount DOUBLE",
+        "amount_usd DOUBLE",
+        "quantity INT",
+        "schema_version INT",
+        "is_valid BOOLEAN",
+        "errors STRING",
+        "raw_value STRING",
+        "source_topic STRING",
+        "source_partition INT",
+        "source_offset BIGINT",
+        "kafka_ts TIMESTAMP",
+    ]
 )
 PARSED_COLUMNS = [part.split()[0] for part in PARSED_DDL.split(", ")]
 
@@ -35,10 +46,16 @@ def parse_and_validate(batches: Iterator[pd.DataFrame], now: datetime | None = N
         ts_now = now or datetime.now(UTC)
         rows = []
         for value, topic, partition, offset, kafka_ts in zip(
-                pdf["value"], pdf["topic"], pdf["partition"], pdf["offset"], pdf["kafka_ts"], strict=True):
+            pdf["value"], pdf["topic"], pdf["partition"], pdf["offset"], pdf["kafka_ts"], strict=True
+        ):
             out: dict = dict.fromkeys(PARSED_COLUMNS)
-            out.update(raw_value=value, source_topic=topic, source_partition=int(partition),
-                       source_offset=int(offset), kafka_ts=kafka_ts)
+            out.update(
+                raw_value=value,
+                source_topic=topic,
+                source_partition=int(partition),
+                source_offset=int(offset),
+                kafka_ts=kafka_ts,
+            )
             try:
                 record = json.loads(value) if value is not None else None
             except (TypeError, ValueError) as exc:
@@ -47,7 +64,7 @@ def parse_and_validate(batches: Iterator[pd.DataFrame], now: datetime | None = N
                 continue
             result = validate(record, ts_now)
             if result.ok:
-                out.update(result.record, is_valid=True, errors=None)
+                out.update(result.valid_record, is_valid=True, errors=None)
             else:
                 out.update(is_valid=False, errors=json.dumps(result.errors))
                 if isinstance(record, dict):  # keep identifiers of rejected records for traceability

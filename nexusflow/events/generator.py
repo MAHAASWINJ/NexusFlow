@@ -8,6 +8,7 @@ which makes tests and benchmarks reproducible.
 Fraud ground truth is never placed inside an event (that would leak the label into features).
 It is emitted separately on the labels topic after a simulated investigation delay.
 """
+
 from __future__ import annotations
 
 import heapq
@@ -35,16 +36,62 @@ from nexusflow.events.schema import (
 from nexusflow.events.validation import format_timestamp
 
 CATEGORIES = ("electronics", "fashion", "home", "beauty", "sports", "books", "toys", "grocery")
-CATEGORY_PRICE = {"electronics": (5.3, 0.8), "fashion": (3.8, 0.6), "home": (4.2, 0.7), "beauty": (3.2, 0.5),
-                  "sports": (4.0, 0.7), "books": (2.8, 0.4), "toys": (3.4, 0.6), "grocery": (2.5, 0.5)}
-SEARCH_TERMS = ("laptop", "running shoes", "headphones", "coffee maker", "yoga mat", "novel", "lego",
-                "face cream", "desk lamp", "backpack", "phone case", "jacket", "blender", "board game")
+CATEGORY_PRICE = {
+    "electronics": (5.3, 0.8),
+    "fashion": (3.8, 0.6),
+    "home": (4.2, 0.7),
+    "beauty": (3.2, 0.5),
+    "sports": (4.0, 0.7),
+    "books": (2.8, 0.4),
+    "toys": (3.4, 0.6),
+    "grocery": (2.5, 0.5),
+}
+SEARCH_TERMS = (
+    "laptop",
+    "running shoes",
+    "headphones",
+    "coffee maker",
+    "yoga mat",
+    "novel",
+    "lego",
+    "face cream",
+    "desk lamp",
+    "backpack",
+    "phone case",
+    "jacket",
+    "blender",
+    "board game",
+)
 PERSONAS = {"browser": 0.45, "regular": 0.40, "loyal": 0.15}
 CART_PROB = {"browser": 0.05, "regular": 0.16, "loyal": 0.30}
 CHECKOUT_PROB = {"browser": 0.15, "regular": 0.35, "loyal": 0.55}
 # Relative traffic by UTC hour: quiet overnight, peaks around midday and evening.
-HOURLY_INTENSITY = [0.25, 0.18, 0.12, 0.10, 0.10, 0.14, 0.25, 0.45, 0.65, 0.80, 0.90, 0.95,
-                    1.00, 0.95, 0.90, 0.88, 0.90, 0.98, 1.00, 0.98, 0.90, 0.75, 0.55, 0.38]
+HOURLY_INTENSITY = [
+    0.25,
+    0.18,
+    0.12,
+    0.10,
+    0.10,
+    0.14,
+    0.25,
+    0.45,
+    0.65,
+    0.80,
+    0.90,
+    0.95,
+    1.00,
+    0.95,
+    0.90,
+    0.88,
+    0.90,
+    0.98,
+    1.00,
+    0.98,
+    0.90,
+    0.75,
+    0.55,
+    0.38,
+]
 FAILURE_REASONS = ("insufficient_funds", "card_declined", "gateway_timeout", "suspected_fraud_block")
 
 
@@ -147,8 +194,9 @@ class EventGenerator:
         for i in range(1, self.cfg.n_products + 1):
             cat = self.rng.choice(CATEGORIES)
             mu, sigma = CATEGORY_PRICE[cat]
-            out.append(Product(f"P{i:05d}", cat, round(min(self.rng.lognormvariate(mu, sigma), 4000.0), 2),
-                               1.0 / i ** 0.9))  # Zipf-like popularity
+            out.append(
+                Product(f"P{i:05d}", cat, round(min(self.rng.lognormvariate(mu, sigma), 4000.0), 2), 1.0 / i**0.9)
+            )  # Zipf-like popularity
         return out
 
     def _make_customers(self) -> list[Customer]:
@@ -156,21 +204,33 @@ class EventGenerator:
         personas, weights = zip(*PERSONAS.items(), strict=True)
         for i in range(1, self.cfg.n_customers + 1):
             country = self.rng.choices(COUNTRIES, weights=(40, 15, 12, 10, 15, 8))[0]
-            out.append(Customer(
-                f"C{i:06d}", country, COUNTRY_CURRENCY[country],
-                self.rng.choices(DEVICE_TYPES, weights=(45, 45, 10))[0],
-                self.rng.choices(personas, weights=weights)[0],
-                self.clock - timedelta(days=self.rng.randint(1, 900)),
-            ))
+            out.append(
+                Customer(
+                    f"C{i:06d}",
+                    country,
+                    COUNTRY_CURRENCY[country],
+                    self.rng.choices(DEVICE_TYPES, weights=(45, 45, 10))[0],
+                    self.rng.choices(personas, weights=weights)[0],
+                    self.clock - timedelta(days=self.rng.randint(1, 900)),
+                )
+            )
         return out
 
     def product_catalog(self) -> list[dict[str, Any]]:
         return [{"product_id": p.product_id, "category": p.category, "price_usd": p.price_usd} for p in self.products]
 
     def customer_directory(self) -> list[dict[str, Any]]:
-        return [{"customer_id": c.customer_id, "home_country": c.country, "currency": c.currency,
-                 "preferred_device": c.device, "segment": c.persona, "signup_date": c.signup.date().isoformat()}
-                for c in self.customers]
+        return [
+            {
+                "customer_id": c.customer_id,
+                "home_country": c.country,
+                "currency": c.currency,
+                "preferred_device": c.device,
+                "segment": c.persona,
+                "signup_date": c.signup.date().isoformat(),
+            }
+            for c in self.customers
+        ]
 
     # --- simulation -----------------------------------------------------------
     def _pick_product(self) -> str:
@@ -203,11 +263,18 @@ class EventGenerator:
 
     def _base(self, s: Session, event_type: EventType, source: str) -> dict[str, Any]:
         return {
-            "event_id": self._uuid(), "event_type": event_type.value, "event_timestamp": format_timestamp(self.clock),
-            "customer_id": s.customer.customer_id, "session_id": s.session_id, "device_type": s.device,
-            "device_os": {"desktop": "windows", "mobile": self.rng.choice(("ios", "android")),
-                          "tablet": "ipados"}[s.device],
-            "country": s.country, "source": source, "schema_version": 1,
+            "event_id": self._uuid(),
+            "event_type": event_type.value,
+            "event_timestamp": format_timestamp(self.clock),
+            "customer_id": s.customer.customer_id,
+            "session_id": s.session_id,
+            "device_type": s.device,
+            "device_os": {"desktop": "windows", "mobile": self.rng.choice(("ios", "android")), "tablet": "ipados"}[
+                s.device
+            ],
+            "country": s.country,
+            "source": source,
+            "schema_version": 1,
         }
 
     def _step(self, s: Session) -> list[tuple[dict[str, Any], datetime | None]]:
@@ -276,12 +343,20 @@ class EventGenerator:
         elif s.state == "paying":
             s.payment_attempts += 1
             fail_p = 0.06 if not s.fraud else (0.55 if s.payment_attempts <= 2 else 0.1)
-            method = self.rng.choice(PAYMENT_METHODS) if s.fraud else ("upi" if s.customer.country == "IN"
-                                                                        else self.rng.choice(PAYMENT_METHODS[:2]))
+            method = (
+                self.rng.choice(PAYMENT_METHODS)
+                if s.fraud
+                else ("upi" if s.customer.country == "IN" else self.rng.choice(PAYMENT_METHODS[:2]))
+            )
             if self.rng.random() < fail_p and s.payment_attempts < 4:
                 ev = self._base(s, EventType.PAYMENT_FAILED, "payment-service")
-                ev.update(order_id=s.order_id, amount=s.amount, currency=s.customer.currency, payment_method=method,
-                          failure_reason=self.rng.choice(FAILURE_REASONS))
+                ev.update(
+                    order_id=s.order_id,
+                    amount=s.amount,
+                    currency=s.customer.currency,
+                    payment_method=method,
+                    failure_reason=self.rng.choice(FAILURE_REASONS),
+                )
                 out.append((ev, None))
                 if self.rng.random() < 0.25 and not s.fraud:
                     s.state = "done"  # customer gives up
@@ -311,13 +386,24 @@ class EventGenerator:
         elif r < 0.05 or (s.fraud and r < 0.5):
             at = self.clock + timedelta(hours=self.rng.uniform(1, 48))
             ev = self._base(s, EventType.REFUND_ISSUED, "payment-service")
-            ev.update(order_id=s.order_id, amount=s.amount, currency=s.customer.currency,
-                      event_timestamp=format_timestamp(at))
+            ev.update(
+                order_id=s.order_id, amount=s.amount, currency=s.customer.currency, event_timestamp=format_timestamp(at)
+            )
             out.append((ev, at))
         label_at = self.clock + timedelta(minutes=self.rng.uniform(30, 360))
-        out.append(({"label_type": "fraud", "order_id": s.order_id, "customer_id": s.customer.customer_id,
-                     "is_fraud": s.fraud, "transaction_timestamp": format_timestamp(self.clock),
-                     "label_timestamp": format_timestamp(label_at)}, label_at))
+        out.append(
+            (
+                {
+                    "label_type": "fraud",
+                    "order_id": s.order_id,
+                    "customer_id": s.customer.customer_id,
+                    "is_fraud": s.fraud,
+                    "transaction_timestamp": format_timestamp(self.clock),
+                    "label_timestamp": format_timestamp(label_at),
+                },
+                label_at,
+            )
+        )
         return out
 
     # --- faults ---------------------------------------------------------------
@@ -341,8 +427,9 @@ class EventGenerator:
             ev = self._to_v2(ev)
             faults.append("schema_v2")
         if r() < f.missing_field_rate:
-            required = [k for k in ("customer_id", "session_id", "country", *TYPE_REQUIRED[ev["event_type"]])
-                        if k in ev]
+            required = [
+                k for k in ("customer_id", "session_id", "country", *TYPE_REQUIRED[ev["event_type"]]) if k in ev
+            ]
             ev = dict(ev)
             ev.pop(self.rng.choice(required), None)
             faults.append("missing_field")
@@ -352,8 +439,9 @@ class EventGenerator:
             faults.append("invalid_amount")
         elif r() < f.invalid_timestamp_rate:
             ev = dict(ev)
-            ev["event_timestamp"] = self.rng.choice(("not-a-timestamp", "1970-01-01T00:00:00Z", "2999-01-01T00:00:00Z",
-                                                     "31/12/2026 10:00"))
+            ev["event_timestamp"] = self.rng.choice(
+                ("not-a-timestamp", "1970-01-01T00:00:00Z", "2999-01-01T00:00:00Z", "31/12/2026 10:00")
+            )
             faults.append("invalid_timestamp")
         if r() < f.late_event_rate:
             delay = timedelta(minutes=self.rng.uniform(2, 90))

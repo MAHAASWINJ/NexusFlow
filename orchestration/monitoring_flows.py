@@ -1,4 +1,5 @@
 """Monitoring flows: data-quality checks and drift / performance reports on a schedule."""
+
 from __future__ import annotations
 
 from prefect import flow, get_run_logger, task
@@ -7,12 +8,14 @@ from prefect import flow, get_run_logger, task
 @task(retries=2, retry_delay_seconds=20)
 def quality_checks() -> list[dict]:
     from nexusflow.quality import run
+
     return [{"check": r.check_name, "status": r.status} for r in run(run_id="scheduled")]
 
 
 @task(retries=2, retry_delay_seconds=20)
 def drift_reports() -> list[dict]:
     from nexusflow.monitoring.drift import run
+
     reports = run()
     log = get_run_logger()
     for r in reports:

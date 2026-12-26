@@ -12,6 +12,7 @@ Only files committed to Spark's commit log and not yet recorded in ``raw.load_ma
 each run is incremental and a rerun loads nothing twice. Each file is loaded in its own transaction
 together with its manifest row: a crash mid-run leaves no half-loaded file.
 """
+
 from __future__ import annotations
 
 import json
@@ -56,14 +57,46 @@ CREATE TABLE IF NOT EXISTS raw.quarantine (
 """
 
 EVENT_COLUMNS = [
-    "event_id", "event_type", "event_ts", "ingestion_ts", "kafka_ts", "processed_at", "customer_id", "session_id",
-    "product_id", "order_id", "amount", "currency", "amount_usd", "quantity", "search_query", "payment_method",
-    "failure_reason", "device_type", "device_os", "country", "source", "schema_version", "lateness_seconds",
-    "is_late", "source_topic", "source_partition", "source_offset",
+    "event_id",
+    "event_type",
+    "event_ts",
+    "ingestion_ts",
+    "kafka_ts",
+    "processed_at",
+    "customer_id",
+    "session_id",
+    "product_id",
+    "order_id",
+    "amount",
+    "currency",
+    "amount_usd",
+    "quantity",
+    "search_query",
+    "payment_method",
+    "failure_reason",
+    "device_type",
+    "device_os",
+    "country",
+    "source",
+    "schema_version",
+    "lateness_seconds",
+    "is_late",
+    "source_topic",
+    "source_partition",
+    "source_offset",
 ]
 LABEL_COLUMNS = ["order_id", "customer_id", "is_fraud", "transaction_ts", "label_ts"]
-QUARANTINE_COLUMNS = ["source_topic", "source_partition", "source_offset", "event_id", "event_type", "errors",
-                      "raw_value", "kafka_ts", "quarantined_at"]
+QUARANTINE_COLUMNS = [
+    "source_topic",
+    "source_partition",
+    "source_offset",
+    "event_id",
+    "event_type",
+    "errors",
+    "raw_value",
+    "kafka_ts",
+    "quarantined_at",
+]
 
 
 @dataclass
@@ -99,8 +132,14 @@ def _rows(path: str, columns: list[str]) -> list[tuple]:
     return [tuple(r.get(c) for c in columns) for r in data]
 
 
-def _copy_upsert(conn: psycopg.Connection, target: str, columns: list[str], rows: list[tuple],
-                 conflict: str, update: str | None = None) -> int:
+def _copy_upsert(
+    conn: psycopg.Connection,
+    target: str,
+    columns: list[str],
+    rows: list[tuple],
+    conflict: str,
+    update: str | None = None,
+) -> int:
     """COPY into a temporary table, then INSERT ... ON CONFLICT into the target; returns rows written."""
     cols = ", ".join(columns)
     conn.execute(f"CREATE TEMP TABLE IF NOT EXISTS _stage (LIKE {target} INCLUDING DEFAULTS) ON COMMIT DROP")
@@ -119,8 +158,11 @@ def load_events(conn: psycopg.Connection, s: Settings, result: LoadResult) -> No
         rows = _rows(path, EVENT_COLUMNS)
         with conn.transaction():
             n = _copy_upsert(conn, "raw.events", EVENT_COLUMNS, rows, "event_id")
-            conn.execute("INSERT INTO raw.load_manifest (source, file_path, rows_read, rows_inserted) "
-                         "VALUES ('silver', %s, %s, %s)", (path, len(rows), n))
+            conn.execute(
+                "INSERT INTO raw.load_manifest (source, file_path, rows_read, rows_inserted) "
+                "VALUES ('silver', %s, %s, %s)",
+                (path, len(rows), n),
+            )
         result.add("silver", len(rows), n)
 
 
@@ -136,17 +178,33 @@ def load_labels(conn: psycopg.Connection, s: Settings, result: LoadResult) -> No
             except (TypeError, ValueError):
                 continue
             if lbl.get("label_type", "fraud") == "fraud" and lbl.get("order_id") and "is_fraud" in lbl:
-                rows.append((lbl["order_id"], lbl.get("customer_id"), bool(lbl["is_fraud"]),
-                             lbl.get("transaction_timestamp"), lbl.get("label_timestamp")))
+                rows.append(
+                    (
+                        lbl["order_id"],
+                        lbl.get("customer_id"),
+                        bool(lbl["is_fraud"]),
+                        lbl.get("transaction_timestamp"),
+                        lbl.get("label_timestamp"),
+                    )
+                )
         with conn.transaction():
             n = 0
             if rows:
                 # A later label for the same order replaces an earlier one (corrections).
-                n = _copy_upsert(conn, "raw.fraud_labels", LABEL_COLUMNS, rows, "order_id",
-                                 update="is_fraud = EXCLUDED.is_fraud, label_ts = EXCLUDED.label_ts, loaded_at = now() "
-                                        "WHERE raw.fraud_labels.label_ts <= EXCLUDED.label_ts")
-            conn.execute("INSERT INTO raw.load_manifest (source, file_path, rows_read, rows_inserted) "
-                         "VALUES ('bronze_labels', %s, %s, %s)", (path, len(rows), n))
+                n = _copy_upsert(
+                    conn,
+                    "raw.fraud_labels",
+                    LABEL_COLUMNS,
+                    rows,
+                    "order_id",
+                    update="is_fraud = EXCLUDED.is_fraud, label_ts = EXCLUDED.label_ts, loaded_at = now() "
+                    "WHERE raw.fraud_labels.label_ts <= EXCLUDED.label_ts",
+                )
+            conn.execute(
+                "INSERT INTO raw.load_manifest (source, file_path, rows_read, rows_inserted) "
+                "VALUES ('bronze_labels', %s, %s, %s)",
+                (path, len(rows), n),
+            )
         result.add("bronze_labels", len(rows), n)
 
 
@@ -154,15 +212,20 @@ def load_quarantine(conn: psycopg.Connection, s: Settings, result: LoadResult) -
     base = table_path("quarantine", "events", settings=s)
     # Layout: quarantine/events/query_id=<streaming query>/batch_id=<n>/part-*.parquet
     found = base.rglob("*.parquet") if base.exists() else []
-    files = sorted(p.as_posix() for p in found
-                   if not any(part.startswith((".", "_")) for part in p.relative_to(base).parts))
+    files = sorted(
+        p.as_posix() for p in found if not any(part.startswith((".", "_")) for part in p.relative_to(base).parts)
+    )
     for path in _pending(conn, "quarantine", files):
         rows = _rows(path, QUARANTINE_COLUMNS)  # errors is already a JSON string (written by Spark)
         with conn.transaction():
-            n = _copy_upsert(conn, "raw.quarantine", QUARANTINE_COLUMNS, rows,
-                             "source_topic, source_partition, source_offset")
-            conn.execute("INSERT INTO raw.load_manifest (source, file_path, rows_read, rows_inserted) "
-                         "VALUES ('quarantine', %s, %s, %s)", (path, len(rows), n))
+            n = _copy_upsert(
+                conn, "raw.quarantine", QUARANTINE_COLUMNS, rows, "source_topic, source_partition, source_offset"
+            )
+            conn.execute(
+                "INSERT INTO raw.load_manifest (source, file_path, rows_read, rows_inserted) "
+                "VALUES ('quarantine', %s, %s, %s)",
+                (path, len(rows), n),
+            )
         result.add("quarantine", len(rows), n)
 
 
@@ -187,4 +250,3 @@ def main() -> None:
 
 if __name__ == "__main__":
     main()
-

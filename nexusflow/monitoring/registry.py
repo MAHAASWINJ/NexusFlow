@@ -1,4 +1,5 @@
 """Model registry access for serving and monitoring: champion models, thresholds and references."""
+
 from __future__ import annotations
 
 import json
@@ -79,9 +80,13 @@ def feature_table_sample(name: str, limit: int = 3000) -> tuple[pd.DataFrame, np
     with psycopg.connect(s.warehouse_dsn) as conn:
         if name == "purchase-propensity":
             # The newest *complete* day: today's snapshot is still accumulating activity.
-            df = pd.read_sql("SELECT * FROM features.feat_customer_daily WHERE snapshot_date = "
-                             "(SELECT max(snapshot_date) FROM features.feat_customer_daily WHERE feature_ts <= now()) "
-                             "LIMIT %s", conn, params=(limit,))
+            df = pd.read_sql(
+                "SELECT * FROM features.feat_customer_daily WHERE snapshot_date = "
+                "(SELECT max(snapshot_date) FROM features.feat_customer_daily WHERE feature_ts <= now()) "
+                "LIMIT %s",
+                conn,
+                params=(limit,),
+            )
             X = purchase_frame(df)
         else:
             df = pd.read_sql(
@@ -90,7 +95,10 @@ def feature_table_sample(name: str, limit: int = 3000) -> tuple[pd.DataFrame, np
                 "p.countries_to_date, p.tenure_days FROM features.feat_transactions t "
                 "LEFT JOIN features.feat_customer_profile p ON p.customer_id = t.customer_id "
                 "AND p.snapshot_date = (t.transaction_ts AT TIME ZONE 'UTC')::date - 1 "
-                "ORDER BY t.transaction_ts DESC LIMIT %s", conn, params=(limit,))
+                "ORDER BY t.transaction_ts DESC LIMIT %s",
+                conn,
+                params=(limit,),
+            )
             X = fraud_frame(df)
     scores = model.model.predict_proba(X)[:, 1] if len(X) else np.array([])
     return X, scores
@@ -104,15 +112,22 @@ def list_models() -> list[dict]:
         versions = []
         for mv in client.search_model_versions(f"name='{rm.name}'"):
             run = client.get_run(mv.run_id)
-            metrics = {k.removeprefix("test_"): round(v, 4) for k, v in run.data.metrics.items()
-                       if k.startswith("test_")}
-            versions.append({
-                "version": mv.version, "run_id": mv.run_id, "created_at": mv.creation_timestamp,
-                "aliases": [a for a, v in aliases.items() if str(v) == str(mv.version)],
-                "model_type": run.data.params.get("model_type"), "metrics": metrics,
-                "threshold": float(run.data.tags.get("decision_threshold", 0.5)),
-                "promotion": json.loads(mv.tags.get("promotion", "{}")) if mv.tags else {},
-            })
-        out.append({"name": rm.name, "aliases": aliases,
-                    "versions": sorted(versions, key=lambda v: -int(v["version"]))})
+            metrics = {
+                k.removeprefix("test_"): round(v, 4) for k, v in run.data.metrics.items() if k.startswith("test_")
+            }
+            versions.append(
+                {
+                    "version": mv.version,
+                    "run_id": mv.run_id,
+                    "created_at": mv.creation_timestamp,
+                    "aliases": [a for a, v in aliases.items() if str(v) == str(mv.version)],
+                    "model_type": run.data.params.get("model_type"),
+                    "metrics": metrics,
+                    "threshold": float(run.data.tags.get("decision_threshold", 0.5)),
+                    "promotion": json.loads(mv.tags.get("promotion", "{}")) if mv.tags else {},
+                }
+            )
+        out.append(
+            {"name": rm.name, "aliases": aliases, "versions": sorted(versions, key=lambda v: -int(v["version"]))}
+        )
     return out

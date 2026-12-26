@@ -10,6 +10,7 @@ Modes:
   backfill  simulated history from N days ago until now, delivered as fast as possible
   burst     N events in the recent past (never future-dated), delivered as fast as possible (benchmarks)
 """
+
 from __future__ import annotations
 
 import argparse
@@ -30,6 +31,7 @@ log = logging.getLogger("nexusflow.publish")
 def faults_from_env() -> FaultConfig:
     def rate(name: str, default: float) -> float:
         return float(os.environ.get(f"FAULT_{name}", default))
+
     d = FaultConfig()
     return FaultConfig(
         duplicate_rate=rate("DUPLICATE_RATE", d.duplicate_rate),
@@ -42,8 +44,9 @@ def faults_from_env() -> FaultConfig:
     )
 
 
-def publish(gen: EventGenerator, producer: EventProducer, *, mode: str, events: int | None,
-            until: datetime | None, pace: bool) -> Counter[str]:
+def publish(
+    gen: EventGenerator, producer: EventProducer, *, mode: str, events: int | None, until: datetime | None, pace: bool
+) -> Counter[str]:
     counts: Counter[str] = Counter()
     wall0, sim0 = time.monotonic(), gen.clock
     last_log = time.monotonic()
@@ -92,24 +95,45 @@ def main() -> None:
         # Simulated time advances with the daily traffic curve; starting this far back keeps even the
         # quietest hours from pushing events past "now" (validation rejects future-dated events).
         start = now - timedelta(seconds=args.events / (args.rate * min(HOURLY_INTENSITY)))
-    cfg = GeneratorConfig(seed=args.seed, n_customers=args.customers, n_products=args.products,
-                          events_per_second=args.rate, start=start,
-                          faults=FaultConfig.none() if args.no_faults else faults_from_env())
+    cfg = GeneratorConfig(
+        seed=args.seed,
+        n_customers=args.customers,
+        n_products=args.products,
+        events_per_second=args.rate,
+        start=start,
+        faults=FaultConfig.none() if args.no_faults else faults_from_env(),
+    )
     gen = EventGenerator(cfg)
     producer = EventProducer(settings.kafka_bootstrap, client_id=f"nexusflow-generator-{args.mode}")
-    until = now if args.mode == "backfill" else (
-        now + timedelta(seconds=args.duration) if args.mode == "realtime" and args.duration else None)
+    until = (
+        now
+        if args.mode == "backfill"
+        else (now + timedelta(seconds=args.duration) if args.mode == "realtime" and args.duration else None)
+    )
     t0 = time.monotonic()
     try:
-        counts = publish(gen, producer, mode=args.mode, events=args.events if args.mode == "burst" else None,
-                         until=until, pace=args.mode == "realtime")
+        counts = publish(
+            gen,
+            producer,
+            mode=args.mode,
+            events=args.events if args.mode == "burst" else None,
+            until=until,
+            pace=args.mode == "realtime",
+        )
     finally:
         undelivered = producer.flush(120)
     elapsed = time.monotonic() - t0
     total = sum(counts.values())
-    log.info("done: %d records in %.1fs (%.0f/s); per topic %s; producer %s; undelivered %d; injected %s",
-             total, elapsed, total / max(elapsed, 1e-9), dict(counts), dict(producer.stats), undelivered,
-             {k: v for k, v in gen.stats.items() if k.startswith("fault:")})
+    log.info(
+        "done: %d records in %.1fs (%.0f/s); per topic %s; producer %s; undelivered %d; injected %s",
+        total,
+        elapsed,
+        total / max(elapsed, 1e-9),
+        dict(counts),
+        dict(producer.stats),
+        undelivered,
+        {k: v for k, v in gen.stats.items() if k.startswith("fault:")},
+    )
 
 
 if __name__ == "__main__":

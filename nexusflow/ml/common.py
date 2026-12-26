@@ -5,6 +5,7 @@ Registry convention: each registered model has a ``champion`` alias (served by t
 the current champion on the *same* holdout set (the champion is re-scored on the new holdout), by the
 model's primary metric.
 """
+
 from __future__ import annotations
 
 import json
@@ -32,13 +33,13 @@ log = logging.getLogger("nexusflow.ml")
 CHAMPION, CHALLENGER = "champion", "challenger"
 # Models are saved in skops format (no arbitrary code on load). These are scikit-learn's own tree
 # classes, which skops does not trust by default; nothing else is allowed.
-SKOPS_TRUSTED_TYPES = ["sklearn.tree._tree.Tree",
-                       "sklearn.ensemble._hist_gradient_boosting.predictor.TreePredictor"]
+SKOPS_TRUSTED_TYPES = ["sklearn.tree._tree.Tree", "sklearn.ensemble._hist_gradient_boosting.predictor.TreePredictor"]
 
 
 def query_df(sql: str, params: tuple = ()) -> pd.DataFrame:
     """Run a query against the warehouse and return a DataFrame (timestamps as UTC)."""
     import psycopg
+
     with psycopg.connect(get_settings().warehouse_dsn) as conn:
         cur = conn.execute(sql, params)
         return pd.DataFrame(cur.fetchall(), columns=[d.name for d in cur.description])
@@ -97,18 +98,22 @@ def reference_stats(features: pd.DataFrame, scores: np.ndarray, bins: int = 10) 
             values = s.astype(float).dropna().to_numpy()
             edges = np.unique(np.quantile(values, np.linspace(0, 1, bins + 1))) if len(values) else np.array([])
             counts = np.histogram(values, bins=edges)[0] if len(edges) > 1 else np.array([len(values)])
-            ref["features"][col] = {"type": "numeric", "edges": edges.tolist(),
-                                    "proportions": (counts / max(counts.sum(), 1)).tolist(),
-                                    "mean": float(values.mean()) if len(values) else None,
-                                    "sample": np.random.default_rng(0).choice(values, min(2000, len(values)),
-                                                                              replace=False).tolist()}
+            ref["features"][col] = {
+                "type": "numeric",
+                "edges": edges.tolist(),
+                "proportions": (counts / max(counts.sum(), 1)).tolist(),
+                "mean": float(values.mean()) if len(values) else None,
+                "sample": np.random.default_rng(0).choice(values, min(2000, len(values)), replace=False).tolist(),
+            }
         else:
             freq = s.astype(str).value_counts(normalize=True)
             ref["features"][col] = {"type": "categorical", "proportions": freq.to_dict()}
     edges = np.linspace(0, 1, bins + 1)
-    ref["prediction"] = {"edges": edges.tolist(),
-                         "proportions": (np.histogram(scores, bins=edges)[0] / max(len(scores), 1)).tolist(),
-                         "mean": float(np.mean(scores))}
+    ref["prediction"] = {
+        "edges": edges.tolist(),
+        "proportions": (np.histogram(scores, bins=edges)[0] / max(len(scores), 1)).tolist(),
+        "mean": float(np.mean(scores)),
+    }
     return ref
 
 
@@ -122,8 +127,9 @@ class Promotion:
     champion_metric: float | None
 
 
-def register_and_promote(model_name: str, run_id: str, artifact_path: str, metric: str,
-                         challenger_score: float, score_champion) -> Promotion:
+def register_and_promote(
+    model_name: str, run_id: str, artifact_path: str, metric: str, challenger_score: float, score_champion
+) -> Promotion:
     """Register the run's model, alias it challenger, and promote it to champion if it wins.
 
     ``score_champion(model_uri) -> float`` evaluates the current champion on the new holdout set.
@@ -141,14 +147,17 @@ def register_and_promote(model_name: str, run_id: str, artifact_path: str, metri
     else:
         champion_score = float(score_champion(f"models:/{model_name}@{CHAMPION}"))
         promoted = challenger_score > champion_score
-        reason = (f"{metric} {challenger_score:.4f} vs champion v{champ.version} {champion_score:.4f} "
-                  f"on the same holdout")
+        reason = (
+            f"{metric} {challenger_score:.4f} vs champion v{champ.version} {champion_score:.4f} on the same holdout"
+        )
     if promoted:
         client.set_registered_model_alias(model_name, CHAMPION, mv.version)
-    client.set_model_version_tag(model_name, mv.version, "promotion", json.dumps(
-        {"promoted": promoted, "reason": reason, "metric": metric}))
-    log.info("%s v%s: %s (%s)", model_name, mv.version, "promoted to champion" if promoted else "kept as challenger",
-             reason)
+    client.set_model_version_tag(
+        model_name, mv.version, "promotion", json.dumps({"promoted": promoted, "reason": reason, "metric": metric})
+    )
+    log.info(
+        "%s v%s: %s (%s)", model_name, mv.version, "promoted to champion" if promoted else "kept as challenger", reason
+    )
     return Promotion(model_name, mv.version, promoted, reason, challenger_score, champion_score)
 
 
@@ -157,5 +166,6 @@ def promote(model_name: str, version: str) -> None:
     client = MlflowClient()
     client.get_model_version(model_name, version)  # raises if it does not exist
     client.set_registered_model_alias(model_name, CHAMPION, version)
-    client.set_model_version_tag(model_name, version, "promotion",
-                                 json.dumps({"promoted": True, "reason": "manual promotion"}))
+    client.set_model_version_tag(
+        model_name, version, "promotion", json.dumps({"promoted": True, "reason": "manual promotion"})
+    )

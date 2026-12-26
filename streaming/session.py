@@ -1,4 +1,5 @@
 """SparkSession construction and lakehouse paths for local (single-machine) Spark on the host."""
+
 from __future__ import annotations
 
 import os
@@ -66,14 +67,17 @@ def build_spark(app_name: str, *, master: str | None = None, driver_memory: str 
         .config("spark.ui.port", str(s.spark_ui_port))
         .config("spark.sql.session.timeZone", "UTC")
         .config("spark.sql.shuffle.partitions", os.environ.get("SPARK_SHUFFLE_PARTITIONS", "4"))
-        .config("spark.sql.streaming.stateStore.providerClass",
-                "org.apache.spark.sql.execution.streaming.state.RocksDBStateStoreProvider")
+        .config(
+            "spark.sql.streaming.stateStore.providerClass",
+            "org.apache.spark.sql.execution.streaming.state.RocksDBStateStoreProvider",
+        )
         .config("spark.sql.execution.arrow.maxRecordsPerBatch", "5000")
         .config("spark.python.worker.reuse", "true")
     )
     if os.name == "nt":
         # Hadoop's local file system needs winutils.exe on Windows; this shim removes that need (D14).
-        builder = (builder.config("spark.hadoop.fs.file.impl", "nexusflow.hadoop.WindowsLocalFileSystem")
-                   .config("spark.sql.streaming.checkpointFileManagerClass",
-                           "org.apache.spark.sql.execution.streaming.checkpointing.FileSystemBasedCheckpointFileManager"))
+        builder = builder.config("spark.hadoop.fs.file.impl", "nexusflow.hadoop.WindowsLocalFileSystem").config(
+            "spark.sql.streaming.checkpointFileManagerClass",
+            "org.apache.spark.sql.execution.streaming.checkpointing.FileSystemBasedCheckpointFileManager",
+        )
     return builder.getOrCreate()

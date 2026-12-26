@@ -6,6 +6,7 @@
   retention. It targets a separate replay topic by default: replaying into the live topics would
   re-create Silver duplicates older than Silver's 15-minute de-duplication window.
 """
+
 from __future__ import annotations
 
 import contextlib
@@ -52,9 +53,17 @@ def reset_group_to_timestamp(bootstrap: str, group_id: str, topics: Iterable[str
 Repair = Callable[[dict[str, Any], list[str]], dict[str, Any] | None]
 
 
-def replay_dlq(bootstrap: str, *, group_id: str = "nexusflow-dlq-replayer", repair: Repair | None = None,
-               max_records: int | None = None, idle_timeout: float = 5.0, dlq_topic: str = Topics.DLQ,
-               source_topics: Iterable[str] = Topics.INGEST, producer: EventProducer | None = None) -> Counter[str]:
+def replay_dlq(
+    bootstrap: str,
+    *,
+    group_id: str = "nexusflow-dlq-replayer",
+    repair: Repair | None = None,
+    max_records: int | None = None,
+    idle_timeout: float = 5.0,
+    dlq_topic: str = Topics.DLQ,
+    source_topics: Iterable[str] = Topics.INGEST,
+    producer: EventProducer | None = None,
+) -> Counter[str]:
     """Re-validate dead-lettered records and republish those that now pass to their source topic.
 
     ``repair(original, errors)`` may return a corrected record (or ``None`` to leave it dead). Records
@@ -63,8 +72,14 @@ def replay_dlq(bootstrap: str, *, group_id: str = "nexusflow-dlq-replayer", repa
     """
     stats: Counter[str] = Counter()
     producer = producer or EventProducer(bootstrap, client_id="nexusflow-dlq-replayer")
-    c = Consumer({"bootstrap.servers": bootstrap, "group.id": group_id, "enable.auto.commit": False,
-                  "auto.offset.reset": "earliest"})
+    c = Consumer(
+        {
+            "bootstrap.servers": bootstrap,
+            "group.id": group_id,
+            "enable.auto.commit": False,
+            "auto.offset.reset": "earliest",
+        }
+    )
     c.subscribe([dlq_topic])
     allowed = set(source_topics)
     idle = 0.0
@@ -105,9 +120,16 @@ def replay_dlq(bootstrap: str, *, group_id: str = "nexusflow-dlq-replayer", repa
 REPLAY_TOPIC_PREFIX = "ecommerce.replay."
 
 
-def replay_bronze(bootstrap: str, *, date_from: date, date_to: date, topics: Iterable[str] = Topics.INGEST,
-                  target_topic: Callable[[str], str] | None = None, allow_live_topics: bool = False,
-                  producer: EventProducer | None = None) -> Counter[str]:
+def replay_bronze(
+    bootstrap: str,
+    *,
+    date_from: date,
+    date_to: date,
+    topics: Iterable[str] = Topics.INGEST,
+    target_topic: Callable[[str], str] | None = None,
+    allow_live_topics: bool = False,
+    producer: EventProducer | None = None,
+) -> Counter[str]:
     """Republish Bronze records with ``ingest_date`` in [date_from, date_to] from the given source topics.
 
     Records are sent byte-for-byte with their original key. By default ``ecommerce.activity`` goes to
@@ -130,13 +152,18 @@ def replay_bronze(bootstrap: str, *, date_from: date, date_to: date, topics: Ite
     stats: Counter[str] = Counter()
     if table.num_rows == 0:
         return stats
-    mask = pc.and_(pc.is_in(table.column("topic"), value_set=pa.array(wanted)),
-                   pc.and_(pc.greater_equal(table.column("ingest_date"), date_from),
-                           pc.less_equal(table.column("ingest_date"), date_to)))
+    mask = pc.and_(
+        pc.is_in(table.column("topic"), value_set=pa.array(wanted)),
+        pc.and_(
+            pc.greater_equal(table.column("ingest_date"), date_from),
+            pc.less_equal(table.column("ingest_date"), date_to),
+        ),
+    )
     rows = table.filter(mask)
     producer = producer or EventProducer(bootstrap, client_id="nexusflow-bronze-replayer")
-    for key, value, topic in zip(rows.column("key").to_pylist(), rows.column("value").to_pylist(),
-                                 rows.column("topic").to_pylist(), strict=True):
+    for key, value, topic in zip(
+        rows.column("key").to_pylist(), rows.column("value").to_pylist(), rows.column("topic").to_pylist(), strict=True
+    ):
         producer.send_raw(to_topic(topic), key, value.encode(), [("replayed_from", b"bronze")])
         stats[to_topic(topic)] += 1
     remaining = producer.flush(120)

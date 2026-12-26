@@ -22,6 +22,7 @@ window is written once, after it can no longer change; events arriving later tha
 Silver (is_late) and reported as dropped by the progress listener. Throughput and batch timing come
 from processing time and are written to PostgreSQL (monitoring.stream_progress).
 """
+
 from __future__ import annotations
 
 import json
@@ -59,41 +60,67 @@ def kafka_source(spark: SparkSession, topics: str) -> DataFrame:
         # Records removed by retention before they were read are reported, not silently skipped.
         .option("failOnDataLoss", os.environ.get("FAIL_ON_DATA_LOSS", "true"))
         .load()
-        .select(F.col("value").cast("string").alias("value"), F.col("key").cast("string").alias("key"),
-                "topic", "partition", "offset", F.col("timestamp").alias("kafka_ts"))
+        .select(
+            F.col("value").cast("string").alias("value"),
+            F.col("key").cast("string").alias("key"),
+            "topic",
+            "partition",
+            "offset",
+            F.col("timestamp").alias("kafka_ts"),
+        )
     )
 
 
 def parsed(spark: SparkSession) -> DataFrame:
-    return kafka_source(spark, INGEST_TOPICS).select("value", "topic", "partition", "offset", "kafka_ts") \
+    return (
+        kafka_source(spark, INGEST_TOPICS)
+        .select("value", "topic", "partition", "offset", "kafka_ts")
         .mapInPandas(parse_and_validate, PARSED_DDL)
+    )
 
 
 def bronze_query(spark: SparkSession):
-    df = (kafka_source(spark, f"{INGEST_TOPICS},{LABEL_TOPIC}")
-          .withColumn("bronze_ingested_at", F.current_timestamp())
-          .withColumn("ingest_date", F.to_date("kafka_ts")))
-    return (df.coalesce(1).writeStream.queryName("bronze").format("parquet")
-            .option("path", lake_path("bronze", "events"))
-            .option("checkpointLocation", checkpoint_path("bronze"))
-            .partitionBy("ingest_date").trigger(processingTime=TRIGGER).start())
+    df = (
+        kafka_source(spark, f"{INGEST_TOPICS},{LABEL_TOPIC}")
+        .withColumn("bronze_ingested_at", F.current_timestamp())
+        .withColumn("ingest_date", F.to_date("kafka_ts"))
+    )
+    return (
+        df.coalesce(1)
+        .writeStream.queryName("bronze")
+        .format("parquet")
+        .option("path", lake_path("bronze", "events"))
+        .option("checkpointLocation", checkpoint_path("bronze"))
+        .partitionBy("ingest_date")
+        .trigger(processingTime=TRIGGER)
+        .start()
+    )
 
 
 def silver_query(spark: SparkSession):
-    df = (parsed(spark).filter("is_valid")
-          .withColumn("event_ts", F.to_timestamp("event_timestamp"))
-          .withColumn("ingestion_ts", F.to_timestamp("ingestion_timestamp"))
-          .withWatermark("kafka_ts", ARRIVAL_DEDUP_WINDOW)
-          .dropDuplicatesWithinWatermark(["event_id"])
-          .withColumn("lateness_seconds", F.col("kafka_ts").cast("double") - F.col("event_ts").cast("double"))
-          .withColumn("is_late", F.col("lateness_seconds") > LATE_THRESHOLD_SECONDS)
-          .withColumn("processed_at", F.current_timestamp())
-          .withColumn("event_date", F.to_date("event_ts"))
-          .drop("is_valid", "errors", "raw_value"))
-    return (df.coalesce(1).writeStream.queryName("silver").format("parquet")
-            .option("path", lake_path("silver", "events"))
-            .option("checkpointLocation", checkpoint_path("silver"))
-            .partitionBy("event_date").trigger(processingTime=TRIGGER).start())
+    df = (
+        parsed(spark)
+        .filter("is_valid")
+        .withColumn("event_ts", F.to_timestamp("event_timestamp"))
+        .withColumn("ingestion_ts", F.to_timestamp("ingestion_timestamp"))
+        .withWatermark("kafka_ts", ARRIVAL_DEDUP_WINDOW)
+        .dropDuplicatesWithinWatermark(["event_id"])
+        .withColumn("lateness_seconds", F.col("kafka_ts").cast("double") - F.col("event_ts").cast("double"))
+        .withColumn("is_late", F.col("lateness_seconds") > LATE_THRESHOLD_SECONDS)
+        .withColumn("processed_at", F.current_timestamp())
+        .withColumn("event_date", F.to_date("event_ts"))
+        .drop("is_valid", "errors", "raw_value")
+    )
+    return (
+        df.coalesce(1)
+        .writeStream.queryName("silver")
+        .format("parquet")
+        .option("path", lake_path("silver", "events"))
+        .option("checkpointLocation", checkpoint_path("silver"))
+        .partitionBy("event_date")
+        .trigger(processingTime=TRIGGER)
+        .start()
+    )
 
 
 def quarantine_query(spark: SparkSession):
@@ -104,8 +131,9 @@ def quarantine_query(spark: SparkSession):
 
     def write(batch: DataFrame, batch_id: int) -> None:
         # Cached once: otherwise each action below re-reads Kafka and re-runs the Python validation.
-        rows = (batch.withColumn("quarantined_at", F.current_timestamp())
-                .withColumn("ingest_date", F.to_date("kafka_ts"))).persist()
+        rows = (
+            batch.withColumn("quarantined_at", F.current_timestamp()).withColumn("ingest_date", F.to_date("kafka_ts"))
+        ).persist()
         try:
             # count() materializes every partition into the cache in one pass (isEmpty() would cache only
             # the first partition and leave the writes below to recompute the rest from Kafka).
@@ -123,20 +151,42 @@ def quarantine_query(spark: SparkSession):
         rows.coalesce(1).write.mode("overwrite").parquet(f"{base}/query_id={query_id[0]}/batch_id={batch_id}")
         dlq = rows.select(
             F.col("event_id").alias("key"),
-            F.to_json(F.struct(
-                F.col("raw_value").alias("original"), F.from_json("errors", "array<string>").alias("errors"),
-                F.lit("validate").alias("stage"), F.col("source_topic"), F.col("source_partition"),
-                F.col("source_offset"), F.date_format("quarantined_at", "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'")
-                .alias("failed_at"), F.lit("spark-silver").alias("detected_by"),
-            )).alias("value"))
+            F.to_json(
+                F.struct(
+                    F.col("raw_value").alias("original"),
+                    F.from_json("errors", "array<string>").alias("errors"),
+                    F.lit("validate").alias("stage"),
+                    F.col("source_topic"),
+                    F.col("source_partition"),
+                    F.col("source_offset"),
+                    F.date_format("quarantined_at", "yyyy-MM-dd'T'HH:mm:ss.SSS'Z'").alias("failed_at"),
+                    F.lit("spark-silver").alias("detected_by"),
+                )
+            ).alias("value"),
+        )
         dlq.write.format("kafka").option("kafka.bootstrap.servers", bootstrap).option("topic", DLQ_TOPIC).save()
 
-    df = parsed(spark).filter("NOT is_valid").select(
-        "event_id", "event_type", "errors", "raw_value", "source_topic", "source_partition", "source_offset",
-        "kafka_ts")
-    query = (df.writeStream.queryName("quarantine").foreachBatch(write)
-             .option("checkpointLocation", checkpoint_path("quarantine"))
-             .trigger(processingTime=TRIGGER).start())
+    df = (
+        parsed(spark)
+        .filter("NOT is_valid")
+        .select(
+            "event_id",
+            "event_type",
+            "errors",
+            "raw_value",
+            "source_topic",
+            "source_partition",
+            "source_offset",
+            "kafka_ts",
+        )
+    )
+    query = (
+        df.writeStream.queryName("quarantine")
+        .foreachBatch(write)
+        .option("checkpointLocation", checkpoint_path("quarantine"))
+        .trigger(processingTime=TRIGGER)
+        .start()
+    )
     query_id.append(str(query.id))
     return query
 
@@ -144,9 +194,12 @@ def quarantine_query(spark: SparkSession):
 def silver_stream(spark: SparkSession) -> DataFrame:
     """Silver as a streaming source: only files committed in Silver's metadata log are read."""
     schema = spark.read.parquet(lake_path("silver", "events")).schema
-    return (spark.readStream.schema(schema).option("maxFilesPerTrigger", 50)
-            .parquet(lake_path("silver", "events"))
-            .withWatermark("event_ts", EVENT_WATERMARK))
+    return (
+        spark.readStream.schema(schema)
+        .option("maxFilesPerTrigger", 50)
+        .parquet(lake_path("silver", "events"))
+        .withWatermark("event_ts", EVENT_WATERMARK)
+    )
 
 
 def _is(event_type: str):
@@ -155,69 +208,120 @@ def _is(event_type: str):
 
 def gold_metrics_query(spark: SparkSession):
     paid = F.col("event_type") == "payment_completed"
-    df = (silver_stream(spark)
-          .groupBy(F.window("event_ts", "1 minute"))
-          .agg(F.count("*").alias("events"),
-               F.sum(_is("product_view")).alias("product_views"),
-               F.sum(_is("product_search")).alias("searches"),
-               F.sum(_is("add_to_cart")).alias("cart_additions"),
-               F.sum(_is("checkout_started")).alias("checkouts_started"),
-               F.sum(_is("order_created")).alias("orders"),
-               F.sum(_is("payment_completed")).alias("payments_completed"),
-               F.sum(_is("payment_failed")).alias("payments_failed"),
-               F.sum(_is("refund_issued")).alias("refunds"),
-               F.round(F.sum(F.when(paid, F.col("amount_usd")).otherwise(0.0)), 2).alias("revenue_usd"),
-               F.round(F.sum(F.when(F.col("event_type") == "refund_issued", F.col("amount_usd"))
-                             .otherwise(0.0)), 2).alias("refunds_usd"),
-               # Rule-based until the fraud model exists (Phase 5): blocked payments and very large orders.
-               F.sum(F.when((F.col("failure_reason") == "suspected_fraud_block")
-                            | (paid & (F.col("amount_usd") >= 1500)), 1).otherwise(0)).alias("suspicious_transactions"),
-               F.approx_count_distinct("customer_id").alias("active_customers"),
-               F.approx_count_distinct("session_id").alias("active_sessions"))
-          .select(F.col("window.start").alias("window_start"), F.col("window.end").alias("window_end"), "*")
-          .drop("window")
-          .withColumn("payment_failure_rate", F.round(F.col("payments_failed") / F.greatest(
-              F.col("payments_completed") + F.col("payments_failed"), F.lit(1)), 4))
-          .withColumn("checkout_conversion", F.round(
-              F.col("payments_completed") / F.greatest(F.col("checkouts_started"), F.lit(1)), 4))
-          .withColumn("window_date", F.to_date("window_start"))
-          .withColumn("emitted_at", F.current_timestamp()))
-    return (df.coalesce(1).writeStream.queryName("gold_metrics_1min").format("parquet").outputMode("append")
-            .option("path", lake_path("gold", "metrics_1min"))
-            .option("checkpointLocation", checkpoint_path("gold_metrics_1min"))
-            .partitionBy("window_date").trigger(processingTime=TRIGGER).start())
+    df = (
+        silver_stream(spark)
+        .groupBy(F.window("event_ts", "1 minute"))
+        .agg(
+            F.count("*").alias("events"),
+            F.sum(_is("product_view")).alias("product_views"),
+            F.sum(_is("product_search")).alias("searches"),
+            F.sum(_is("add_to_cart")).alias("cart_additions"),
+            F.sum(_is("checkout_started")).alias("checkouts_started"),
+            F.sum(_is("order_created")).alias("orders"),
+            F.sum(_is("payment_completed")).alias("payments_completed"),
+            F.sum(_is("payment_failed")).alias("payments_failed"),
+            F.sum(_is("refund_issued")).alias("refunds"),
+            F.round(F.sum(F.when(paid, F.col("amount_usd")).otherwise(0.0)), 2).alias("revenue_usd"),
+            F.round(F.sum(F.when(F.col("event_type") == "refund_issued", F.col("amount_usd")).otherwise(0.0)), 2).alias(
+                "refunds_usd"
+            ),
+            # Rule-based until the fraud model exists (Phase 5): blocked payments and very large orders.
+            F.sum(
+                F.when(
+                    (F.col("failure_reason") == "suspected_fraud_block") | (paid & (F.col("amount_usd") >= 1500)), 1
+                ).otherwise(0)
+            ).alias("suspicious_transactions"),
+            F.approx_count_distinct("customer_id").alias("active_customers"),
+            F.approx_count_distinct("session_id").alias("active_sessions"),
+        )
+        .select(F.col("window.start").alias("window_start"), F.col("window.end").alias("window_end"), "*")
+        .drop("window")
+        .withColumn(
+            "payment_failure_rate",
+            F.round(
+                F.col("payments_failed") / F.greatest(F.col("payments_completed") + F.col("payments_failed"), F.lit(1)),
+                4,
+            ),
+        )
+        .withColumn(
+            "checkout_conversion",
+            F.round(F.col("payments_completed") / F.greatest(F.col("checkouts_started"), F.lit(1)), 4),
+        )
+        .withColumn("window_date", F.to_date("window_start"))
+        .withColumn("emitted_at", F.current_timestamp())
+    )
+    return (
+        df.coalesce(1)
+        .writeStream.queryName("gold_metrics_1min")
+        .format("parquet")
+        .outputMode("append")
+        .option("path", lake_path("gold", "metrics_1min"))
+        .option("checkpointLocation", checkpoint_path("gold_metrics_1min"))
+        .partitionBy("window_date")
+        .trigger(processingTime=TRIGGER)
+        .start()
+    )
 
 
 def gold_product_query(spark: SparkSession):
-    df = (silver_stream(spark).filter(F.col("product_id").isNotNull())
-          .groupBy(F.window("event_ts", "5 minutes"), "product_id")
-          .agg(F.sum(_is("product_view")).alias("views"), F.sum(_is("add_to_cart")).alias("cart_additions"),
-               F.sum(_is("remove_from_cart")).alias("cart_removals"),
-               F.sum(F.when(F.col("event_type") == "add_to_cart", F.col("quantity")).otherwise(0)).alias("units_added"),
-               F.approx_count_distinct("customer_id").alias("unique_customers"))
-          .select(F.col("window.start").alias("window_start"), F.col("window.end").alias("window_end"), "*")
-          .drop("window").withColumn("window_date", F.to_date("window_start")))
-    return (df.coalesce(1).writeStream.queryName("gold_product_5min").format("parquet").outputMode("append")
-            .option("path", lake_path("gold", "product_activity_5min"))
-            .option("checkpointLocation", checkpoint_path("gold_product_5min"))
-            .partitionBy("window_date").trigger(processingTime=TRIGGER).start())
+    df = (
+        silver_stream(spark)
+        .filter(F.col("product_id").isNotNull())
+        .groupBy(F.window("event_ts", "5 minutes"), "product_id")
+        .agg(
+            F.sum(_is("product_view")).alias("views"),
+            F.sum(_is("add_to_cart")).alias("cart_additions"),
+            F.sum(_is("remove_from_cart")).alias("cart_removals"),
+            F.sum(F.when(F.col("event_type") == "add_to_cart", F.col("quantity")).otherwise(0)).alias("units_added"),
+            F.approx_count_distinct("customer_id").alias("unique_customers"),
+        )
+        .select(F.col("window.start").alias("window_start"), F.col("window.end").alias("window_end"), "*")
+        .drop("window")
+        .withColumn("window_date", F.to_date("window_start"))
+    )
+    return (
+        df.coalesce(1)
+        .writeStream.queryName("gold_product_5min")
+        .format("parquet")
+        .outputMode("append")
+        .option("path", lake_path("gold", "product_activity_5min"))
+        .option("checkpointLocation", checkpoint_path("gold_product_5min"))
+        .partitionBy("window_date")
+        .trigger(processingTime=TRIGGER)
+        .start()
+    )
 
 
 def gold_customer_query(spark: SparkSession):
     paid = F.col("event_type") == "payment_completed"
-    df = (silver_stream(spark)
-          .groupBy(F.window("event_ts", "5 minutes"), "customer_id")
-          .agg(F.count("*").alias("events"), F.sum(_is("product_view")).alias("views"),
-               F.sum(_is("add_to_cart")).alias("cart_additions"), F.sum(_is("checkout_started")).alias("checkouts"),
-               F.sum(_is("order_created")).alias("orders"), F.sum(_is("payment_failed")).alias("payments_failed"),
-               F.round(F.sum(F.when(paid, F.col("amount_usd")).otherwise(0.0)), 2).alias("spend_usd"),
-               F.approx_count_distinct("session_id").alias("sessions"))
-          .select(F.col("window.start").alias("window_start"), F.col("window.end").alias("window_end"), "*")
-          .drop("window").withColumn("window_date", F.to_date("window_start")))
-    return (df.coalesce(1).writeStream.queryName("gold_customer_5min").format("parquet").outputMode("append")
-            .option("path", lake_path("gold", "customer_activity_5min"))
-            .option("checkpointLocation", checkpoint_path("gold_customer_5min"))
-            .partitionBy("window_date").trigger(processingTime=TRIGGER).start())
+    df = (
+        silver_stream(spark)
+        .groupBy(F.window("event_ts", "5 minutes"), "customer_id")
+        .agg(
+            F.count("*").alias("events"),
+            F.sum(_is("product_view")).alias("views"),
+            F.sum(_is("add_to_cart")).alias("cart_additions"),
+            F.sum(_is("checkout_started")).alias("checkouts"),
+            F.sum(_is("order_created")).alias("orders"),
+            F.sum(_is("payment_failed")).alias("payments_failed"),
+            F.round(F.sum(F.when(paid, F.col("amount_usd")).otherwise(0.0)), 2).alias("spend_usd"),
+            F.approx_count_distinct("session_id").alias("sessions"),
+        )
+        .select(F.col("window.start").alias("window_start"), F.col("window.end").alias("window_end"), "*")
+        .drop("window")
+        .withColumn("window_date", F.to_date("window_start"))
+    )
+    return (
+        df.coalesce(1)
+        .writeStream.queryName("gold_customer_5min")
+        .format("parquet")
+        .outputMode("append")
+        .option("path", lake_path("gold", "customer_activity_5min"))
+        .option("checkpointLocation", checkpoint_path("gold_customer_5min"))
+        .partitionBy("window_date")
+        .trigger(processingTime=TRIGGER)
+        .start()
+    )
 
 
 class ProgressRecorder(StreamingQueryListener):
@@ -249,11 +353,15 @@ class ProgressRecorder(StreamingQueryListener):
         Monitoring must never take the pipeline down: failures are logged and the next call retries.
         """
         import psycopg  # imported lazily: only the driver needs it
+
         for attempt in (1, 2):
             try:
-                if self._conn is None or self._conn.closed:
-                    self._conn = psycopg.connect(get_settings().warehouse_dsn, autocommit=True, connect_timeout=5)
-                self._conn.execute(sql, params)
+                conn = self._conn
+                if conn is None or conn.closed:
+                    conn = self._conn = psycopg.connect(
+                        get_settings().warehouse_dsn, autocommit=True, connect_timeout=5
+                    )
+                conn.execute(sql, params)
                 return
             except psycopg.Error as exc:
                 self._conn = None
@@ -265,7 +373,8 @@ class ProgressRecorder(StreamingQueryListener):
             "INSERT INTO monitoring.stream_status (query_name, status, run_id, message, updated_at) "
             "VALUES (%s, %s, %s, %s, now()) ON CONFLICT (query_name) DO UPDATE SET status = EXCLUDED.status, "
             "run_id = EXCLUDED.run_id, message = EXCLUDED.message, updated_at = now()",
-            (name or "unnamed", status, run_id, message))
+            (name or "unnamed", status, run_id, message),
+        )
 
     def onQueryStarted(self, event) -> None:
         self._names[str(event.runId)] = event.name or "unnamed"
@@ -279,12 +388,23 @@ class ProgressRecorder(StreamingQueryListener):
             "num_input_rows, input_rows_per_second, processed_rows_per_second, batch_duration_ms, "
             "trigger_execution_ms, watermark, state_rows, rows_dropped_by_watermark, sink_rows, raw) "
             "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING",
-            (p.get("name") or "unnamed", p["runId"], p["batchId"], p["timestamp"], p.get("numInputRows"),
-             p.get("inputRowsPerSecond"), p.get("processedRowsPerSecond"), p.get("batchDuration"),
-             (p.get("durationMs") or {}).get("triggerExecution"), (p.get("eventTime") or {}).get("watermark"),
-             sum(s.get("numRowsTotal", 0) for s in state),
-             sum(s.get("numRowsDroppedByWatermark", 0) for s in state),
-             (p.get("sink") or {}).get("numOutputRows"), json.dumps(p)))
+            (
+                p.get("name") or "unnamed",
+                p["runId"],
+                p["batchId"],
+                p["timestamp"],
+                p.get("numInputRows"),
+                p.get("inputRowsPerSecond"),
+                p.get("processedRowsPerSecond"),
+                p.get("batchDuration"),
+                (p.get("durationMs") or {}).get("triggerExecution"),
+                (p.get("eventTime") or {}).get("watermark"),
+                sum(s.get("numRowsTotal", 0) for s in state),
+                sum(s.get("numRowsDroppedByWatermark", 0) for s in state),
+                (p.get("sink") or {}).get("numOutputRows"),
+                json.dumps(p),
+            ),
+        )
 
     def onQueryIdle(self, event) -> None:
         pass
@@ -300,6 +420,7 @@ def wait_for_silver(spark: SparkSession, started: list) -> None:
     Waits as long as it takes (an idle platform has no events yet), but fails fast if a running query dies.
     """
     import time
+
     waited = 0
     while True:
         try:

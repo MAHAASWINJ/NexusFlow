@@ -7,6 +7,7 @@ over dicts so Spark can apply it with ``mapInPandas`` and every component uses i
 Late events are *valid*: whether an event is too late for a window is decided by the streaming
 watermark, not here. Timestamps that are unparseable, implausibly old or in the future are invalid.
 """
+
 from __future__ import annotations
 
 import math
@@ -42,6 +43,13 @@ class ValidationResult:
     @property
     def ok(self) -> bool:
         return not self.errors
+
+    @property
+    def valid_record(self) -> dict[str, Any]:
+        """The canonical record of a valid result (raises for an invalid one)."""
+        if self.errors or self.record is None:
+            raise ValueError(f"record is invalid: {self.errors}")
+        return self.record
 
 
 def _blank(v: Any) -> bool:
@@ -129,8 +137,12 @@ def validate(record: Any, now: datetime | None = None) -> ValidationResult:
         errors.append(f"amount exceeds the {MAX_AMOUNT:,.0f} USD-equivalent limit")
 
     quantity = rec.get("quantity")
-    if not _blank(quantity) and (isinstance(quantity, bool) or not isinstance(quantity, int | float)
-                                 or quantity != int(quantity) or not 1 <= int(quantity) <= 100):
+    if not _blank(quantity) and (
+        isinstance(quantity, bool)
+        or not isinstance(quantity, int | float)
+        or quantity != int(quantity)
+        or not 1 <= int(quantity) <= 100
+    ):
         errors.append(f"quantity must be an integer from 1 to 100, got {quantity!r}")
 
     if errors:
@@ -141,7 +153,8 @@ def validate(record: Any, now: datetime | None = None) -> ValidationResult:
     ingest_ts = parse_timestamp(rec.get("ingestion_timestamp"))
     canonical["ingestion_timestamp"] = format_timestamp(ingest_ts) if ingest_ts else None
     canonical["amount"] = amount
-    canonical["amount_usd"] = round(amount * FX_TO_USD[currency], 2) if amount is not None else None
-    canonical["quantity"] = int(quantity) if not _blank(quantity) else None
-    canonical["schema_version"] = int(version)
+    assert currency is not None or amount is None  # required for monetary events, checked above
+    canonical["amount_usd"] = round(amount * FX_TO_USD[str(currency)], 2) if amount is not None else None
+    canonical["quantity"] = int(quantity) if quantity is not None and not _blank(quantity) else None
+    canonical["schema_version"] = int(str(version))  # validated as 1 or 2 above
     return ValidationResult(canonical)

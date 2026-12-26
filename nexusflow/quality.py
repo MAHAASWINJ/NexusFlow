@@ -3,6 +3,7 @@
 Each check returns a measured value, a threshold and a status (pass / warn / fail). Orchestration
 fails the pipeline on ``fail`` results; the API and dashboard read the history.
 """
+
 from __future__ import annotations
 
 import json
@@ -62,28 +63,47 @@ def run_checks(conn: psycopg.Connection, s: Settings, window_hours: int = 24) ->
         valid, rejected = q(
             "SELECT (SELECT count(*) FROM raw.events WHERE kafka_ts > now() - make_interval(hours => %s)), "
             "(SELECT count(*) FROM raw.quarantine WHERE kafka_ts > now() - make_interval(hours => %s))",
-            hours, hours)
+            hours,
+            hours,
+        )
         total = valid + rejected
         rate = rejected / total if total else None
-        reasons = dict(conn.execute(
-            "SELECT errors ->> 0, count(*) FROM raw.quarantine WHERE kafka_ts > now() - make_interval(hours => %s) "
-            "GROUP BY 1 ORDER BY 2 DESC LIMIT 5", (hours,)).fetchall())
-        results.append(CheckResult(name, _grade(rate, alert / 2, alert), rate, alert / 2, alert,
-                                   {"valid": valid, "rejected": rejected, "top_reasons": reasons}))
+        reasons = dict(
+            conn.execute(
+                "SELECT errors ->> 0, count(*) FROM raw.quarantine WHERE kafka_ts > now() - make_interval(hours => %s) "
+                "GROUP BY 1 ORDER BY 2 DESC LIMIT 5",
+                (hours,),
+            ).fetchall()
+        )
+        results.append(
+            CheckResult(
+                name,
+                _grade(rate, alert / 2, alert),
+                rate,
+                alert / 2,
+                alert,
+                {"valid": valid, "rejected": rejected, "top_reasons": reasons},
+            )
+        )
 
     # 3. Required fields: null customer_id / event_ts / event_type in the warehouse (should be impossible).
     (nulls,) = q("SELECT count(*) FROM raw.events WHERE customer_id IS NULL OR event_ts IS NULL OR event_type IS NULL")
     results.append(CheckResult("required_field_nulls", "fail" if nulls else "pass", nulls, 1, 1, {}))
 
     # 4. Payments must carry an amount and an order.
-    (bad_pay,) = q("SELECT count(*) FROM raw.events WHERE event_type IN ('payment_completed', 'payment_failed') "
-                   "AND (amount_usd IS NULL OR amount_usd <= 0 OR order_id IS NULL)")
+    (bad_pay,) = q(
+        "SELECT count(*) FROM raw.events WHERE event_type IN ('payment_completed', 'payment_failed') "
+        "AND (amount_usd IS NULL OR amount_usd <= 0 OR order_id IS NULL)"
+    )
     results.append(CheckResult("payment_integrity", "fail" if bad_pay else "pass", bad_pay, 1, 1, {}))
 
     # 5. Late arrivals: share of events in the window that arrived > 10 minutes after their event time.
     # Warning only: late data is kept in Silver by design, and backfills or replays are late by definition.
-    late, n = q("SELECT count(*) FILTER (WHERE is_late), count(*) FROM raw.events "
-                "WHERE kafka_ts > now() - make_interval(hours => %s)", window_hours)
+    late, n = q(
+        "SELECT count(*) FILTER (WHERE is_late), count(*) FROM raw.events "
+        "WHERE kafka_ts > now() - make_interval(hours => %s)",
+        window_hours,
+    )
     late_rate = late / n if n else None
     status = "warn" if late_rate is not None and late_rate >= 0.05 else "pass"
     results.append(CheckResult("late_event_rate", status, late_rate, 0.05, None, {"late": late, "events": n}))
@@ -92,25 +112,45 @@ def run_checks(conn: psycopg.Connection, s: Settings, window_hours: int = 24) ->
     last_hour, avg_hour = q(
         "SELECT count(*) FILTER (WHERE loaded_at > now() - interval '1 hour'), "
         "count(*) FILTER (WHERE loaded_at <= now() - interval '1 hour' "
-        "AND loaded_at > now() - interval '8 days') / 168.0 FROM raw.events")
+        "AND loaded_at > now() - interval '8 days') / 168.0 FROM raw.events"
+    )
     ratio = (last_hour / avg_hour) if avg_hour else None
     status = "pass" if ratio is None or ratio >= 0.2 else "warn"  # a quiet hour is a warning, not a failure
-    results.append(CheckResult("volume_vs_7d_hourly_avg", status, ratio, 0.2, None,
-                               {"last_hour": last_hour, "avg_hour": round(float(avg_hour or 0), 1)}))
+    results.append(
+        CheckResult(
+            "volume_vs_7d_hourly_avg",
+            status,
+            ratio,
+            0.2,
+            None,
+            {"last_hour": last_hour, "avg_hour": round(float(avg_hour or 0), 1)},
+        )
+    )
     return results
 
 
 def record(conn: psycopg.Connection, run_id: str, results: list[CheckResult]) -> None:
     with conn.transaction():
         for r in results:
-            conn.execute("INSERT INTO monitoring.dq_results (run_id, check_name, status, value, warn_threshold, "
-                         "fail_threshold, details) VALUES (%s, %s, %s, %s, %s, %s, %s)",
-                         (run_id, r.check_name, r.status, r.value, r.warn_threshold, r.fail_threshold,
-                          json.dumps(r.details, default=str)))
+            conn.execute(
+                "INSERT INTO monitoring.dq_results (run_id, check_name, status, value, warn_threshold, "
+                "fail_threshold, details) VALUES (%s, %s, %s, %s, %s, %s, %s)",
+                (
+                    run_id,
+                    r.check_name,
+                    r.status,
+                    r.value,
+                    r.warn_threshold,
+                    r.fail_threshold,
+                    json.dumps(r.details, default=str),
+                ),
+            )
             if r.status == "fail":
-                conn.execute("INSERT INTO monitoring.alerts (source, severity, title, details) "
-                             "VALUES ('data_quality', 'critical', %s, %s)",
-                             (f"Data-quality check failed: {r.check_name}", json.dumps(asdict(r), default=str)))
+                conn.execute(
+                    "INSERT INTO monitoring.alerts (source, severity, title, details) "
+                    "VALUES ('data_quality', 'critical', %s, %s)",
+                    (f"Data-quality check failed: {r.check_name}", json.dumps(asdict(r), default=str)),
+                )
 
 
 def run(run_id: str | None = None, settings: Settings | None = None) -> list[CheckResult]:

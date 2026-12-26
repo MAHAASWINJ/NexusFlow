@@ -3,6 +3,7 @@
 Started by `python -m nexusflow.stack up orchestration`. Schedules are deliberately modest for a
 single development machine; change them here.
 """
+
 from __future__ import annotations
 
 from prefect import serve
@@ -20,8 +21,10 @@ DEPLOYMENTS = [
 def extra_deployments() -> list:
     """Deployments added by later phases (ML training, monitoring), imported lazily if present."""
     found = []
-    for module, names in (("orchestration.ml_flows", ("DEPLOYMENTS",)), ("orchestration.monitoring_flows",
-                                                                         ("DEPLOYMENTS",))):
+    for module, names in (
+        ("orchestration.ml_flows", ("DEPLOYMENTS",)),
+        ("orchestration.monitoring_flows", ("DEPLOYMENTS",)),
+    ):
         try:
             mod = __import__(module, fromlist=list(names))
         except ModuleNotFoundError:

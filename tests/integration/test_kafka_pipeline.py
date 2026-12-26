@@ -1,4 +1,5 @@
 """Kafka ingestion against a real broker: produce, consume, validate, de-duplicate, dead-letter, replay."""
+
 from __future__ import annotations
 
 import time
@@ -20,8 +21,7 @@ pytestmark = pytest.mark.integration
 def publish(topics, n=2000, seed=11, faults=None):
     """Publish generated events to the test topics; returns the emissions (labels excluded)."""
     start = datetime.now(UTC) - timedelta(hours=2)  # in the past, so delivery times are never in the future
-    g = EventGenerator(GeneratorConfig(seed=seed, start=start, events_per_second=5,
-                                       faults=faults or FaultConfig()))
+    g = EventGenerator(GeneratorConfig(seed=seed, start=start, events_per_second=5, faults=faults or FaultConfig()))
     producer = EventProducer(topics.bootstrap, dlq_topic=topics.dlq)
     sent = []
     for em in g.generate(n=n):
@@ -61,8 +61,13 @@ def test_end_to_end_validation_dedup_and_dead_letter(kafka_topics):
 
     dlq = kafka_topics.read(kafka_topics.dlq, expected_invalid)
     assert len(dlq) == expected_invalid
-    assert all(d["stage"] == "validate" and d["errors"] and d["source_topic"] in kafka_topics.ingest
-               and d["source_offset"] is not None for d in dlq)
+    assert all(
+        d["stage"] == "validate"
+        and d["errors"]
+        and d["source_topic"] in kafka_topics.ingest
+        and d["source_offset"] is not None
+        for d in dlq
+    )
     assert sum(committed_lag(kafka_topics.bootstrap, c.cfg.group_id, kafka_topics.ingest).values()) == 0
 
 
@@ -76,8 +81,7 @@ def test_consumer_restart_resumes_without_loss_or_double_handling(kafka_topics):
     lag = sum(committed_lag(kafka_topics.bootstrap, group, kafka_topics.ingest).values())
     assert lag == len(sent) - first.stats["consumed"]
 
-    second = consumer(kafka_topics, group, lambda r, m: handled.append(r["event_id"]), batch_size=200,
-                      new_group=False)
+    second = consumer(kafka_topics, group, lambda r, m: handled.append(r["event_id"]), batch_size=200, new_group=False)
     second.run(idle_timeout=10)
     second.close()
     assert sorted(handled) == sorted(e.value["event_id"] for e in sent)  # nothing lost, nothing twice
@@ -123,9 +127,20 @@ def test_reset_group_to_timestamp_replays_later_records(kafka_topics):
 
 
 def test_dead_lettered_records_can_be_repaired_and_replayed(kafka_topics):
-    faults = FaultConfig(missing_field_rate=0.2, **{k: 0 for k in (
-        "duplicate_rate", "invalid_amount_rate", "late_event_rate", "out_of_order_rate",
-        "invalid_timestamp_rate", "schema_v2_rate")})
+    faults = FaultConfig(
+        missing_field_rate=0.2,
+        **{
+            k: 0
+            for k in (
+                "duplicate_rate",
+                "invalid_amount_rate",
+                "late_event_rate",
+                "out_of_order_rate",
+                "invalid_timestamp_rate",
+                "schema_v2_rate",
+            )
+        },
+    )
     sent = publish(kafka_topics, n=800, faults=faults)
     c = consumer(kafka_topics)
     c.run(max_records=len(sent), idle_timeout=20)
@@ -145,8 +160,14 @@ def test_dead_lettered_records_can_be_repaired_and_replayed(kafka_topics):
 
     dlq_group = f"dlq-{uuid.uuid4().hex[:8]}"
     kafka_topics.position(dlq_group, (kafka_topics.dlq,))
-    stats = replay_dlq(kafka_topics.bootstrap, group_id=dlq_group, repair=repair,
-                       dlq_topic=kafka_topics.dlq, source_topics=kafka_topics.ingest, idle_timeout=5)
+    stats = replay_dlq(
+        kafka_topics.bootstrap,
+        group_id=dlq_group,
+        repair=repair,
+        dlq_topic=kafka_topics.dlq,
+        source_topics=kafka_topics.ingest,
+        idle_timeout=5,
+    )
     assert stats["examined"] == dead
     assert stats["replayed"] == len(missing_country)
     assert stats["still_invalid"] == dead - len(missing_country)

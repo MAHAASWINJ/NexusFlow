@@ -1,4 +1,5 @@
 """API security against a real PostgreSQL: authentication, authorization, rate limits, audit, headers."""
+
 from __future__ import annotations
 
 import os
@@ -26,6 +27,7 @@ def client():
 
     from nexusflow.api.main import app
     from nexusflow.api.security import create_user, ensure_schema, limiter
+
     with psycopg.connect(s.warehouse_dsn, autocommit=True) as conn:
         ensure_schema(conn)
         for name, role in (("t_viewer", "viewer"), ("t_analyst", "analyst"), ("t_admin", "admin")):
@@ -77,8 +79,12 @@ def test_role_based_access(client):
     viewer, analyst, admin = (bearer(client, u) for u in ("t_viewer", "t_analyst", "t_admin"))
     assert client.get("/api/v1/monitoring/alerts", headers=viewer).status_code == 200
     # viewers cannot run predictions or operations
-    assert client.post("/api/v1/predict/fraud", json={"customer_id": "C000001", "amount_usd": 10},
-                       headers=viewer).status_code == 403
+    assert (
+        client.post(
+            "/api/v1/predict/fraud", json={"customer_id": "C000001", "amount_usd": 10}, headers=viewer
+        ).status_code
+        == 403
+    )
     assert client.post("/api/v1/monitoring/data-quality/run", headers=viewer).status_code == 403
     # only admins promote models or manage users
     for h in (viewer, analyst):
@@ -92,18 +98,32 @@ def test_role_based_access(client):
 def test_input_validation(client):
     analyst = bearer(client, "t_analyst")
     assert client.get("/api/v1/predict/purchase/DROP TABLE", headers=analyst).status_code == 422
-    assert client.post("/api/v1/predict/fraud", json={"customer_id": "C000001", "amount_usd": -5},
-                       headers=analyst).status_code == 422
-    assert client.post("/api/v1/auth/users", headers=bearer(client, "t_admin"),
-                       json={"username": "Bad Name", "password": "x", "role": "root"}).status_code == 422
+    assert (
+        client.post(
+            "/api/v1/predict/fraud", json={"customer_id": "C000001", "amount_usd": -5}, headers=analyst
+        ).status_code
+        == 422
+    )
+    assert (
+        client.post(
+            "/api/v1/auth/users",
+            headers=bearer(client, "t_admin"),
+            json={"username": "Bad Name", "password": "x", "role": "root"},
+        ).status_code
+        == 422
+    )
 
 
 def test_audit_log_records_security_events(client):
     login(client, "t_viewer", "wrong-password-456")
     client.post("/api/v1/models/fraud-detector/promote", json={"version": "1"}, headers=bearer(client, "t_viewer"))
     with psycopg.connect(get_settings().warehouse_dsn) as conn:
-        actions = {r[0] for r in conn.execute(
-            "SELECT action FROM monitoring.audit_log WHERE at > now() - interval '2 minutes'").fetchall()}
+        actions = {
+            r[0]
+            for r in conn.execute(
+                "SELECT action FROM monitoring.audit_log WHERE at > now() - interval '2 minutes'"
+            ).fetchall()
+        }
     assert {"login_failed", "login", "forbidden"} <= actions
 
 
@@ -119,6 +139,7 @@ def test_security_headers_and_cors(client):
 
 def test_websocket_requires_a_token(client):
     from starlette.websockets import WebSocketDisconnect
+
     with pytest.raises(WebSocketDisconnect) as exc, client.websocket_connect("/ws/live") as ws:
         ws.receive_json()
     assert exc.value.code == 4401
@@ -129,6 +150,7 @@ def test_websocket_requires_a_token(client):
 
 def test_login_is_rate_limited(client):
     from nexusflow.api.security import limiter
+
     limiter.reset()
     limit = get_settings().rate_limit_login_per_minute
     codes = [login(client, "t_viewer", "wrong-password-789").status_code for _ in range(limit + 2)]

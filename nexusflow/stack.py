@@ -11,6 +11,7 @@ all. Services run as detached background processes; their logs and PID files liv
 Long-running Python services are wrapped in a supervisor that restarts them after a crash (the
 equivalent of a container restart policy).
 """
+
 from __future__ import annotations
 
 import argparse
@@ -33,14 +34,20 @@ import psutil
 from nexusflow.config import ROOT, Settings, get_settings
 
 KAFKA_HOME = ROOT / "tools" / "kafka"
-PG_BIN_CANDIDATES = [Path(os.environ["PG_BIN"])] if os.environ.get("PG_BIN") else [
-    Path(r"C:\Program Files\PostgreSQL") / v / "bin" for v in ("17", "16", "15", "14", "13")]
+PG_BIN_CANDIDATES = (
+    [Path(os.environ["PG_BIN"])]
+    if os.environ.get("PG_BIN")
+    else [Path(r"C:\Program Files\PostgreSQL") / v / "bin" for v in ("17", "16", "15", "14", "13")]
+)
 JAVA_HOME = Path(os.environ.get("JAVA_HOME", r"C:\Program Files\Java\jdk-21"))
 SHIM_SRC = ROOT / "infra" / "hadoop-windows" / "src"
 SHIM_JAR = ROOT / "infra" / "hadoop-windows" / "build" / "nexusflow-hadoop-windows.jar"
 PYTHON = Path(sys.executable)
-DETACHED = (subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
-            if os.name == "nt" else 0)
+DETACHED = (
+    subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
+    if os.name == "nt"
+    else 0
+)
 
 
 def run_dir(s: Settings) -> Path:
@@ -54,11 +61,19 @@ def child_env(s: Settings) -> dict[str, str]:
     tmp = s.data_dir / "tmp"
     tmp.mkdir(parents=True, exist_ok=True)
     env = dict(os.environ)
-    env.update(TEMP=str(tmp), TMP=str(tmp), JAVA_HOME=str(JAVA_HOME), PYSPARK_PYTHON=str(PYTHON),
-               PYSPARK_DRIVER_PYTHON=str(PYTHON), PYTHONUTF8="1", PYTHONPATH=str(ROOT),
-               PREFECT_HOME=str(s.data_dir / "prefect"),
-               PREFECT_API_URL=f"http://127.0.0.1:{s.prefect_port}/api",
-               PREFECT_SERVER_ANALYTICS_ENABLED="false", PREFECT_UI_URL=f"http://127.0.0.1:{s.prefect_port}")
+    env.update(
+        TEMP=str(tmp),
+        TMP=str(tmp),
+        JAVA_HOME=str(JAVA_HOME),
+        PYSPARK_PYTHON=str(PYTHON),
+        PYSPARK_DRIVER_PYTHON=str(PYTHON),
+        PYTHONUTF8="1",
+        PYTHONPATH=str(ROOT),
+        PREFECT_HOME=str(s.data_dir / "prefect"),
+        PREFECT_API_URL=f"http://127.0.0.1:{s.prefect_port}/api",
+        PREFECT_SERVER_ANALYTICS_ENABLED="false",
+        PREFECT_UI_URL=f"http://127.0.0.1:{s.prefect_port}",
+    )
     return env
 
 
@@ -113,30 +128,79 @@ class Service:
 
 def kafka_command(s: Settings) -> list[str]:
     java = str(JAVA_HOME / "bin" / ("java.exe" if os.name == "nt" else "java"))
-    return [java, "-Xms256m", "-Xmx384m", "-XX:+UseG1GC", "-XX:MaxGCPauseMillis=20", "-Djava.awt.headless=true",
-            f"-Dlog4j.configuration=file:{(KAFKA_HOME / 'config' / 'log4j.properties').as_posix()}",
-            f"-Dkafka.logs.dir={(run_dir(s) / 'kafka-logs').as_posix()}",
-            f"-Djava.io.tmpdir={(s.data_dir / 'tmp').as_posix()}",
-            "-cp", f"{(KAFKA_HOME / 'libs').as_posix()}/*", "kafka.Kafka", str(kafka_properties(s))]
+    return [
+        java,
+        "-Xms256m",
+        "-Xmx384m",
+        "-XX:+UseG1GC",
+        "-XX:MaxGCPauseMillis=20",
+        "-Djava.awt.headless=true",
+        f"-Dlog4j.configuration=file:{(KAFKA_HOME / 'config' / 'log4j.properties').as_posix()}",
+        f"-Dkafka.logs.dir={(run_dir(s) / 'kafka-logs').as_posix()}",
+        f"-Djava.io.tmpdir={(s.data_dir / 'tmp').as_posix()}",
+        "-cp",
+        f"{(KAFKA_HOME / 'libs').as_posix()}/*",
+        "kafka.Kafka",
+        str(kafka_properties(s)),
+    ]
 
 
 SERVICES: dict[str, Service] = {
     "postgres": Service("postgres", 15432),
     "kafka": Service("kafka", 19092, kafka_command, ready_timeout=120),
     "spark-streaming": Service(
-        "spark-streaming", None, lambda s: [str(PYTHON), "-m", "streaming.jobs.stream_events"],
-        supervised=True, depends=["postgres", "kafka"]),
+        "spark-streaming",
+        None,
+        lambda s: [str(PYTHON), "-m", "streaming.jobs.stream_events"],
+        supervised=True,
+        depends=["postgres", "kafka"],
+    ),
     "prefect": Service(
-        "prefect", 14200, lambda s: [str(PYTHON), "-m", "prefect", "server", "start", "--host", "127.0.0.1",
-                                     "--port", str(s.prefect_port)], ready_timeout=180),
-    "flows": Service("flows", None, lambda s: [str(PYTHON), "-m", "orchestration.serve"], supervised=True,
-                     depends=["postgres", "prefect"]),
-    "api": Service("api", 18000, lambda s: [str(PYTHON), "-m", "uvicorn", "nexusflow.api.main:app",
-                                            "--host", "127.0.0.1", "--port", str(s.api_port)],
-                   supervised=True, depends=["postgres"]),
+        "prefect",
+        14200,
+        lambda s: [
+            str(PYTHON),
+            "-m",
+            "prefect",
+            "server",
+            "start",
+            "--host",
+            "127.0.0.1",
+            "--port",
+            str(s.prefect_port),
+        ],
+        ready_timeout=180,
+    ),
+    "flows": Service(
+        "flows",
+        None,
+        lambda s: [str(PYTHON), "-m", "orchestration.serve"],
+        supervised=True,
+        depends=["postgres", "prefect"],
+    ),
+    "api": Service(
+        "api",
+        18000,
+        lambda s: [
+            str(PYTHON),
+            "-m",
+            "uvicorn",
+            "nexusflow.api.main:app",
+            "--host",
+            "127.0.0.1",
+            "--port",
+            str(s.api_port),
+        ],
+        supervised=True,
+        depends=["postgres"],
+    ),
 }
-GROUPS = {"core": ["postgres", "kafka"], "streaming": ["spark-streaming"], "orchestration": ["prefect", "flows"],
-          "app": ["api"]}
+GROUPS = {
+    "core": ["postgres", "kafka"],
+    "streaming": ["spark-streaming"],
+    "orchestration": ["prefect", "flows"],
+    "app": ["api"],
+}
 GROUPS["all"] = [n for g in ("core", "streaming", "orchestration", "app") for n in GROUPS[g]]
 
 
@@ -158,7 +222,8 @@ def kafka_properties(s: Settings) -> Path:
     path = s.data_dir / "kafka" / "server.properties"
     logs = (s.data_dir / "kafka" / "logs").as_posix()
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(f"""# Generated by nexusflow.stack: single-node KRaft broker + controller.
+    path.write_text(
+        f"""# Generated by nexusflow.stack: single-node KRaft broker + controller.
 process.roles=broker,controller
 node.id=1
 controller.quorum.voters=1@127.0.0.1:19093
@@ -178,7 +243,9 @@ log.retention.hours=168
 num.network.threads=2
 num.io.threads=4
 group.initial.rebalance.delay.ms=0
-""", encoding="utf-8")
+""",
+        encoding="utf-8",
+    )
     return path
 
 
@@ -192,15 +259,32 @@ def init_postgres(s: Settings) -> None:
     pwfile.parent.mkdir(parents=True, exist_ok=True)
     pwfile.write_text(s.postgres_password.get_secret_value(), encoding="utf-8")
     try:
-        subprocess.run([pg_bin("initdb"), "-D", str(pgdata), "-U", s.postgres_user, f"--pwfile={pwfile}",
-                        "-A", "scram-sha-256", "-E", "UTF8", "--locale=C"], check=True, env=child_env(s),
-                       stdout=subprocess.DEVNULL)
+        subprocess.run(
+            [
+                pg_bin("initdb"),
+                "-D",
+                str(pgdata),
+                "-U",
+                s.postgres_user,
+                f"--pwfile={pwfile}",
+                "-A",
+                "scram-sha-256",
+                "-E",
+                "UTF8",
+                "--locale=C",
+            ],
+            check=True,
+            env=child_env(s),
+            stdout=subprocess.DEVNULL,
+        )
     finally:
         pwfile.unlink(missing_ok=True)
     with (pgdata / "postgresql.conf").open("a", encoding="utf-8") as conf:
-        conf.write(f"\n# NexusFlow (nexusflow.stack)\nport = {s.postgres_port}\nlisten_addresses = '127.0.0.1'\n"
-                   "shared_buffers = 64MB\nwork_mem = 8MB\nmax_connections = 80\n"
-                   "logging_collector = off\ntimezone = 'UTC'\n")
+        conf.write(
+            f"\n# NexusFlow (nexusflow.stack)\nport = {s.postgres_port}\nlisten_addresses = '127.0.0.1'\n"
+            "shared_buffers = 64MB\nwork_mem = 8MB\nmax_connections = 80\n"
+            "logging_collector = off\ntimezone = 'UTC'\n"
+        )
     print(f"postgres: cluster initialized in {pgdata}")
 
 
@@ -215,9 +299,23 @@ def init_kafka(s: Settings) -> None:
     cmd = kafka_command(s)
     java, cp = cmd[0], cmd[cmd.index("-cp") + 1]
     log4j = (KAFKA_HOME / "config" / "tools-log4j.properties").as_posix()
-    subprocess.run([java, "-cp", cp, f"-Dlog4j.configuration=file:{log4j}",
-                    "kafka.tools.StorageTool", "format", "-t", cluster_id, "-c", str(props)],
-                   check=True, env=child_env(s), stdout=subprocess.DEVNULL)
+    subprocess.run(
+        [
+            java,
+            "-cp",
+            cp,
+            f"-Dlog4j.configuration=file:{log4j}",
+            "kafka.tools.StorageTool",
+            "format",
+            "-t",
+            cluster_id,
+            "-c",
+            str(props),
+        ],
+        check=True,
+        env=child_env(s),
+        stdout=subprocess.DEVNULL,
+    )
     print(f"kafka: storage formatted (cluster id {cluster_id})")
 
 
@@ -229,12 +327,25 @@ def build_shim(s: Settings) -> None:
         print("spark: Windows file-system shim up to date")
         return
     import pyspark
+
     jars = Path(pyspark.__file__).parent / "jars"
     classes = SHIM_JAR.parent / "classes"
     shutil.rmtree(classes, ignore_errors=True)
     classes.mkdir(parents=True)
-    subprocess.run([str(JAVA_HOME / "bin" / "javac"), "--release", "17", "-nowarn", "-cp", f"{jars.as_posix()}/*",
-                    "-d", str(classes), str(src)], check=True)
+    subprocess.run(
+        [
+            str(JAVA_HOME / "bin" / "javac"),
+            "--release",
+            "17",
+            "-nowarn",
+            "-cp",
+            f"{jars.as_posix()}/*",
+            "-d",
+            str(classes),
+            str(src),
+        ],
+        check=True,
+    )
     subprocess.run([str(JAVA_HOME / "bin" / "jar"), "cf", str(SHIM_JAR), "-C", str(classes), "."], check=True)
     print(f"spark: built {SHIM_JAR.name}")
 
@@ -287,16 +398,28 @@ def start(name: str, s: Settings) -> None:
     if name == "postgres":
         # All standard handles redirected: the server inherits them, and an inherited pipe would keep the
         # caller's shell waiting for as long as PostgreSQL runs.
-        subprocess.run([pg_bin("pg_ctl"), "start", "-D", str(s.data_dir / "postgres"), "-l", str(log), "-w",
-                        "-t", "60"], check=True, env=child_env(s), stdin=subprocess.DEVNULL,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.run(
+            [pg_bin("pg_ctl"), "start", "-D", str(s.data_dir / "postgres"), "-l", str(log), "-w", "-t", "60"],
+            check=True,
+            env=child_env(s),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+        )
         ensure_databases(s)
     else:
-        cmd = ([str(PYTHON), "-m", "nexusflow.stack", "supervise", name] if svc.supervised
-               else svc.command(s))  # type: ignore[misc]
+        cmd = [str(PYTHON), "-m", "nexusflow.stack", "supervise", name] if svc.supervised else svc.command(s)  # type: ignore[misc]
         with log.open("ab") as out:
-            proc = subprocess.Popen(cmd, cwd=ROOT, env=child_env(s), stdout=out, stderr=subprocess.STDOUT,
-                                    stdin=subprocess.DEVNULL, creationflags=DETACHED, close_fds=True)
+            proc = subprocess.Popen(
+                cmd,
+                cwd=ROOT,
+                env=child_env(s),
+                stdout=out,
+                stderr=subprocess.STDOUT,
+                stdin=subprocess.DEVNULL,
+                creationflags=DETACHED,
+                close_fds=True,
+            )
         svc.pid_file(s).write_text(str(proc.pid))
     if svc.port:
         deadline = time.monotonic() + svc.ready_timeout
@@ -311,9 +434,14 @@ def stop(name: str, s: Settings) -> None:
     svc = SERVICES[name]
     if name == "postgres":
         if svc.running(s):
-            subprocess.run([pg_bin("pg_ctl"), "stop", "-D", str(s.data_dir / "postgres"), "-m", "fast", "-w"],
-                           check=False, env=child_env(s), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                           stderr=subprocess.DEVNULL)
+            subprocess.run(
+                [pg_bin("pg_ctl"), "stop", "-D", str(s.data_dir / "postgres"), "-m", "fast", "-w"],
+                check=False,
+                env=child_env(s),
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+            )
             print("postgres: stopped")
         return
     proc = svc.process(s)
@@ -333,6 +461,7 @@ def stop(name: str, s: Settings) -> None:
 
 def ensure_databases(s: Settings) -> None:
     import psycopg
+
     with psycopg.connect(s.dsn("postgres"), autocommit=True) as conn:
         existing = {r[0] for r in conn.execute("SELECT datname FROM pg_database")}
         for db in (s.postgres_db, s.mlflow_db):
@@ -395,7 +524,7 @@ def main() -> None:
         status(s)
     elif args.cmd == "logs":
         lines = SERVICES[args.service].log_file(s).read_text(encoding="utf-8", errors="replace").splitlines()
-        print("\n".join(lines[-args.n:]))
+        print("\n".join(lines[-args.n :]))
     elif args.cmd == "supervise":
         supervise(args.service, s)
 

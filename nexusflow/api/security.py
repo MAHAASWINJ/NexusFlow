@@ -13,6 +13,7 @@ User management:
     python -m nexusflow.api.security create-user alice --role analyst      (password prompted or ADMIN_PASSWORD)
     python -m nexusflow.api.security service-token                         (prints a service token)
 """
+
 from __future__ import annotations
 
 import argparse
@@ -82,8 +83,7 @@ def verify_password(password: str, stored: str) -> bool:
         scheme, n, r, p, salt, digest = stored.split("$")
         if scheme != "scrypt":
             return False
-        actual = hashlib.scrypt(password.encode(), salt=base64.b64decode(salt), n=int(n), r=int(r), p=int(p),
-                                dklen=32)
+        actual = hashlib.scrypt(password.encode(), salt=base64.b64decode(salt), n=int(n), r=int(r), p=int(p), dklen=32)
         return hmac.compare_digest(actual, base64.b64decode(digest))
     except (ValueError, TypeError):
         return False
@@ -113,15 +113,27 @@ def issue_token(subject: str, role: str, minutes: int | None = None) -> str:
         raise ValueError(f"unknown role {role}")
     now = datetime.now(UTC)
     ttl = minutes if minutes is not None else get_settings().jwt_ttl_minutes
-    claims = {"sub": subject, "role": role, "iss": ISSUER, "iat": now, "nbf": now,
-              "exp": now + timedelta(minutes=ttl), "jti": uuid.uuid4().hex}
+    claims = {
+        "sub": subject,
+        "role": role,
+        "iss": ISSUER,
+        "iat": now,
+        "nbf": now,
+        "exp": now + timedelta(minutes=ttl),
+        "jti": uuid.uuid4().hex,
+    }
     return jwt.encode(claims, _secret(), algorithm=ALGORITHM)
 
 
 def decode_token(token: str) -> Principal:
     try:
-        claims = jwt.decode(token, _secret(), algorithms=[ALGORITHM], issuer=ISSUER,
-                            options={"require": ["exp", "iat", "sub", "role", "iss"]})
+        claims = jwt.decode(
+            token,
+            _secret(),
+            algorithms=[ALGORITHM],
+            issuer=ISSUER,
+            options={"require": ["exp", "iat", "sub", "role", "iss"]},
+        )
     except jwt.ExpiredSignatureError as exc:
         raise HTTPException(401, "token expired", headers={"WWW-Authenticate": "Bearer"}) from exc
     except jwt.InvalidTokenError as exc:
@@ -139,8 +151,7 @@ def service_token(minutes: int = 60) -> str:
 _bearer = HTTPBearer(auto_error=False)
 
 
-def current_principal(request: Request,
-                      creds: HTTPAuthorizationCredentials | None = Depends(_bearer)) -> Principal:  # noqa: B008
+def current_principal(request: Request, creds: HTTPAuthorizationCredentials | None = Depends(_bearer)) -> Principal:  # noqa: B008
     if creds is None or creds.scheme.lower() != "bearer":
         audit(None, "auth_missing", request, 401)
         raise HTTPException(401, "authentication required", headers={"WWW-Authenticate": "Bearer"})
@@ -155,11 +166,13 @@ def current_principal(request: Request,
 
 def require(permission: str):
     """FastAPI dependency: the caller must hold ``permission``."""
+
     def check(request: Request, principal: Principal = Depends(current_principal)) -> Principal:  # noqa: B008
         if not principal.can(permission):
             audit(principal, "forbidden", request, 403, {"needs": permission})
             raise HTTPException(403, f"role '{principal.role}' lacks permission '{permission}'")
         return principal
+
     return check
 
 
@@ -172,8 +185,10 @@ def ensure_schema(conn) -> None:
 
 def authenticate(username: str, password: str) -> Principal | None:
     from nexusflow.api import db
-    row = db.one("SELECT username, password_hash, role, disabled FROM auth.users WHERE username = %s",
-                 (username.lower(),))
+
+    row = db.one(
+        "SELECT username, password_hash, role, disabled FROM auth.users WHERE username = %s", (username.lower(),)
+    )
     if row is None:
         verify_password(password, _DUMMY_HASH)  # same work as a real check
         return None
@@ -186,9 +201,12 @@ def authenticate(username: str, password: str) -> Principal | None:
 def create_user(conn, username: str, password: str, role: str) -> None:
     if role not in ("viewer", "analyst", "admin"):
         raise ValueError("role must be viewer, analyst or admin")
-    conn.execute("INSERT INTO auth.users (username, password_hash, role) VALUES (%s, %s, %s) "
-                 "ON CONFLICT (username) DO UPDATE SET password_hash = EXCLUDED.password_hash, role = EXCLUDED.role, "
-                 "disabled = false", (username.lower(), hash_password(password), role))
+    conn.execute(
+        "INSERT INTO auth.users (username, password_hash, role) VALUES (%s, %s, %s) "
+        "ON CONFLICT (username) DO UPDATE SET password_hash = EXCLUDED.password_hash, role = EXCLUDED.role, "
+        "disabled = false",
+        (username.lower(), hash_password(password), role),
+    )
 
 
 # --------------------------------------------------------------------------- rate limiting
@@ -244,16 +262,27 @@ def rate_limit_key(request: Request) -> tuple[str, int]:
 # --------------------------------------------------------------------------- audit log
 
 
-def audit(principal: Principal | None, action: str, request: Request | None, status: int | None,
-          detail: dict | None = None) -> None:
+def audit(
+    principal: Principal | None, action: str, request: Request | None, status: int | None, detail: dict | None = None
+) -> None:
     """Best effort: an audit write failure is logged, never turned into a request failure."""
     try:
         from nexusflow.api import db
-        db.execute("INSERT INTO monitoring.audit_log (subject, role, action, method, path, status, client, detail) "
-                   "VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
-                   (principal.subject if principal else None, principal.role if principal else None, action,
-                    request.method if request else None, request.url.path if request else None, status,
-                    request.client.host if request and request.client else None, json.dumps(detail or {})))
+
+        db.execute(
+            "INSERT INTO monitoring.audit_log (subject, role, action, method, path, status, client, detail) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+            (
+                principal.subject if principal else None,
+                principal.role if principal else None,
+                action,
+                request.method if request else None,
+                request.url.path if request else None,
+                status,
+                request.client.host if request and request.client else None,
+                json.dumps(detail or {}),
+            ),
+        )
     except Exception as exc:
         log.warning("audit log write failed (%s): %s", action, exc)
 
@@ -263,6 +292,7 @@ def audit(principal: Principal | None, action: str, request: Request | None, sta
 
 def main() -> None:
     import psycopg
+
     p = argparse.ArgumentParser(prog="python -m nexusflow.api.security")
     sub = p.add_subparsers(dest="cmd", required=True)
     cu = sub.add_parser("create-user")

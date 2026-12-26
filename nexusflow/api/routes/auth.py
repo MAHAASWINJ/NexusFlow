@@ -1,4 +1,5 @@
 """Login, current identity and user management."""
+
 from __future__ import annotations
 
 from typing import Any
@@ -32,15 +33,20 @@ def login(body: LoginIn, request: Request) -> dict[str, Any]:
         raise HTTPException(401, "invalid username or password")
     audit(principal, "login", request, 200)
     ttl = get_settings().jwt_ttl_minutes
-    return {"access_token": issue_token(principal.subject, principal.role), "token_type": "bearer",
-            "expires_in": ttl * 60, "username": principal.subject, "role": principal.role}
+    return {
+        "access_token": issue_token(principal.subject, principal.role),
+        "token_type": "bearer",
+        "expires_in": ttl * 60,
+        "username": principal.subject,
+        "role": principal.role,
+    }
 
 
 @router.get("/me")
 def me(principal: Principal = Depends(current_principal)) -> dict[str, Any]:  # noqa: B008
     from nexusflow.api.security import PERMISSIONS
-    return {"username": principal.subject, "role": principal.role,
-            "permissions": sorted(PERMISSIONS[principal.role])}
+
+    return {"username": principal.subject, "role": principal.role, "permissions": sorted(PERMISSIONS[principal.role])}
 
 
 @router.get("/users", dependencies=[Depends(require("admin"))])
@@ -51,6 +57,7 @@ def users() -> list[dict[str, Any]]:
 @router.post("/users", dependencies=[Depends(require("admin"))])
 def create(body: UserIn) -> dict[str, Any]:
     from nexusflow.api.security import create_user
+
     with db.pool().connection() as conn:
         create_user(conn, body.username, body.password, body.role)
     return {"username": body.username, "role": body.role}
@@ -58,5 +65,8 @@ def create(body: UserIn) -> dict[str, Any]:
 
 @router.get("/audit", dependencies=[Depends(require("admin"))])
 def audit_log(limit: int = 100) -> list[dict[str, Any]]:
-    return db.rows("SELECT at, subject, role, action, method, path, status, client, detail FROM monitoring.audit_log "
-                   "ORDER BY at DESC LIMIT %s", (min(max(limit, 1), 1000),))
+    return db.rows(
+        "SELECT at, subject, role, action, method, path, status, client, detail FROM monitoring.audit_log "
+        "ORDER BY at DESC LIMIT %s",
+        (min(max(limit, 1), 1000),),
+    )
