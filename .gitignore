@@ -33,8 +33,6 @@ spark-checkpoints/
 spark-warehouse/
 metastore_db/
 derby.log
-airflow/logs/
-airflow/airflow.db
 features/feature_repo/data/
 warehouse/dbt/target/
 warehouse/dbt/logs/
@@ -46,3 +44,7 @@ benchmarks/results/raw/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Downloaded runtimes (Kafka binaries)
+tools/
+infra/hadoop-windows/build/

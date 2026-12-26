@@ -2,7 +2,9 @@
 
 How events move from Kafka into the Bronze, Silver and Gold layers, what each guarantee is, and how
 it was verified. Every number here was measured on the development machine (Ryzen 5 PRO 2500U,
-7 GB RAM, Spark in `local[1]` mode with a 768 MB driver); none is a production-scale claim.
+7 GB RAM, Spark in `local[1]` mode with a 768 MB driver). Phase 3 measurements were taken in
+Docker; the platform has since moved to a native Windows runtime (design decision D14), where the
+recovery tests were re-run; none is a production-scale claim.
 
 ## 1. Kafka topics
 
@@ -79,7 +81,7 @@ replay into the live topics). Those are removed by the warehouse upsert on `even
 ## 3. Lakehouse layout
 
 ```
-s3a://nexusflow-lake/
+data/lake/
   bronze/events/ingest_date=YYYY-MM-DD/          raw records + Kafka metadata (+ _spark_metadata)
   silver/events/event_date=YYYY-MM-DD/           canonical, validated, de-duplicated events
   quarantine/events/batch_id=N/                  rejected records with reasons and raw payload
@@ -151,10 +153,9 @@ recomputable from Silver, and Airflow retries the task (Phase 4).
 ## 7. Running it
 
 ```bash
-docker compose --profile streaming up -d --build         # core services + Spark streaming
+python -m nexusflow.stack up core streaming             # PostgreSQL, Kafka + Spark streaming
 python -m nexusflow.events.publish --mode realtime --rate 15 --duration 600
-docker compose --profile streaming run --rm --no-deps spark-streaming \
-  /opt/spark/bin/spark-submit --master "local[1]" --driver-memory 512m streaming/jobs/gold_batch.py
+python -m streaming.jobs.gold_batch                     # batch Gold datasets (Spark batch)
 ```
 
-Spark UI: http://localhost:14040 while the streaming job runs.
+Spark UI: http://127.0.0.1:14040 while the streaming job runs.

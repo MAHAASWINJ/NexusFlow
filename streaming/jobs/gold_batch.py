@@ -1,9 +1,9 @@
 """Batch Gold datasets computed from Silver (and labels from Bronze).
 
-Usage (inside the Spark image):
-  spark-submit streaming/jobs/gold_batch.py                 # every date present in Silver
-  spark-submit streaming/jobs/gold_batch.py --days 2        # the last 2 event dates (incremental runs)
-  spark-submit streaming/jobs/gold_batch.py --date 2026-12-25
+Usage:
+  python -m streaming.jobs.gold_batch                  # every date present in Silver
+  python -m streaming.jobs.gold_batch --days 2         # the last 2 event dates (incremental runs)
+  python -m streaming.jobs.gold_batch --date 2026-12-25
 
 Each dataset is written with dynamic partition overwrite: only the recomputed partitions are
 replaced, so reruns and backfills are idempotent. Each partition is written as a single file to
@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import argparse
 import logging
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from itertools import pairwise
 
 from pyspark.sql import DataFrame, SparkSession
@@ -185,7 +185,7 @@ def main() -> None:
         "customer_purchase_behaviour": write(customer_purchase_behaviour(silver, max(dates)),
                                              "customer_purchase_behaviour", "snapshot_date"),
     }
-    log.info("gold batch finished at %s: %s", datetime.now(timezone.utc).isoformat(), results)
+    log.info("gold batch finished at %s: %s", datetime.now(UTC).isoformat(), results)
 
 
 if __name__ == "__main__":

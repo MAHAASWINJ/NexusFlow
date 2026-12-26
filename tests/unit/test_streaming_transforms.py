@@ -3,12 +3,14 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime
+from pathlib import Path
 
 import pandas as pd
-import pytest
+import pyarrow as pa
+import pyarrow.parquet as pq
 
 from nexusflow.config import Settings
-from nexusflow.lake import read_directory, read_table
+from nexusflow.lake import committed_files, read_directory, read_table
 from streaming.transforms import PARSED_COLUMNS, parse_and_validate
 
 NOW = datetime(2026, 12, 1, 12, tzinfo=UTC)
@@ -46,10 +48,31 @@ def test_v2_records_are_normalized():
     assert row["is_valid"] and row["device_type"] == "desktop" and row["device_os"] == "ios"
 
 
-def test_unreachable_lake_raises_instead_of_reading_empty(monkeypatch):
-    settings = Settings(postgres_password="x", minio_root_user="u", minio_root_password="p",  # type: ignore[arg-type]
-                        S3_ENDPOINT_URL="http://127.0.0.1:1")
-    with pytest.raises(OSError):
-        read_directory("gold", "daily_revenue", settings=settings)
-    with pytest.raises(OSError):
-        read_table("silver", "events", settings=settings)
+def test_committed_files_follows_the_spark_commit_log(tmp_path):
+    """Only files listed in _spark_metadata count; uncommitted leftovers and deletions are excluded."""
+    table = tmp_path / "silver" / "events"
+    part = table / "event_date=2026-12-01"
+    part.mkdir(parents=True)
+    names = ["a.parquet", "b.parquet", "c.parquet", "orphan.parquet"]
+    for n in names:
+        pq.write_table(pa.table({"x": [1]}), part / n)
+    log = table / "_spark_metadata"
+    log.mkdir()
+
+    def entry(name, action="add"):
+        return json.dumps({"path": (part / name).as_uri(), "action": action})
+
+    def write(name, *lines):
+        (log / name).write_text("\n".join(["v1", *lines]), encoding="utf-8")
+
+    write("0", entry("a.parquet"))
+    write("1.compact", entry("a.parquet"), entry("b.parquet"))
+    write("2", entry("c.parquet"), entry("a.parquet", "delete"))
+    got = sorted(Path(p).name for p in committed_files(table))
+    assert got == ["b.parquet", "c.parquet"]  # orphan never committed, a deleted in batch 2
+
+
+def test_missing_tables_read_as_empty(tmp_path):
+    settings = Settings(postgres_password="x", NEXUSFLOW_DATA_DIR=tmp_path)  # type: ignore[arg-type]
+    assert read_table("silver", "events", settings=settings).num_rows == 0
+    assert read_directory("gold", "daily_revenue", settings=settings).num_rows == 0

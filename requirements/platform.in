@@ -1,15 +1,19 @@
-# Shared Python environment for the generator, Kafka tooling, feature store, ML training, API and tests.
-# Spark, Airflow and dbt run in their own containers with their own requirement files.
+# Single Python environment for every NexusFlow component: generator, Kafka tooling, Spark jobs,
+# dbt, Prefect flows, feature store, ML training, API and tests. Everything runs natively (no containers).
 confluent-kafka==2.16.2
+pyspark==4.2.1
+dbt-core~=1.10.0
+dbt-postgres~=1.9.0
+prefect~=3.9
 feast[postgres]==0.68.0
 mlflow==3.18.0
 scikit-learn
 pandas
 pyarrow
 scipy
-boto3
 psycopg[binary]
 sqlalchemy
+psutil
 fastapi<0.168
 uvicorn[standard]
 pydantic-settings

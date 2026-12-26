@@ -1,13 +1,13 @@
 """Record-level transforms used by the Spark job (via ``mapInPandas``) and unit-tested without Spark.
 
 Validation is delegated to ``nexusflow.events.validation`` so Kafka consumers and Spark apply
-identical rules. This module runs in the Spark image (Python 3.10).
+identical rules.
 """
 from __future__ import annotations
 
 import json
 from collections.abc import Iterator
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pandas as pd
 
@@ -32,7 +32,7 @@ def parse_and_validate(batches: Iterator[pd.DataFrame], now: datetime | None = N
     carry ``errors`` (JSON list) and the raw payload, so nothing is lost between Bronze and Silver.
     """
     for pdf in batches:
-        ts_now = now or datetime.now(timezone.utc)
+        ts_now = now or datetime.now(UTC)
         rows = []
         for value, topic, partition, offset, kafka_ts in zip(
                 pdf["value"], pdf["topic"], pdf["partition"], pdf["offset"], pdf["kafka_ts"], strict=True):

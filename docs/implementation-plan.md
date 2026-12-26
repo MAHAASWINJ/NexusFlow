@@ -1,7 +1,10 @@
 # NexusFlow – Implementation Plan
 
-Status: Phase 1 (environment inspection and architecture). This document records what the machine
-can actually run and how the build is staged. It is updated as phases complete.
+Status: this is the original Phase 1 plan. **The runtime has since changed:** at the project owner's
+request the platform no longer uses Docker. PostgreSQL, Kafka and Spark run as native Windows processes,
+the lakehouse lives on the local file system, and Prefect replaces Airflow (design decisions D14 and D15;
+operating instructions in `docs/runbook.md`). Sections 3–5 below describe the container plan and are kept
+for the record.
 
 ## 1. Development environment (inspected 2026-12-25)
 

@@ -6,13 +6,10 @@ evolution) nests device information (``device: {type, os}``) instead of ``device
 """
 from __future__ import annotations
 
-from enum import Enum
-
-# This module and nexusflow.events.validation also run inside the Spark image (Python 3.10), so they
-# avoid 3.11+ features such as enum.StrEnum and datetime.UTC.
+from enum import StrEnum
 
 
-class EventType(str, Enum):
+class EventType(StrEnum):
     PRODUCT_VIEW = "product_view"
     PRODUCT_SEARCH = "product_search"
     ADD_TO_CART = "add_to_cart"

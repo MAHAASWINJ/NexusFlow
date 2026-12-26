@@ -8,7 +8,7 @@ Examples:
 Modes:
   realtime  event time follows the wall clock; records are delivered when their simulated time comes
   backfill  simulated history from N days ago until now, delivered as fast as possible
-  burst     N events starting now, delivered as fast as possible (benchmarks)
+  burst     N events in the recent past (never future-dated), delivered as fast as possible (benchmarks)
 """
 from __future__ import annotations
 
@@ -20,7 +20,7 @@ from collections import Counter
 from datetime import UTC, datetime, timedelta
 
 from nexusflow.config import get_settings
-from nexusflow.events.generator import EventGenerator, FaultConfig, GeneratorConfig
+from nexusflow.events.generator import HOURLY_INTENSITY, EventGenerator, FaultConfig, GeneratorConfig
 from nexusflow.kafka.producer import EventProducer
 from nexusflow.kafka.topics import ensure_topics
 
@@ -83,12 +83,18 @@ def main() -> None:
     settings = get_settings()
     ensure_topics(settings.kafka_bootstrap, settings.kafka_topic_partitions)
     now = datetime.now(UTC)
-    start = now - timedelta(days=args.days) if args.mode == "backfill" else now
+    if args.mode == "burst" and args.events is None:
+        args.events = 10_000
+    start = now
+    if args.mode == "backfill":
+        start = now - timedelta(days=args.days)
+    elif args.mode == "burst":
+        # Simulated time advances with the daily traffic curve; starting this far back keeps even the
+        # quietest hours from pushing events past "now" (validation rejects future-dated events).
+        start = now - timedelta(seconds=args.events / (args.rate * min(HOURLY_INTENSITY)))
     cfg = GeneratorConfig(seed=args.seed, n_customers=args.customers, n_products=args.products,
                           events_per_second=args.rate, start=start,
                           faults=FaultConfig.none() if args.no_faults else faults_from_env())
-    if args.mode == "burst" and args.events is None:
-        args.events = 10_000
     gen = EventGenerator(cfg)
     producer = EventProducer(settings.kafka_bootstrap, client_id=f"nexusflow-generator-{args.mode}")
     until = now if args.mode == "backfill" else (

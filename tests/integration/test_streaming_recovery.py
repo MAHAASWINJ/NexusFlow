@@ -1,47 +1,80 @@
 """Streaming recovery: a hard-killed Spark job must neither lose nor duplicate records after restart.
 
-Requires the Compose services *and* the streaming profile:
-    docker compose --profile streaming up -d
+Requires the core services and the streaming job:
+    python -m nexusflow.stack up core streaming
 """
 from __future__ import annotations
 
 import json
 import random
-import subprocess
 import time
 from collections import Counter
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 
+import psutil
 import pytest
 
 from nexusflow.config import get_settings
-from nexusflow.events.generator import EventGenerator, GeneratorConfig
+from nexusflow.events.generator import HOURLY_INTENSITY, EventGenerator, GeneratorConfig
 from nexusflow.events.schema import Topics
 from nexusflow.events.validation import validate
 from nexusflow.kafka.producer import EventProducer
 from nexusflow.lake import read_directory, read_table
+from nexusflow.stack import SERVICES
 
 pytestmark = [pytest.mark.integration, pytest.mark.streaming]
-ROOT = Path(__file__).resolve().parents[2]
-COMPOSE = ["docker", "compose", "--profile", "streaming"]
 
 
-def compose(*args: str, timeout: int = 300) -> str:
-    return subprocess.run([*COMPOSE, *args], cwd=ROOT, capture_output=True, text=True, timeout=timeout,
-                          check=True).stdout
+def supervisor() -> psutil.Process | None:
+    return SERVICES["spark-streaming"].process(get_settings())
 
 
-def spark_running() -> bool:
-    try:
-        return "running" in compose("ps", "--format", "{{.State}}", "spark-streaming", timeout=60)
-    except (subprocess.SubprocessError, FileNotFoundError):
+def crash_spark_job() -> None:
+    """Kill the Spark job (Python driver and JVM) without warning; its supervisor restarts it.
+
+    Only the job's own process tree is killed. On Windows a venv's python.exe is a launcher that starts
+    the real interpreter as a child, so "all children of the supervisor" would include the supervisor.
+    """
+    sup = supervisor()
+    assert sup is not None
+    jobs = [p for p in sup.children(recursive=True) if "streaming.jobs.stream_events" in " ".join(p.cmdline())]
+    assert jobs, "the supervisor has no running Spark job"
+    top = min(jobs, key=lambda p: p.create_time())
+    tree = [top, *top.children(recursive=True)]
+    for p in tree:
+        p.kill()
+    psutil.wait_procs(tree, timeout=30)
+
+
+def canonical(value) -> str:
+    """Record content without the producer's send-time stamp (added to every record on send)."""
+    return json.dumps({k: v for k, v in value.items() if k != "ingestion_timestamp"}, sort_keys=True)
+
+
+def serializable(value) -> bool:
+    try:  # the producer dead-letters values JSON cannot encode (e.g. inf) before they reach Kafka
+        json.dumps(value, allow_nan=False)
+        return True
+    except ValueError:
         return False
+
+
+def quarantined_matching(wanted: Counter) -> Counter:
+    found: Counter = Counter()
+    for raw in read_directory("quarantine", "events", columns=["raw_value"]).column("raw_value").to_pylist():
+        try:
+            key = canonical(json.loads(raw))
+        except (TypeError, ValueError):
+            continue
+        if key in wanted:
+            found[key] += 1
+    return found
 
 
 def publish_burst(n: int, seed: int) -> list:
     """Publish ``n`` generated events (with faults) whose delivery times are all in the past."""
-    start = datetime.now(UTC) - timedelta(hours=1)
+    # Far enough back that even the quietest simulated hours keep every event in the past (see publish.py).
+    start = datetime.now(UTC) - timedelta(seconds=n / (20 * min(HOURLY_INTENSITY)))
     g = EventGenerator(GeneratorConfig(seed=seed, start=start, events_per_second=20))
     producer = EventProducer(get_settings().kafka_bootstrap, client_id="recovery-test")
     sent = []
@@ -56,8 +89,8 @@ def publish_burst(n: int, seed: int) -> list:
 
 
 def test_hard_kill_and_restart_neither_loses_nor_duplicates(tmp_path):
-    if not spark_running():
-        pytest.skip("streaming profile is not running (docker compose --profile streaming up -d)")
+    if supervisor() is None:
+        pytest.skip("streaming job is not running (python -m nexusflow.stack up streaming)")
     seed = random.randint(10_000, 10_000_000)
     sent = publish_burst(12_000, seed)
     sent_ids = Counter(e.value.get("event_id") for e in sent)
@@ -68,17 +101,21 @@ def test_hard_kill_and_restart_neither_loses_nor_duplicates(tmp_path):
 
     # Kill while the burst is being processed (Spark triggers every 30 s and needs tens of seconds per batch).
     time.sleep(35)
-    compose("kill", "spark-streaming")
+    crash_spark_job()
     killed_at = time.monotonic()
-    compose("start", "spark-streaming")
 
+    # Invalid records are matched by their full content: a fault may have removed the event_id.
+    invalid = Counter(canonical(e.value) for e, r in zip(sent, results, strict=True)
+                      if not r.ok and isinstance(e.value, dict) and serializable(e.value))
     deadline = time.monotonic() + 900
     silver_ids: Counter = Counter()
+    quarantined: Counter = Counter()
     while time.monotonic() < deadline:
         time.sleep(20)
         silver = read_table("silver", "events", columns=["event_id"])
         silver_ids = Counter(i for i in silver.column("event_id").to_pylist() if i in valid_unique)
-        if len(silver_ids) == len(valid_unique):
+        quarantined = quarantined_matching(invalid)
+        if len(silver_ids) == len(valid_unique) and sum(quarantined.values()) >= sum(invalid.values()):
             break
     recovery_s = time.monotonic() - killed_at
     (tmp_path / "recovery.json").write_text(json.dumps({"seed": seed, "recovery_seconds": recovery_s}))
@@ -100,13 +137,4 @@ def test_hard_kill_and_restart_neither_loses_nor_duplicates(tmp_path):
     assert ours == sent_ids
 
     # Quarantine: every invalid record exactly once (a retried batch overwrites its own directory).
-    invalid_ids = Counter(e.value.get("event_id") for e, r in zip(sent, results, strict=True) if not r.ok)
-    quarantined: Counter = Counter()
-    for v in read_directory("quarantine", "events", columns=["raw_value"]).column("raw_value").to_pylist():
-        try:
-            event_id = json.loads(v).get("event_id")
-        except (ValueError, AttributeError):
-            continue
-        if event_id in invalid_ids:
-            quarantined[event_id] += 1
-    assert quarantined == invalid_ids
+    assert quarantined == invalid

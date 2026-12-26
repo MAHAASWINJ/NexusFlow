@@ -1,13 +1,11 @@
 """Kafka ingestion against a real broker: produce, consume, validate, de-duplicate, dead-letter, replay."""
 from __future__ import annotations
 
-import json
 import time
 import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
-from confluent_kafka import Consumer
 
 from nexusflow.events.generator import EventGenerator, FaultConfig, GeneratorConfig
 from nexusflow.events.schema import Topics
@@ -37,27 +35,12 @@ def publish(topics, n=2000, seed=11, faults=None):
     return sent
 
 
-def consumer(topics, group=None, handler=None, **kw):
-    cfg = ConsumerConfig(topics.bootstrap, group or f"test-{uuid.uuid4().hex[:8]}", topics=topics.ingest,
-                         dlq_topic=topics.dlq, **kw)
+def consumer(topics, group=None, handler=None, *, new_group=True, **kw):
+    group = group or f"test-{uuid.uuid4().hex[:8]}"
+    if new_group:  # start at this test's records, not earlier tests' (shared, never-deleted topics)
+        topics.position(group)
+    cfg = ConsumerConfig(topics.bootstrap, group, topics=topics.ingest, dlq_topic=topics.dlq, **kw)
     return ValidatingConsumer(cfg, handler)
-
-
-def read_all(bootstrap, topic, expected, timeout=30.0, idle=4.0):
-    """Read ``topic`` from the start until ``expected`` records arrived (or, if None, until idle)."""
-    c = Consumer({"bootstrap.servers": bootstrap, "group.id": f"reader-{uuid.uuid4().hex[:8]}",
-                  "auto.offset.reset": "earliest", "enable.auto.commit": False})
-    c.subscribe([topic])
-    out, deadline, last = [], time.monotonic() + timeout, time.monotonic()
-    while time.monotonic() < deadline and (expected is None or len(out) < expected):
-        batch = [json.loads(m.value()) for m in c.consume(500, timeout=1.0) if not m.error()]
-        if batch:
-            out += batch
-            last = time.monotonic()
-        elif expected is None and out and time.monotonic() - last > idle:
-            break
-    c.close()
-    return out
 
 
 def test_end_to_end_validation_dedup_and_dead_letter(kafka_topics):
@@ -76,7 +59,7 @@ def test_end_to_end_validation_dedup_and_dead_letter(kafka_topics):
     assert len(handled) == len(set(handled)) == len(set(valid_ids))  # each unique valid event handled once
     assert s["duplicates"] == len(valid_ids) - len(set(valid_ids)) > 0
 
-    dlq = read_all(kafka_topics.bootstrap, kafka_topics.dlq, expected_invalid)
+    dlq = kafka_topics.read(kafka_topics.dlq, expected_invalid)
     assert len(dlq) == expected_invalid
     assert all(d["stage"] == "validate" and d["errors"] and d["source_topic"] in kafka_topics.ingest
                and d["source_offset"] is not None for d in dlq)
@@ -93,7 +76,8 @@ def test_consumer_restart_resumes_without_loss_or_double_handling(kafka_topics):
     lag = sum(committed_lag(kafka_topics.bootstrap, group, kafka_topics.ingest).values())
     assert lag == len(sent) - first.stats["consumed"]
 
-    second = consumer(kafka_topics, group, lambda r, m: handled.append(r["event_id"]), batch_size=200)
+    second = consumer(kafka_topics, group, lambda r, m: handled.append(r["event_id"]), batch_size=200,
+                      new_group=False)
     second.run(idle_timeout=10)
     second.close()
     assert sorted(handled) == sorted(e.value["event_id"] for e in sent)  # nothing lost, nothing twice
@@ -114,7 +98,7 @@ def test_handler_errors_are_retried_then_dead_lettered(kafka_topics):
     c.close()
     assert attempts[flaky] == 2 and attempts[poison] == 3
     assert c.stats["handled"] == len(sent) - 1
-    dlq = read_all(kafka_topics.bootstrap, kafka_topics.dlq, 1)
+    dlq = kafka_topics.read(kafka_topics.dlq, 1)
     assert len(dlq) == 1 and dlq[0]["stage"] == "process" and dlq[0]["original"]["event_id"] == poison
 
 
@@ -132,7 +116,7 @@ def test_reset_group_to_timestamp_replays_later_records(kafka_topics):
 
     reset_group_to_timestamp(kafka_topics.bootstrap, group, kafka_topics.ingest, cutoff)
     replayed = []
-    again = consumer(kafka_topics, group, lambda r, m: replayed.append(r["event_id"]))
+    again = consumer(kafka_topics, group, lambda r, m: replayed.append(r["event_id"]), new_group=False)
     again.run(idle_timeout=8)
     again.close()
     assert sorted(replayed) == sorted(e.value["event_id"] for e in later)
@@ -159,14 +143,16 @@ def test_dead_lettered_records_can_be_repaired_and_replayed(kafka_topics):
             return None
         return {**record, "country": home[record["customer_id"]]}
 
-    stats = replay_dlq(kafka_topics.bootstrap, group_id=f"dlq-{uuid.uuid4().hex[:8]}", repair=repair,
+    dlq_group = f"dlq-{uuid.uuid4().hex[:8]}"
+    kafka_topics.position(dlq_group, (kafka_topics.dlq,))
+    stats = replay_dlq(kafka_topics.bootstrap, group_id=dlq_group, repair=repair,
                        dlq_topic=kafka_topics.dlq, source_topics=kafka_topics.ingest, idle_timeout=5)
     assert stats["examined"] == dead
     assert stats["replayed"] == len(missing_country)
     assert stats["still_invalid"] == dead - len(missing_country)
 
     replayed_ids = {e.value["event_id"] for e in missing_country}
-    records = [r for t in kafka_topics.ingest for r in read_all(kafka_topics.bootstrap, t, None, timeout=15)]
+    records = [r for t in kafka_topics.ingest for r in kafka_topics.read(t, None, timeout=15)]
     back = [r for r in records if r.get("event_id") in replayed_ids and r.get("country")]
     assert len(back) == len(replayed_ids) and all(validate(r).ok for r in back)
 
@@ -174,7 +160,7 @@ def test_dead_lettered_records_can_be_repaired_and_replayed(kafka_topics):
 def test_consumer_group_members_split_partitions(kafka_topics):
     publish(kafka_topics, n=600, faults=FaultConfig.none())
     group = f"split-{uuid.uuid4().hex[:8]}"
-    a, b = consumer(kafka_topics, group), consumer(kafka_topics, group)
+    a, b = consumer(kafka_topics, group), consumer(kafka_topics, group, new_group=False)
     deadline = time.monotonic() + 30
     while time.monotonic() < deadline:
         a.poll_batch()

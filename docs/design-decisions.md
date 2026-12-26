@@ -140,3 +140,43 @@ for MinIO (240 → 110 MB resident).
 Bronze, Silver and quarantine.
 **Trade-off.** Swap prevents crashes, not slowness: heavy swapping would be slow. Windows itself
 still has little free RAM with the desktop apps open; it pages to its own page file on D:.
+
+## D14. Native Windows runtime instead of Docker (supersedes the container parts of D1–D5, D7, D12, D13)
+
+**Why.** On the 7 GB development machine Docker Desktop's VM took 1.5–3.5 GB on its own, hung or
+restarted repeatedly under load, and finally could not start at all because the full C: drive left
+no room for its logs. The project owner asked for the platform to run without Docker.
+
+**What replaced what.**
+
+| Was (container) | Now (native, no admin rights needed) |
+|---|---|
+| `postgres:16-alpine` | PostgreSQL 13.23 binaries already installed on the machine, with a separate cluster in `data/postgres` on port 15432 (`initdb` + `pg_ctl`), leaving the machine's own PostgreSQL service untouched |
+| `apache/kafka:3.9.1` | Apache Kafka 3.9.1 release (SHA-512 verified) in `tools/kafka`, single KRaft node, Java 21 |
+| MinIO + S3A | the local file system: `data/lake` (Bronze/Silver/Gold/quarantine) |
+| Spark image + `spark-submit` | `pyspark==4.2.1` from the project venv, `local[1]` |
+| MLflow tracking server | MLflow reading and writing the `mlflow` PostgreSQL database directly; artifacts in `data/mlartifacts` |
+| Airflow | Prefect 3 (Airflow does not run natively on Windows; see D15) |
+| `docker compose` profiles and restart policies | `python -m nexusflow.stack` (init / up / down / status / logs) with a supervisor that restarts crashed Python services |
+
+**Spark on Windows without winutils.exe.** Hadoop's local file system shells out to `winutils.exe` to
+read and set POSIX permissions. Instead of installing an unofficial native binary,
+`infra/hadoop-windows` contains a 100-line Java class (`WindowsLocalFileSystem`) compiled locally by
+`stack init`: permission and owner calls become no-ops and file statuses come from `java.io.File`;
+every other operation keeps Hadoop's Java implementation. Checkpoints use Spark's
+`FileSystemBasedCheckpointFileManager` so they go through the same class. A second Windows-only
+code path in Spark (`chmod` on files registered through `spark.jars.packages`) is avoided by
+downloading the four Kafka connector jars from Maven Central (SHA-1 verified) and putting them on
+the driver class path.
+
+**Stopping services.** Windows has no SIGTERM for background console processes, so `stack down`
+terminates Kafka and Spark. Kafka recovers its log on the next start, and Spark resumes from its
+checkpoints; the hard-kill recovery test exercises exactly this.
+
+**Known Windows limitation.** Kafka on Windows can fail to delete or rename log segments that are
+still memory-mapped (long-standing upstream issue). With 7-day retention and 1 GB segments it is
+unlikely within a development session; if it happens, `stack status` shows Kafka stopped and its
+log says why.
+
+**Kept from the Docker phases.** All delivery and recovery semantics (D6, D10). Phase 3's
+measurements were taken in Docker; the integration and recovery tests were re-run natively.

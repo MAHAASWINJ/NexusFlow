@@ -27,13 +27,15 @@ from __future__ import annotations
 import json
 import logging
 import os
-from datetime import datetime, timezone
+import time
+from datetime import UTC, datetime
 
 from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
 from pyspark.sql.streaming import StreamingQueryListener
 
-from streaming.session import build_spark, checkpoint_path, env, lake_path
+from nexusflow.config import get_settings
+from streaming.session import build_spark, checkpoint_path, lake_path
 from streaming.transforms import PARSED_DDL, parse_and_validate
 
 log = logging.getLogger("nexusflow.streaming")
@@ -50,7 +52,7 @@ LATE_THRESHOLD_SECONDS = 600  # matches EVENT_WATERMARK: later arrivals miss the
 def kafka_source(spark: SparkSession, topics: str) -> DataFrame:
     return (
         spark.readStream.format("kafka")
-        .option("kafka.bootstrap.servers", env("KAFKA_BOOTSTRAP_SERVERS", "kafka:9092"))
+        .option("kafka.bootstrap.servers", get_settings().kafka_bootstrap)
         .option("subscribe", topics)
         .option("startingOffsets", "earliest")
         .option("maxOffsetsPerTrigger", os.environ.get("MAX_OFFSETS_PER_TRIGGER", "20000"))
@@ -95,8 +97,10 @@ def silver_query(spark: SparkSession):
 
 
 def quarantine_query(spark: SparkSession):
-    bootstrap = env("KAFKA_BOOTSTRAP_SERVERS", "kafka:9092")
+    bootstrap = get_settings().kafka_bootstrap
     base = lake_path("quarantine", "events")
+
+    query_id: list[str] = []  # set right after start(); stable across restarts (stored in the checkpoint)
 
     def write(batch: DataFrame, batch_id: int) -> None:
         # Cached once: otherwise each action below re-reads Kafka and re-runs the Python validation.
@@ -113,7 +117,10 @@ def quarantine_query(spark: SparkSession):
 
     def _write_quarantine(rows: DataFrame, batch_id: int) -> None:
         # Per-batch directory, overwritten on retry: re-running a batch never duplicates quarantine rows.
-        rows.coalesce(1).write.mode("overwrite").parquet(f"{base}/batch_id={batch_id}")
+        # The query id prefix keeps batch numbers from a new checkpoint from overwriting older batches.
+        while not query_id:
+            time.sleep(0.05)
+        rows.coalesce(1).write.mode("overwrite").parquet(f"{base}/query_id={query_id[0]}/batch_id={batch_id}")
         dlq = rows.select(
             F.col("event_id").alias("key"),
             F.to_json(F.struct(
@@ -127,9 +134,11 @@ def quarantine_query(spark: SparkSession):
     df = parsed(spark).filter("NOT is_valid").select(
         "event_id", "event_type", "errors", "raw_value", "source_topic", "source_partition", "source_offset",
         "kafka_ts")
-    return (df.writeStream.queryName("quarantine").foreachBatch(write)
-            .option("checkpointLocation", checkpoint_path("quarantine"))
-            .trigger(processingTime=TRIGGER).start())
+    query = (df.writeStream.queryName("quarantine").foreachBatch(write)
+             .option("checkpointLocation", checkpoint_path("quarantine"))
+             .trigger(processingTime=TRIGGER).start())
+    query_id.append(str(query.id))
+    return query
 
 
 def silver_stream(spark: SparkSession) -> DataFrame:
@@ -231,10 +240,7 @@ class ProgressRecorder(StreamingQueryListener):
     def __init__(self) -> None:
         super().__init__()
         import psycopg  # imported lazily: only the driver needs it
-        self._conn = psycopg.connect(
-            host=env("POSTGRES_HOST", "postgres"), port=int(env("POSTGRES_PORT_INTERNAL", "5432")),
-            user=env("POSTGRES_USER"), password=env("POSTGRES_PASSWORD"), dbname=env("POSTGRES_DB", "nexusflow"),
-            autocommit=True)
+        self._conn = psycopg.connect(get_settings().warehouse_dsn, autocommit=True)
         self._conn.execute(self.DDL)
         self._names: dict[str, str] = {}
 
@@ -275,30 +281,39 @@ class ProgressRecorder(StreamingQueryListener):
         self._status(name, "failed" if event.exception else "stopped", str(event.runId), (event.exception or "")[:2000])
 
 
-def wait_for_silver(spark: SparkSession, timeout_s: int = 600) -> None:
-    """Gold streams need Silver's schema, which exists once Silver committed its first batch."""
+def wait_for_silver(spark: SparkSession, started: list) -> None:
+    """Gold streams need Silver's schema, which exists once Silver committed its first batch.
+
+    Waits as long as it takes (an idle platform has no events yet), but fails fast if a running query dies.
+    """
     import time
-    deadline = time.monotonic() + timeout_s
-    while time.monotonic() < deadline:
+    waited = 0
+    while True:
         try:
             spark.read.parquet(lake_path("silver", "events")).schema  # noqa: B018 - forces schema discovery
             return
         except Exception:
+            failed = [q.name for q in started if not q.isActive]
+            if failed:
+                raise RuntimeError(f"queries stopped while waiting for Silver: {failed}") from None
+            if waited and waited % 600 == 0:
+                log.info("still waiting for the first Silver batch before starting Gold (%d min)", waited // 60)
             time.sleep(10)
-    raise TimeoutError("Silver produced no data; Gold queries were not started")
+            waited += 10
 
 
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    logging.getLogger("py4j").setLevel(logging.WARNING)  # one INFO line per listener callback otherwise
     spark = build_spark("nexusflow-streaming")
     spark.sparkContext.setLogLevel("WARN")
     spark.streams.addListener(ProgressRecorder())
     started = [bronze_query(spark), silver_query(spark), quarantine_query(spark)]
-    log.info("bronze, silver and quarantine started at %s", datetime.now(timezone.utc).isoformat())
-    wait_for_silver(spark)
+    log.info("bronze, silver and quarantine started at %s", datetime.now(UTC).isoformat())
+    wait_for_silver(spark, started)
     started += [gold_metrics_query(spark), gold_product_query(spark), gold_customer_query(spark)]
     log.info("gold queries started; %d queries running", len(started))
-    spark.streams.awaitAnyTermination()  # any query failing stops the job, so the container restarts it
+    spark.streams.awaitAnyTermination()  # any query failing stops the job; the stack supervisor restarts it
 
 
 if __name__ == "__main__":
