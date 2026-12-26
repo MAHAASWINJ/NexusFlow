@@ -1,6 +1,6 @@
 """Run the CI jobs locally, the same way GitHub Actions runs them (.github/workflows/ci.yml).
 
-    python scripts/ci.py                # lint, typecheck, unit, audit, frontend, dbt
+    python scripts/ci.py                # lint, typecheck, unit, audit, frontend, contracts, dbt, observability
     python scripts/ci.py lint unit      # selected jobs
     python scripts/ci.py integration    # needs: python -m nexusflow.stack up core
 
@@ -88,6 +88,11 @@ def frontend() -> None:
     run([npm, "run", "build"], cwd=ROOT / "frontend", env=env)
 
 
+def contracts() -> None:
+    run([PY, "-m", "nexusflow.events.contracts", "check"])
+    run([PY, "-m", "nexusflow.events.contracts", "compat", "--base", os.environ.get("CONTRACTS_BASE", "origin/main")])
+
+
 def dbt() -> None:
     run([PY, "-m", "nexusflow.warehouse.dbt", "parse"])
 
@@ -113,11 +118,12 @@ JOBS = {
     "unit": unit,
     "audit": audit,
     "frontend": frontend,
+    "contracts": contracts,
     "dbt": dbt,
     "observability": observability,
     "integration": integration,
 }
-DEFAULT = ["lint", "typecheck", "unit", "audit", "frontend", "dbt", "observability"]
+DEFAULT = ["lint", "typecheck", "unit", "audit", "frontend", "contracts", "dbt", "observability"]
 
 
 def main() -> int:

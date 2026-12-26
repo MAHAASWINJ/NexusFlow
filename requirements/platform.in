@@ -18,6 +18,7 @@ fastapi<0.168
 uvicorn[standard]
 pydantic-settings
 httpx
+jsonschema~=4.26  # event contracts (nexusflow.events.contracts); already locked via dbt and prefect
 pytest
 pytest-cov
 ruff

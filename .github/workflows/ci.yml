@@ -34,6 +34,22 @@ jobs:
       - run: ruff format --check .
       - run: ruff check .
 
+  contracts:
+    name: Event contracts (registry up to date, backward compatible)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}  # the compatibility check reads the previously published contracts
+      - uses: actions/setup-python@v5
+        with: {python-version: "${{ env.PYTHON_VERSION }}"}
+      - run: python -m nexusflow.events.contracts check
+      - name: Compatibility with the published contracts
+        env:
+          BASE: ${{ github.event_name == 'pull_request' && format('origin/{0}', github.base_ref) || github.event.before }}
+        run: |
+          if [ -z "$BASE" ] || [ "$BASE" = "0000000000000000000000000000000000000000" ]; then BASE=HEAD~1; fi
+          python -m nexusflow.events.contracts compat --base "$BASE"
+
   typecheck:
     name: Type check (mypy)
     runs-on: ubuntu-latest

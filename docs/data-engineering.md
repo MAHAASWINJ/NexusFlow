@@ -17,6 +17,28 @@ recovery tests were re-run; none is a production-scale claim.
 
 Producer and consumer semantics are described in `docs/design-decisions.md` (D6).
 
+### Event contracts (schema registry)
+
+`contracts/events/ecommerce-event.v1.json` and `.v2.json` are JSON Schemas (draft 2020-12), one per
+`schema_version`, generated from `nexusflow/events/schema.py` so the contract and the validation code
+cannot drift (`python -m nexusflow.events.contracts build`). They describe the structure producers must
+send: required fields (common and per event type), types, identifier patterns, enums and bounds. Rules
+that depend on the clock or reference data (timestamp window, USD-equivalent amount limit) stay in
+`nexusflow.events.validation`.
+
+| Rule | Enforced by |
+|---|---|
+| Committed contract files equal the generator's output | `contracts check` (CI job *Event contracts*, `scripts/ci.py contracts`) |
+| A published version only changes backward-compatibly: no new required field, no removed enum value, no narrowed type or bound, no removed property, `additionalProperties` never closed | `contracts compat --base <ref>` against the previous commit (push) or the target branch (pull request) |
+| A published version is never deleted and always has a normalizer (`SUPPORTED_SCHEMA_VERSIONS`) | same |
+| Breaking changes ship as a new version (as v2 did: nested `device`, `amount` as a decimal string) | review; the checker reports a new version as a first publication |
+| Generated events of both versions satisfy their contract and pass validation; missing-field and invalid-amount faults are rejected by both | `tests/unit/test_contracts.py` |
+
+Forward-compatibility changes (for example a new enum value, which old readers would reject) are
+reported as notes, not failures. The contracts are not enforced at publish time: the generator injects
+invalid records on purpose, and Spark's validation is the enforcement point that routes them to
+quarantine and the DLQ.
+
 ## 2. Streaming pipeline
 
 ```mermaid
@@ -65,10 +87,12 @@ rows dropped by the watermark, almost all from a burst whose events were an hour
 
 | Layer | Guarantee | Mechanism |
 |---|---|---|
+| Producer → Kafka | at least once, no duplicates from producer retries | `enable.idempotence=true`, `acks=all` (`nexusflow/kafka/producer.py`); application-level resends can still duplicate |
 | Kafka → Bronze/Silver/Gold | each committed micro-batch appears exactly once **to readers that honour the commit log** | Kafka offsets in the checkpoint; Spark file sink `_spark_metadata` log |
 | Silver de-duplication | duplicates of an `event_id` arriving within 15 minutes are removed | streaming state (RocksDB) in the checkpoint |
 | Quarantine Parquet | exactly once | per-batch directory overwritten on retry |
 | DLQ copy from Spark | at least once | Kafka sink inside `foreachBatch` |
+| Lakehouse → warehouse (`raw.events`) | each committed file loaded once; one row per `event_id` | `raw.load_manifest` row in the same transaction as the file's rows; `INSERT ... ON CONFLICT (event_id)` |
 
 Files written by an attempt that failed before committing can remain in a table directory but are
 not listed in `_spark_metadata`. Spark readers honour the log automatically; outside Spark, use
