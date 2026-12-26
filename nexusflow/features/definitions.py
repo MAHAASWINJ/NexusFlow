@@ -1,0 +1,53 @@
+"""Feast entities, feature views and feature services. Sources are the dbt feature tables."""
+from __future__ import annotations
+
+from datetime import timedelta
+
+from feast import Entity, FeatureService, FeatureView, Field
+from feast.infra.offline_stores.contrib.postgres_offline_store.postgres_source import PostgreSQLSource
+from feast.types import Float64, Int64, String
+
+customer = Entity(name="customer", join_keys=["customer_id"], description="Shop customer (C000001 ...)")
+
+PURCHASE_FEATURES = [
+    "sessions_1d", "views_1d", "cart_additions_1d", "sessions_7d", "views_7d", "searches_7d", "cart_additions_7d",
+    "cart_removals_7d", "checkouts_7d", "purchases_7d", "sessions_30d", "views_30d", "purchases_30d",
+    "failed_payments_30d", "spend_30d_usd", "purchases_to_date", "days_since_last_purchase", "tenure_days",
+    "cart_rate_7d",
+]
+_FLOAT = {"spend_30d_usd", "cart_rate_7d"}
+
+customer_activity = FeatureView(
+    name="customer_activity",
+    entities=[customer],
+    ttl=timedelta(days=2),  # a snapshot older than two days is treated as missing
+    schema=[Field(name=f, dtype=Float64 if f in _FLOAT else Int64) for f in PURCHASE_FEATURES],
+    source=PostgreSQLSource(name="feat_customer_daily", query="SELECT * FROM features.feat_customer_daily",
+                            timestamp_field="feature_ts"),
+    online=True,
+    description="Point-in-time activity aggregates (1/7/30 days, to date), from dbt feat_customer_daily.",
+    tags={"owner": "data-platform", "model": "purchase-propensity"},
+)
+
+PROFILE_FEATURES = {
+    "events_to_date": Int64, "purchases_to_date": Int64, "avg_purchase_usd": Float64, "max_purchase_usd": Float64,
+    "failed_payments_7d": Int64, "countries_to_date": Int64, "tenure_days": Int64, "home_country": String,
+    "usual_device": String, "usual_payment_method": String,
+}
+
+customer_profile = FeatureView(
+    name="customer_profile",
+    entities=[customer],
+    ttl=timedelta(days=2),
+    schema=[Field(name=f, dtype=t) for f, t in PROFILE_FEATURES.items()],
+    source=PostgreSQLSource(name="feat_customer_profile", query="SELECT * FROM features.feat_customer_profile",
+                            timestamp_field="feature_ts"),
+    online=True,
+    description="Point-in-time customer history for fraud scoring, from dbt feat_customer_profile.",
+    tags={"owner": "data-platform", "model": "fraud-detector"},
+)
+
+purchase_model_v1 = FeatureService(name="purchase_model_v1", features=[customer_activity])
+fraud_model_v1 = FeatureService(name="fraud_model_v1", features=[customer_profile])
+
+OBJECTS = [customer, customer_activity, customer_profile, purchase_model_v1, fraud_model_v1]

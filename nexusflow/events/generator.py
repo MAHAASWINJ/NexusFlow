@@ -116,6 +116,7 @@ class Session:
     cart: dict[str, int] = field(default_factory=dict)
     viewed: list[str] = field(default_factory=list)
     fraud: bool = False
+    prefers_expensive: bool = False  # fraud sessions only: targets the priciest products
     order_id: str | None = None
     amount: float = 0.0
     payment_attempts: int = 0
@@ -177,14 +178,23 @@ class EventGenerator:
 
     def _new_session(self) -> Session:
         c = self.rng.choice(self.customers)
-        fraud = False
+        fraud, prefers_expensive = False, False
         device, country = c.device, c.country
         if self.rng.random() < self.cfg.fraud_rate * 0.5:
-            # Account takeover: session from another country and often another device.
+            # Account takeover: usually from another country (30 % hide behind a proxy in the victim's
+            # country) and often from another device.
             fraud = True
-            country = self.rng.choice([x for x in COUNTRIES if x != c.country])
+            if self.rng.random() >= 0.3:
+                country = self.rng.choice([x for x in COUNTRIES if x != c.country])
             device = self.rng.choice(DEVICE_TYPES)
-        return Session(self._uuid(), c, device, country, fraud=fraud)
+            prefers_expensive = self.rng.random() < 0.6
+        else:
+            # Legitimate customers travel and switch devices too, so neither signal alone proves fraud.
+            if self.rng.random() < 0.06:
+                country = self.rng.choice([x for x in COUNTRIES if x != c.country])
+            if self.rng.random() < 0.12:
+                device = self.rng.choice([d for d in DEVICE_TYPES if d != c.device])
+        return Session(self._uuid(), c, device, country, fraud=fraud, prefers_expensive=prefers_expensive)
 
     def _advance_clock(self) -> None:
         intensity = HOURLY_INTENSITY[self.clock.hour]
@@ -217,7 +227,8 @@ class EventGenerator:
                 return self._step(s)
         elif s.state == "browsing":
             if r < 0.55 or not s.viewed:
-                pid = self._pick_product() if not s.fraud else self.rng.choice(self._expensive())
+                # Most fraudsters go for expensive items; some blend in with ordinary purchases.
+                pid = self.rng.choice(self._expensive()) if s.prefers_expensive else self._pick_product()
                 s.viewed.append(pid)
                 ev = self._base(s, EventType.PRODUCT_VIEW, web)
                 ev["product_id"] = pid
