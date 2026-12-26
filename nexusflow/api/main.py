@@ -50,6 +50,7 @@ async def lifespan(app: FastAPI):
     yield
     feed.stop()
     db.pool().close()
+    db.pool.cache_clear()  # a later app start (tests, reloads) must get a fresh pool, not this closed one
 
 
 app = FastAPI(
