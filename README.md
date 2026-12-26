@@ -33,6 +33,9 @@ flowchart LR
   P[Prefect] -.schedules + retries.-> PG & DBT & F & ML & MON[Data quality + drift]
 ```
 
+More views (event sequence, deployments, data model, ML lifecycle, security, failure and recovery):
+[docs/architecture.md](docs/architecture.md). Decisions: [docs/adr](docs/adr/README.md).
+
 ## What it does
 
 | Area | Highlights | Details |
@@ -63,6 +66,9 @@ flowchart LR
 | Failure scenarios | 4/4 pass (PostgreSQL down, Kafka down while producing, model unloadable, bad-data surge) |
 | Ingestion throughput (generator + idempotent producer) | **10.77 million records in 17 min** (10,490 records/s), 0 undelivered, 77 MB peak memory |
 | Spark processing (validate, de-duplicate, write Parquet; 2 cores) | 1.12 million records in 97.5 s (11,443 records/s) |
+| End-to-end latency, producer → committed Silver (p50, 3–4 runs each) | **36.8 s**, down from 95.9 s before validation was coalesced |
+| Kafka broker failover (3 brokers, RF 3, acks=all) | new leader in 7.6 s, 0 records lost or duplicated (30,000-record kill test) |
+| Configuration comparisons | Spark local[1]/local[2]/standalone, Kafka 1 vs 3 brokers × acks: [benchmarks.md §8](docs/benchmarks.md#8-configuration-comparisons-u8) |
 | API latency, p50 | analytics 11.5 ms; fraud scoring 129 ms (Feast online lookup + model) |
 
 ## Quick start
@@ -101,8 +107,11 @@ http://127.0.0.1:14200). `python -m nexusflow.stack status` shows every service 
 
 ```bash
 python scripts/ci.py                                      # the CI jobs locally (lint, mypy, tests, audits, builds)
-.venv/Scripts/python -m pytest tests/unit                 # 56 tests, no services needed
-.venv/Scripts/python -m pytest tests/integration          # needs core + streaming + app running
+.venv/Scripts/python -m pytest tests/unit                 # 89 tests, no services needed
+.venv/Scripts/python -m pytest tests/integration          # 34 tests; needs core (+ streaming, app for some)
+.venv/Scripts/python -m pytest tests/distributed          # 5 kill tests; needs `stack up distributed` (or Compose)
+python scripts/ci.py ui                                   # every dashboard page in headless Chrome (strict)
+python scripts/ci.py terraform                            # terraform fmt + checkov (validate/tflint run in CI)
 .venv/Scripts/python -m nexusflow.warehouse.dbt build     # dbt models and 59 data tests
 .venv/Scripts/python scripts/reliability.py               # failure scenarios
 ```
@@ -115,29 +124,41 @@ nexusflow/          shared Python package
   kafka/            producer, validating consumer, DLQ, replay, topics
   warehouse/        lakehouse → PostgreSQL load, dbt runner
   features/         Feast definitions and store
-  ml/               training, evaluation, promotion
+  ml/               training, evaluation, promotion gates, rollback (lifecycle), dataset versions
   monitoring/       drift and performance monitoring, registry access
   api/              FastAPI app, live feed, scoring
-  stack.py          native service manager (replaces docker compose)
+  stack.py          native service manager (replaces docker compose), incl. the distributed profile
+  lineage.py        generated data lineage (docs/lineage.md)
 streaming/          Spark Structured Streaming and Gold batch jobs
 warehouse/dbt/      dbt project
 orchestration/      Prefect flows and schedules
 frontend/           React dashboard
+configs/ml/         training configs (seed, split, candidates, promotion gates)
+contracts/events/   versioned JSON Schema event contracts
 infra/hadoop-windows/  Hadoop file-system shim so Spark runs on Windows without winutils.exe
+infra/aws/          Terraform: modules, dev and prod environments, deploy/teardown scripts (not deployed)
+infra/observability/  Prometheus config, alert rules, Grafana dashboard
+deploy/compose/     distributed profile for Linux (3 Kafka brokers, Spark master + 2 workers)
+docker/             API image, Spark node image
 scripts/            env setup, end-to-end workflow, reliability scenarios
 benchmarks/         benchmark suite and measured results
-docs/               design decisions, runbook, per-area documentation
+docs/               architecture, ADRs, runbook, per-area documentation
 ```
 
 ## Limitations (honest scope)
 
-- **One machine.** Single Kafka broker (replication factor 1), Spark in local mode: this shows the
-  semantics of a distributed platform, not cluster scaling.
+- **One machine.** The default stack is one Kafka broker and Spark in local mode. The distributed
+  profile (3 brokers, Spark standalone with 2 workers) runs on the same machine. It proves replication
+  and failover, not cluster scaling ([distributed.md](docs/distributed.md)).
+- **AWS is designed, not deployed.** The Terraform is statically checked in CI. The application would
+  still need S3 lake paths and MSK IAM authentication to run there ([aws.md](docs/aws.md#gaps-before-a-real-deployment)).
 - **Synthetic data.** Fraud labels come from the generator's own rules, so model scores are far higher
   than real fraud detection achieves; the first fraud model even reached PR-AUC 1.0 until the
   generator was made more realistic ([ml.md](docs/ml.md#a-generator-flaw-found-by-the-first-training-run)).
 - **Windows specifics.** Kafka on Windows cannot delete topics or expired segments while running;
   PostgreSQL 13 is used because those binaries were already installed (it is past end of life).
-- **Prefect instead of Airflow**, because Airflow does not run natively on Windows (D15).
-- The project started on Docker (Phases 1–3) and moved to native processes at the owner's request;
-  the history and reasons are in [design-decisions.md](docs/design-decisions.md) (D12–D14).
+- **Prefect instead of Airflow**, because Airflow does not run natively on Windows ([ADR 0002](docs/adr/0002-prefect-for-orchestration.md)).
+- The project started on Docker (Phases 1–3) and moved to native processes at the owner's request
+  ([ADR 0001](docs/adr/0001-native-runtime-instead-of-docker.md); history in [design-decisions.md](docs/design-decisions.md)).
+- **Benchmarks are single-machine numbers** on a laptop with about 1 GB of free RAM. Repeated runs
+  give a median and a range, but other load on the machine moves them ([benchmarks.md](docs/benchmarks.md)).

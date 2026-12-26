@@ -14,7 +14,9 @@ the production-grade upgrade; every later step updates the status columns below.
 | U5 MLOps | Implemented and verified, except independently generated evaluation sets (scenario slices of the held-out window instead) | configs/ml/*.toml; dataset hash/rows/time range in every run; promotion gates (metric floor, Brier, ECE, margin over champion); rollback CLI/API/dashboard with champion history; 3 fraud candidates selected on validation; 9 unit tests (reproducibility, gates, rollback, fingerprint, calibration) and 2 integration tests (online = offline features; API rollback); both models retrained and promoted through the gates (docs/ml.md) |
 | U6 Distributed | Implemented and verified on one machine (native processes; Compose in CI); the full pipeline was not run on it | 3 KRaft brokers (RF 3, min.insync 2) and Spark master + 2 workers in `nexusflow.stack` and deploy/compose/distributed.yml; 5 tests: leader kill mid-stream (30,000 records, 0 lost, 0 duplicated), two brokers down (no acknowledged writes), worker kill mid-job (correct result); docs/distributed.md |
 | U9 AWS | Implemented but not fully verified: static checks only (fmt and checkov locally; validate and tflint in CI), never deployed; the application still needs S3 and MSK IAM support to run on it (docs/aws.md, gaps) | 8 modules, dev/prod, cost estimate (about $300 and $1,100 a month), scripts |
-| U7, U8, U10 | Planned | — |
+| U7 Dashboard | Implemented and verified | date ranges, chart → orders drill-down, Kafka throughput and Spark lag history (Prometheus), micro-batch duration, failure/recovery timeline, model version comparison with reliability curves; DevTools smoke test of all 17 routes (17/17 strict locally; in CI after the integration tests, screenshots uploaded); 6 integration tests for the new endpoints |
+| U8 Benchmarks | Implemented and verified (single machine) | latency 3–4 runs per configuration (p50 95.9 s → 36.8 s); Spark local[1]/local[2]/standalone/no-coalesce; Kafka 1 vs 3 brokers × acks=1/all with CPU and memory sampling; failover (leader in 7.6 s); Phase 9 rerun (benchmarks.md §6–9) |
+| U10 Docs | Implemented | architecture.md (7 views), 12 ADRs, upgrade-report.md, README |
 
 ## 1. What exists today (inventory)
 
@@ -39,7 +41,7 @@ the production-grade upgrade; every later step updates the status columns below.
 | Drift (PSI/KS), prediction drift, live fraud performance | Implemented and verified (injected shift) |
 | Data-quality checks and alerts | Implemented and verified |
 | FastAPI service, live WebSocket feed, real-time scoring | Implemented and verified |
-| React dashboard, loading/empty/error/disconnected states | Implemented and verified (no automated UI tests) |
+| React dashboard, loading/empty/error/disconnected states | Implemented and verified (automated DevTools smoke test since U7) |
 | Prefect schedules, retries, backfill | Implemented; retries verified, backfill not run end to end |
 | Schema evolution | Partially implemented (v1/v2 normalized in code; no registry or compatibility checks) |
 | Data lineage | Partially implemented (dbt lineage only, not published) |
