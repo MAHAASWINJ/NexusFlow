@@ -4,11 +4,13 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-from feast import Entity, FeatureService, FeatureView, Field
+from feast import Entity, FeatureService, FeatureView, Field, ValueType
 from feast.infra.offline_stores.contrib.postgres_offline_store.postgres_source import PostgreSQLSource
 from feast.types import Float64, Int64, String
 
-customer = Entity(name="customer", join_keys=["customer_id"], description="Shop customer (C000001 ...)")
+customer = Entity(
+    name="customer", join_keys=["customer_id"], value_type=ValueType.STRING, description="Shop customer (C000001 ...)"
+)
 
 PURCHASE_FEATURES = [
     "sessions_1d",
