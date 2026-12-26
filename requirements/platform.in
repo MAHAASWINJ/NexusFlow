@@ -12,7 +12,7 @@ pandas
 pyarrow
 scipy
 psycopg[binary]
-sqlalchemy
+SQLAlchemy==2.0.59  # 2.1 + feast pull mypy>=2.4 (via SQLAlchemy[mypy]), which conflicts with dbt (pathspec)
 psutil
 fastapi<0.168
 uvicorn[standard]
@@ -23,3 +23,5 @@ pytest-cov
 ruff
 sqlparse>=0.6.1  # security fixes (PYSEC-2026-3696..3699, 3923, GHSA-xmww-55xg-h3vc)
 gunicorn<27  # MLflow requires <27 on Linux; pinned explicitly so the lock resolves on every platform
+mypy==1.18.2  # pulled in by feast via SQLAlchemy[mypy]; mypy 1.x avoids the pathspec>=1.0 conflict with dbt
+prometheus-client==0.23.*

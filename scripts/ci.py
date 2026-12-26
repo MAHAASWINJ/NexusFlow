@@ -52,6 +52,7 @@ def windows_ca_bundle() -> str:
 def lint() -> None:
     run([PY, "-m", "ruff", "format", "--check", "."])
     run([PY, "-m", "ruff", "check", "."])
+    run([PY, "scripts/check_lock.py"])  # the lock must also resolve on Linux (CI, containers)
 
 
 def typecheck() -> None:

@@ -55,6 +55,8 @@ jobs:
           cache: pip
           cache-dependency-path: requirements/platform.lock.txt
       - run: pip install -r requirements/platform.lock.txt
+      - name: Lock consistency (every pinned requirement satisfied, Linux and Windows)
+        run: python scripts/check_lock.py && python scripts/check_lock.py --win
       - name: Unit tests with coverage
         run: pytest tests/unit -q --cov --cov-report=term --cov-report=xml
       - uses: actions/upload-artifact@v4
