@@ -22,3 +22,4 @@ pytest
 pytest-cov
 ruff
 sqlparse>=0.6.1  # security fixes (PYSEC-2026-3696..3699, 3923, GHSA-xmww-55xg-h3vc)
+gunicorn<27  # MLflow requires <27 on Linux; pinned explicitly so the lock resolves on every platform
