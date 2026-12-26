@@ -58,8 +58,8 @@ def ensure_topics(
     futures = admin.create_topics(
         [
             NewTopic(
-                s.name,
-                num_partitions=s.partitions,
+                spec.name,
+                num_partitions=spec.partitions,
                 replication_factor=rf,
                 config={
                     "retention.ms": str(spec.retention_ms),

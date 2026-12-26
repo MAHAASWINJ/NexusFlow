@@ -53,6 +53,10 @@ def build_spark(app_name: str, *, master: str | None = None, driver_memory: str 
     # Python workers must use this interpreter (the project venv, with pandas/pyarrow), not whatever
     # "python" happens to be first on PATH.
     os.environ.setdefault("PYSPARK_PYTHON", sys.executable)
+    if os.environ.get("SPARK_EXECUTOR_PYTHON"):
+        # Executors elsewhere (containers, other machines) have Python at another path. PySpark sends the
+        # workers' interpreter from PYSPARK_PYTHON with every Python function, so this is where it goes.
+        os.environ["PYSPARK_PYTHON"] = os.environ["SPARK_EXECUTOR_PYTHON"]
     os.environ.setdefault("PYSPARK_DRIVER_PYTHON", sys.executable)
     tmp = s.data_dir / "tmp" / "spark"
     tmp.mkdir(parents=True, exist_ok=True)
@@ -83,8 +87,6 @@ def build_spark(app_name: str, *, master: str | None = None, driver_memory: str 
             .config("spark.executor.memory", os.environ.get("SPARK_EXECUTOR_MEMORY", "512m"))
             .config("spark.executor.cores", "1")
             .config("spark.cores.max", os.environ.get("SPARK_CORES_MAX", "2"))
-            # executors on other machines or containers may have Python at another path
-            .config("spark.pyspark.python", os.environ.get("SPARK_EXECUTOR_PYTHON", sys.executable))
             .config("spark.driver.host", os.environ.get("SPARK_DRIVER_HOST", "127.0.0.1"))
         )
         if os.name == "nt":  # native profile: workers share this machine's data drive (C: is full)
