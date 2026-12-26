@@ -1,0 +1,25 @@
+version: 2
+
+sources:
+  - name: raw
+    description: Loaded incrementally from the lakehouse by nexusflow.warehouse.load.
+    schema: raw
+    tables:
+      - name: events
+        description: Validated, de-duplicated Silver events (one row per event_id).
+        loaded_at_field: loaded_at
+        freshness:
+          warn_after: {count: 2, period: hour}
+          error_after: {count: 24, period: hour}
+        columns:
+          - name: event_id
+            tests: [unique, not_null]
+      - name: fraud_labels
+        description: Delayed fraud ground truth, latest label per order.
+        columns:
+          - name: order_id
+            tests: [unique, not_null]
+      - name: quarantine
+        description: Records rejected by validation, with reasons.
+      - name: load_manifest
+        description: Lakehouse files already loaded, per source.

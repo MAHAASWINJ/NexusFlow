@@ -1,0 +1,40 @@
+version: 2
+
+models:
+  - name: dim_customers
+    description: One row per customer seen in any event.
+    columns:
+      - name: customer_id
+        tests: [unique, not_null]
+  - name: dim_products
+    columns:
+      - name: product_id
+        tests: [unique, not_null]
+  - name: dim_date
+    columns:
+      - name: date_day
+        tests: [unique, not_null]
+  - name: fct_orders
+    description: Order lifecycle with the delayed fraud label.
+    columns:
+      - name: order_id
+        tests: [unique, not_null]
+      - name: customer_id
+        tests:
+          - not_null
+          - relationships:
+              to: ref('dim_customers')
+              field: customer_id
+  - name: fct_payments
+    columns:
+      - name: payment_event_id
+        tests: [unique, not_null]
+      - name: order_id
+        tests:
+          - relationships:
+              to: ref('fct_orders')
+              field: order_id
+  - name: fct_events
+    columns:
+      - name: event_id
+        tests: [unique, not_null]

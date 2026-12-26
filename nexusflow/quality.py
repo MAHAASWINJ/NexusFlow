@@ -1,0 +1,127 @@
+"""Data-quality checks on the warehouse, recorded in ``monitoring.dq_results``.
+
+Each check returns a measured value, a threshold and a status (pass / warn / fail). Orchestration
+fails the pipeline on ``fail`` results; the API and dashboard read the history.
+"""
+from __future__ import annotations
+
+import json
+import logging
+from dataclasses import asdict, dataclass
+from datetime import UTC, datetime
+
+import psycopg
+
+from nexusflow.config import Settings, get_settings
+
+log = logging.getLogger("nexusflow.quality")
+
+DDL = """
+CREATE SCHEMA IF NOT EXISTS monitoring;
+CREATE TABLE IF NOT EXISTS monitoring.dq_results (
+    id BIGSERIAL PRIMARY KEY, run_id TEXT NOT NULL, check_name TEXT NOT NULL, status TEXT NOT NULL,
+    value DOUBLE PRECISION, warn_threshold DOUBLE PRECISION, fail_threshold DOUBLE PRECISION,
+    details JSONB, checked_at TIMESTAMPTZ NOT NULL DEFAULT now());
+CREATE INDEX IF NOT EXISTS dq_results_checked_at ON monitoring.dq_results (checked_at);
+CREATE TABLE IF NOT EXISTS monitoring.alerts (
+    id BIGSERIAL PRIMARY KEY, source TEXT NOT NULL, severity TEXT NOT NULL, title TEXT NOT NULL,
+    details JSONB, created_at TIMESTAMPTZ NOT NULL DEFAULT now(), acknowledged_at TIMESTAMPTZ);
+"""
+
+
+@dataclass
+class CheckResult:
+    check_name: str
+    status: str  # pass | warn | fail
+    value: float | None
+    warn_threshold: float | None
+    fail_threshold: float | None
+    details: dict
+
+
+def _grade(value: float | None, warn: float, fail: float, higher_is_worse: bool = True) -> str:
+    if value is None:
+        return "warn"
+    if higher_is_worse:
+        return "fail" if value >= fail else "warn" if value >= warn else "pass"
+    return "fail" if value <= fail else "warn" if value <= warn else "pass"
+
+
+def run_checks(conn: psycopg.Connection, s: Settings, window_hours: int = 24) -> list[CheckResult]:
+    q = lambda sql, *a: conn.execute(sql, a).fetchone()  # noqa: E731
+    results: list[CheckResult] = []
+
+    # 1. Freshness: minutes since the newest event was loaded into the warehouse.
+    (age,) = q("SELECT extract(epoch FROM now() - max(loaded_at)) / 60 FROM raw.events")
+    results.append(CheckResult("warehouse_freshness_minutes", _grade(age, 90, 24 * 60), age, 90, 24 * 60, {}))
+
+    # 2. Invalid rate: rejected / (valid + rejected) among records that arrived in the window.
+    valid, rejected = q(
+        "SELECT (SELECT count(*) FROM raw.events WHERE kafka_ts > now() - make_interval(hours => %s)), "
+        "(SELECT count(*) FROM raw.quarantine WHERE kafka_ts > now() - make_interval(hours => %s))",
+        window_hours, window_hours)
+    total = valid + rejected
+    rate = rejected / total if total else None
+    alert = s.dq_invalid_rate_alert
+    reasons = dict(conn.execute(
+        "SELECT errors ->> 0, count(*) FROM raw.quarantine WHERE kafka_ts > now() - make_interval(hours => %s) "
+        "GROUP BY 1 ORDER BY 2 DESC LIMIT 5", (window_hours,)).fetchall())
+    results.append(CheckResult("invalid_record_rate", _grade(rate, alert / 2, alert), rate, alert / 2, alert,
+                               {"valid": valid, "rejected": rejected, "top_reasons": reasons}))
+
+    # 3. Required fields: null customer_id / event_ts / event_type in the warehouse (should be impossible).
+    (nulls,) = q("SELECT count(*) FROM raw.events WHERE customer_id IS NULL OR event_ts IS NULL OR event_type IS NULL")
+    results.append(CheckResult("required_field_nulls", "fail" if nulls else "pass", nulls, 1, 1, {}))
+
+    # 4. Payments must carry an amount and an order.
+    (bad_pay,) = q("SELECT count(*) FROM raw.events WHERE event_type IN ('payment_completed', 'payment_failed') "
+                   "AND (amount_usd IS NULL OR amount_usd <= 0 OR order_id IS NULL)")
+    results.append(CheckResult("payment_integrity", "fail" if bad_pay else "pass", bad_pay, 1, 1, {}))
+
+    # 5. Late arrivals: share of events in the window that arrived > 10 minutes after their event time.
+    late, n = q("SELECT count(*) FILTER (WHERE is_late), count(*) FROM raw.events "
+                "WHERE kafka_ts > now() - make_interval(hours => %s)", window_hours)
+    late_rate = late / n if n else None
+    results.append(CheckResult("late_event_rate", _grade(late_rate, 0.05, 0.25), late_rate, 0.05, 0.25,
+                               {"late": late, "events": n}))
+
+    # 6. Volume: events loaded in the last hour vs the hourly average of the previous 7 days.
+    last_hour, avg_hour = q(
+        "SELECT count(*) FILTER (WHERE loaded_at > now() - interval '1 hour'), "
+        "count(*) FILTER (WHERE loaded_at <= now() - interval '1 hour' "
+        "AND loaded_at > now() - interval '8 days') / 168.0 FROM raw.events")
+    ratio = (last_hour / avg_hour) if avg_hour else None
+    status = "pass" if ratio is None or ratio >= 0.2 else "warn"  # a quiet hour is a warning, not a failure
+    results.append(CheckResult("volume_vs_7d_hourly_avg", status, ratio, 0.2, None,
+                               {"last_hour": last_hour, "avg_hour": round(float(avg_hour or 0), 1)}))
+    return results
+
+
+def record(conn: psycopg.Connection, run_id: str, results: list[CheckResult]) -> None:
+    with conn.transaction():
+        for r in results:
+            conn.execute("INSERT INTO monitoring.dq_results (run_id, check_name, status, value, warn_threshold, "
+                         "fail_threshold, details) VALUES (%s, %s, %s, %s, %s, %s, %s)",
+                         (run_id, r.check_name, r.status, r.value, r.warn_threshold, r.fail_threshold,
+                          json.dumps(r.details, default=str)))
+            if r.status == "fail":
+                conn.execute("INSERT INTO monitoring.alerts (source, severity, title, details) "
+                             "VALUES ('data_quality', 'critical', %s, %s)",
+                             (f"Data-quality check failed: {r.check_name}", json.dumps(asdict(r), default=str)))
+
+
+def run(run_id: str | None = None, settings: Settings | None = None) -> list[CheckResult]:
+    s = settings or get_settings()
+    run_id = run_id or datetime.now(UTC).strftime("dq-%Y%m%dT%H%M%S")
+    with psycopg.connect(s.warehouse_dsn, autocommit=True) as conn:
+        conn.execute(DDL)
+        results = run_checks(conn, s)
+        record(conn, run_id, results)
+    for r in results:
+        log.info("%-28s %-4s value=%s", r.check_name, r.status, r.value)
+    return results
+
+
+if __name__ == "__main__":
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    run()

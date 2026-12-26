@@ -1,0 +1,42 @@
+version: 2
+
+models:
+  - name: feat_customer_daily
+    description: >
+      Point-in-time customer activity features (as of feature_ts) and the 7-day purchase label.
+      Source of the Feast `customer_activity` feature view.
+    tests:
+      - unique_combination:
+          columns: [customer_id, snapshot_date]
+    columns:
+      - name: feature_ts
+        tests: [not_null]
+      - name: label_purchase_next_7d
+        tests:
+          - accepted_values:
+              values: [0, 1]
+              quote: false
+  - name: feat_transactions
+    description: Point-in-time fraud features per completed payment, with the delayed fraud label.
+    columns:
+      - name: payment_event_id
+        tests: [unique, not_null]
+      - name: order_id
+        tests: [not_null]
+      - name: label_is_fraud
+        tests:
+          - accepted_values:
+              values: [0, 1]
+              quote: false
+  - name: feat_customer_profile
+    description: >
+      Point-in-time customer history (home country, usual device and payment method, purchase amounts)
+      as of feature_ts. Source of the Feast `customer_profile` feature view used for fraud scoring.
+    tests:
+      - unique_combination:
+          columns: [customer_id, snapshot_date]
+    columns:
+      - name: feature_ts
+        tests: [not_null]
+      - name: home_country
+        tests: [not_null]

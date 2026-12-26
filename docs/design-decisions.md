@@ -180,3 +180,10 @@ log says why.
 
 **Kept from the Docker phases.** All delivery and recovery semantics (D6, D10). Phase 3's
 measurements were taken in Docker; the integration and recovery tests were re-run natively.
+
+## D15. Prefect for orchestration (replaces Airflow)
+
+Airflow cannot run natively on Windows, and the platform no longer uses containers (D14). Prefect 3
+provides scheduling, retries, timeouts, parameterized backfills, run history and a UI natively, with
+SQLite state under `data/prefect`. Details and the Airflow-to-Prefect mapping are in
+`docs/warehouse-and-orchestration.md`.

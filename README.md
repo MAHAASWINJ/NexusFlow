@@ -5,7 +5,7 @@ Kafka ingestion, Spark Structured Streaming into a Bronze/Silver/Gold Parquet la
 in PostgreSQL, a Feast feature store, scikit-learn models tracked in MLflow, FastAPI inference and
 monitoring services, Airflow orchestration and a React dashboard.
 
-> **Status: under construction (Phases 1–3 complete).** This README is expanded as each phase is
+> **Status: under construction (Phases 1–4 complete).** This README is expanded as each phase is
 > implemented and verified. See [docs/implementation-plan.md](docs/implementation-plan.md) for the
 > plan, the environment findings and the phase exit criteria, and
 > [docs/design-decisions.md](docs/design-decisions.md) for decisions made so far.
@@ -23,6 +23,9 @@ monitoring services, Airflow orchestration and a React dashboard.
 - Spark Structured Streaming into a Bronze/Silver/Gold lakehouse, with watermarking, late-event
   handling, quarantine, checkpoint recovery verified by a hard-kill test, and batch Gold datasets
   ([docs/data-engineering.md](docs/data-engineering.md)).
+- Incremental, idempotent warehouse load into PostgreSQL; dbt staging/intermediate/marts/feature models
+  with 59 tests including a point-in-time leakage check; data-quality gate; Prefect flows with retries,
+  schedules and backfills ([docs/warehouse-and-orchestration.md](docs/warehouse-and-orchestration.md)).
 
 ## Quick start (runs natively, no Docker)
 

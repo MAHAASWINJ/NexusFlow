@@ -1,0 +1,19 @@
+version: 2
+
+models:
+  - name: int_orders
+    columns:
+      - name: order_id
+        tests: [unique, not_null]
+      - name: status
+        tests:
+          - accepted_values:
+              values: [refunded, cancelled, paid, payment_failed, pending]
+  - name: int_sessions
+    columns:
+      - name: session_id
+        tests: [unique, not_null]
+  - name: int_customer_daily
+    tests:
+      - unique_combination:
+          columns: [customer_id, activity_date]
