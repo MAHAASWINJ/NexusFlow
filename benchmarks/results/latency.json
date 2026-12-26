@@ -110,5 +110,285 @@
         "mean_input_rows": 480
       }
     }
+  },
+  {
+    "ran_at": "2026-12-26T15:42:42.416250+00:00",
+    "rate_per_second": 20.0,
+    "seconds": 120,
+    "stream_trigger": "30 seconds",
+    "validation_partitions": "default parallelism",
+    "sent": 2400,
+    "visible_in_silver": 2400,
+    "missing": 0,
+    "poll_resolution_s": 1.0,
+    "end_to_end_s": {
+      "p50": 36.635,
+      "p95": 50.553,
+      "p99": 54.713,
+      "max": 55.85,
+      "mean": 36.551
+    },
+    "spark_batches_during_run": {
+      "bronze": {
+        "batches": 5,
+        "mean_duration_s": 8.3,
+        "max_duration_s": 12.9,
+        "mean_input_rows": 480
+      },
+      "gold_customer_5min": {
+        "batches": 4,
+        "mean_duration_s": 20.3,
+        "max_duration_s": 25.6,
+        "mean_input_rows": 594
+      },
+      "gold_metrics_1min": {
+        "batches": 3,
+        "mean_duration_s": 24.5,
+        "max_duration_s": 27.3,
+        "mean_input_rows": 592
+      },
+      "gold_product_5min": {
+        "batches": 3,
+        "mean_duration_s": 23.7,
+        "max_duration_s": 26.7,
+        "mean_input_rows": 592
+      },
+      "quarantine": {
+        "batches": 4,
+        "mean_duration_s": 22.9,
+        "max_duration_s": 27.2,
+        "mean_input_rows": 594
+      },
+      "silver": {
+        "batches": 5,
+        "mean_duration_s": 19.1,
+        "max_duration_s": 24.9,
+        "mean_input_rows": 480
+      }
+    }
+  },
+  {
+    "ran_at": "2026-12-26T15:46:21.712484+00:00",
+    "rate_per_second": 20.0,
+    "seconds": 120,
+    "stream_trigger": "30 seconds",
+    "validation_partitions": "default parallelism",
+    "sent": 2400,
+    "visible_in_silver": 2400,
+    "missing": 0,
+    "poll_resolution_s": 1.0,
+    "end_to_end_s": {
+      "p50": 38.98,
+      "p95": 53.507,
+      "p99": 58.258,
+      "max": 59.418,
+      "mean": 39.043
+    },
+    "spark_batches_during_run": {
+      "bronze": {
+        "batches": 5,
+        "mean_duration_s": 11.8,
+        "max_duration_s": 16.2,
+        "mean_input_rows": 480
+      },
+      "gold_customer_5min": {
+        "batches": 3,
+        "mean_duration_s": 32.4,
+        "max_duration_s": 38.5,
+        "mean_input_rows": 464
+      },
+      "gold_metrics_1min": {
+        "batches": 3,
+        "mean_duration_s": 30.3,
+        "max_duration_s": 36.5,
+        "mean_input_rows": 464
+      },
+      "gold_product_5min": {
+        "batches": 4,
+        "mean_duration_s": 24.3,
+        "max_duration_s": 31.6,
+        "mean_input_rows": 498
+      },
+      "quarantine": {
+        "batches": 4,
+        "mean_duration_s": 31.8,
+        "max_duration_s": 42.3,
+        "mean_input_rows": 542
+      },
+      "silver": {
+        "batches": 5,
+        "mean_duration_s": 23.1,
+        "max_duration_s": 29.0,
+        "mean_input_rows": 480
+      }
+    }
+  },
+  {
+    "ran_at": "2026-12-26T15:49:56.475141+00:00",
+    "rate_per_second": 20.0,
+    "seconds": 120,
+    "stream_trigger": "30 seconds",
+    "validation_partitions": "default parallelism",
+    "sent": 2400,
+    "visible_in_silver": 2400,
+    "missing": 0,
+    "poll_resolution_s": 1.0,
+    "end_to_end_s": {
+      "p50": 36.997,
+      "p95": 50.84,
+      "p99": 54.259,
+      "max": 55.399,
+      "mean": 36.808
+    },
+    "spark_batches_during_run": {
+      "bronze": {
+        "batches": 5,
+        "mean_duration_s": 11.6,
+        "max_duration_s": 15.7,
+        "mean_input_rows": 480
+      },
+      "gold_customer_5min": {
+        "batches": 4,
+        "mean_duration_s": 22.9,
+        "max_duration_s": 25.5,
+        "mean_input_rows": 458
+      },
+      "gold_metrics_1min": {
+        "batches": 3,
+        "mean_duration_s": 22.7,
+        "max_duration_s": 24.2,
+        "mean_input_rows": 410
+      },
+      "gold_product_5min": {
+        "batches": 3,
+        "mean_duration_s": 21.7,
+        "max_duration_s": 22.1,
+        "mean_input_rows": 410
+      },
+      "quarantine": {
+        "batches": 4,
+        "mean_duration_s": 19.7,
+        "max_duration_s": 24.2,
+        "mean_input_rows": 458
+      },
+      "silver": {
+        "batches": 5,
+        "mean_duration_s": 19.4,
+        "max_duration_s": 24.9,
+        "mean_input_rows": 480
+      }
+    }
+  },
+  {
+    "ran_at": "2026-12-26T15:56:22.093067+00:00",
+    "rate_per_second": 20.0,
+    "seconds": 120,
+    "stream_trigger": "30 seconds",
+    "validation_partitions": 12,
+    "sent": 2400,
+    "visible_in_silver": 2400,
+    "missing": 0,
+    "poll_resolution_s": 1.0,
+    "end_to_end_s": {
+      "p50": 94.045,
+      "p95": 128.459,
+      "p99": 133.255,
+      "max": 147.544,
+      "mean": 93.771
+    },
+    "spark_batches_during_run": {
+      "bronze": {
+        "batches": 4,
+        "mean_duration_s": 39.1,
+        "max_duration_s": 58.5,
+        "mean_input_rows": 600
+      },
+      "gold_customer_5min": {
+        "batches": 2,
+        "mean_duration_s": 59.5,
+        "max_duration_s": 60.0,
+        "mean_input_rows": 465
+      },
+      "gold_metrics_1min": {
+        "batches": 2,
+        "mean_duration_s": 86.4,
+        "max_duration_s": 106.9,
+        "mean_input_rows": 465
+      },
+      "gold_product_5min": {
+        "batches": 3,
+        "mean_duration_s": 67.1,
+        "max_duration_s": 85.9,
+        "mean_input_rows": 793
+      },
+      "quarantine": {
+        "batches": 1,
+        "mean_duration_s": 125.6,
+        "max_duration_s": 125.6,
+        "mean_input_rows": 111
+      },
+      "silver": {
+        "batches": 4,
+        "mean_duration_s": 65.0,
+        "max_duration_s": 85.9,
+        "mean_input_rows": 600
+      }
+    }
+  },
+  {
+    "ran_at": "2026-12-26T16:01:28.532503+00:00",
+    "rate_per_second": 20.0,
+    "seconds": 120,
+    "stream_trigger": "30 seconds",
+    "validation_partitions": 12,
+    "sent": 2400,
+    "visible_in_silver": 2400,
+    "missing": 0,
+    "poll_resolution_s": 1.0,
+    "end_to_end_s": {
+      "p50": 118.57,
+      "p95": 168.073,
+      "p99": 172.871,
+      "max": 174.014,
+      "mean": 116.595
+    },
+    "spark_batches_during_run": {
+      "bronze": {
+        "batches": 5,
+        "mean_duration_s": 37.3,
+        "max_duration_s": 88.8,
+        "mean_input_rows": 480
+      },
+      "gold_customer_5min": {
+        "batches": 1,
+        "mean_duration_s": 92.9,
+        "max_duration_s": 92.9,
+        "mean_input_rows": 49
+      },
+      "gold_metrics_1min": {
+        "batches": 1,
+        "mean_duration_s": 99.0,
+        "max_duration_s": 99.0,
+        "mean_input_rows": 49
+      },
+      "gold_product_5min": {
+        "batches": 2,
+        "mean_duration_s": 74.1,
+        "max_duration_s": 90.8,
+        "mean_input_rows": 656
+      },
+      "quarantine": {
+        "batches": 1,
+        "mean_duration_s": 66.8,
+        "max_duration_s": 66.8,
+        "mean_input_rows": 49
+      },
+      "silver": {
+        "batches": 3,
+        "mean_duration_s": 78.9,
+        "max_duration_s": 113.5,
+        "mean_input_rows": 800
+      }
+    }
   }
 ]

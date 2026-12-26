@@ -89,3 +89,102 @@ used, as a real client would.
 | Spark hard-kill recovery (12,000-event burst) | 143 s, no record lost or duplicated in the committed output |
 | Failure scenarios | 4/4 pass; see `docs/reliability.md` |
 | Memory with everything running (from `stack status`) | Kafka ~200–350 MB, Spark streaming ~0.75–1.3 GB, API ~0.3 GB, Prefect + flows ~0.3 GB, PostgreSQL ~0.1 GB |
+
+## 6. End-to-end latency (U4, repeated in U8)
+
+`benchmarks/latency.py`: 2,400 clean events at 20/s through the idempotent producer. Each event is
+timed from when it was produced until it is readable in committed Silver, polled every second.
+The streaming trigger is 30 s. Every run had 0 events missing. Raw results:
+`benchmarks/results/latency.json`.
+
+| Validation partitions | Runs | p50 (median of runs, range) | p95 (median of runs, range) |
+|---|---|---|---|
+| 12, one Python task per Kafka partition (before U4) | 3 | **95.9 s** (94.0–118.6) | **149.1 s** (128.5–168.1) |
+| coalesced to Spark's default parallelism (U4, default) | 4 | **36.8 s** (36.5–39.0) | **50.8 s** (50.6–53.5) |
+
+The coalesce cuts median latency by about 60%. What remains is mostly the 30 s trigger plus six
+queries sharing one core.
+
+## 7. Kafka failover (U8)
+
+`benchmarks/compare.py failover`: a steady idempotent `acks=all` producer writes to the 3-broker
+cluster (RF 3, min.insync 2) while the leader of partition 0 is killed without a clean shutdown.
+3 runs:
+
+| | Median | Range |
+|---|---|---|
+| New leader elected after the kill | 7.6 s | 7.2–8.5 s |
+| Restarted broker back in every in-sync replica set | 8.2 s | 7.7–9.2 s |
+| Slowest acknowledgement around the kill | 8.9 s | 8.4–10.1 s |
+| Delivery errors | 0 | — |
+
+Writes stall for about the election time and none are lost. The election time is set by the
+controller noticing the dead broker (broker session timeout), not by data size.
+
+## 8. Configuration comparisons (U8)
+
+Run with `benchmarks/compare.py`. Each configuration ran 3 times on the same input; the tables give
+the median and the range. Raw runs, including CPU and memory samples, are in
+`benchmarks/results/comparisons.json`. Measured 2026-12-26 with about 1 GB of free RAM. Every broker
+and worker shares this 4-core laptop, so the numbers show the **cost** of replication and
+coordination on one machine. They do not show the gains of more machines.
+
+### Spark: execution mode
+
+The same bounded job as the streaming Silver step: Kafka → parse and validate (pandas UDF) →
+de-duplicate → Parquet. 150,876 input records (150,000 business events):
+
+| Master | Time (median, range) | Records/s (median) | Peak memory, driver + workers |
+|---|---|---|---|
+| `local[1]` | 30.6 s (30.6–46.2) | 4,925 | 1.5 GB |
+| **`local[2]`** | **25.8 s** (21.3–28.2) | **5,840** | 1.6 GB |
+| standalone, 2 workers × 1 core | 60.2 s (52.6–66.9) | 2,507 | 2.0 GB |
+| `local[2]` without the coalesce | 46.7 s (46.7–49.8) | 3,232 | 1.8 GB |
+
+- With two cores, `local[2]` is fastest.
+- The standalone cluster is about 2.3 times slower on this machine. It pays for separate executor
+  JVMs, Python workers in each, and shuffle over the network, but gains no extra hardware.
+- Dropping the coalesce costs about 80% more time even on a bounded batch.
+- On one machine, the cluster is for testing failure behaviour ([distributed.md](distributed.md)),
+  not for speed.
+
+### Kafka: brokers and acknowledgements
+
+100,073 records (100,000 business events, serialized as the platform does) sent as fast as possible
+with lz4, `linger.ms` 20 and 128 KB batches. Because the producer saturates, the delivery times
+include waiting in its own send buffer. They are latencies at full load, not idle latencies. Every
+run: 0 errors, 0 undelivered.
+
+| Cluster | acks | Records/s (median, range) | Delivery p50 | Delivery p99 | Broker CPU (mean, % of one core) | Broker memory |
+|---|---|---|---|---|---|---|
+| 1 broker, RF 1 | 1 | 98,246 (59,643–116,738) | 16 ms | 47 ms | 161 % | 0.37 GB |
+| 1 broker, RF 1 | all (idempotent) | 88,947 (55,954–91,220) | 526 ms | 596 ms | 107 % | 0.40 GB |
+| 3 brokers, RF 3, min.insync 2 | 1 | 30,065 (21,059–37,205) | 24 ms | 115 ms | 540 % | 1.20 GB |
+| 3 brokers, RF 3, min.insync 2 | all (idempotent) | 39,387 (37,810–39,700) | 1,290 ms | 1,869 ms | 283 % | 1.21 GB |
+
+- **Replication 3 on one machine** cuts throughput to about a third and triples broker CPU and
+  memory. All three brokers replicate every record on the same 4 cores and disk.
+- **`acks=1` vs `acks=all`** on 3 brokers: the throughput difference is inside the run-to-run noise
+  here; the first `acks=1` run was a cold start at 21,059/s. The p50 under saturation rises from
+  about 24 ms to about 1.3 s, because each batch waits for two replicas.
+- The platform keeps `acks=all` with idempotence. The cost is latency, not lost throughput, and it
+  buys no loss when a broker fails (section 7).
+
+## 9. Comparison with the Phase 9 baseline
+
+`python benchmarks/run.py spark --sizes 100000` reran unchanged on 2026-12-26: `local[2]`, no
+coalesce, the same code path as Phase 9.
+
+| | Phase 9 | Rerun (U8) |
+|---|---|---|
+| Input records | 100,759 | 99,929 |
+| Spark time | 41.0 s | 61.5 s |
+| Records/s | 2,456 | 1,624 |
+| Event generation (no Spark involved) | 8.4 s | 11.1 s |
+
+The rerun is 50% slower in Spark and 32% slower in plain-Python generation, which shares no code
+with Spark. That points to a more loaded machine: about 0.95 GB of free RAM against 1.6 GB in Phase
+9, with Prefect, the API and PostgreSQL running. It is not a code regression. With the U4 coalesce
+and the same `local[2]`, the comparable job ran at 5,840 records/s (section 8), more than twice the
+Phase 9 rate despite the busier machine. Absolute numbers on this laptop move by tens of percent
+with background load, so compare configurations measured in the same session, as sections 6–8 do.
