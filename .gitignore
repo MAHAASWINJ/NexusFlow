@@ -4,6 +4,10 @@
 !.env.example
 *.pem
 *.key
+*.p12
+*.pfx
+.aws/
+credentials
 
 # Python
 __pycache__/
@@ -40,6 +44,16 @@ warehouse/dbt/target/
 warehouse/dbt/logs/
 warehouse/dbt/dbt_packages/
 benchmarks/results/raw/
+
+# Model files and large data (models live in MLflow under data/)
+*.pkl
+*.joblib
+*.skops
+*.onnx
+*.h5
+*.parquet
+*.log
+ui-smoke/
 
 # Editors and OS
 .vscode/

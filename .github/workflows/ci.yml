@@ -251,6 +251,45 @@ jobs:
         if: always()
         run: docker compose -f deploy/compose/distributed.yml down -v
 
+  quickstart:
+    name: Fresh clone quickstart on Ubuntu (no Docker, no cloud) + end-to-end check
+    runs-on: ubuntu-latest
+    needs: [unit]
+    timeout-minutes: 75
+    env:
+      POSTGRES_PASSWORD: ""   # the quickstart writes its own .env with random secrets
+      JWT_SECRET: ""
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "${{ env.PYTHON_VERSION }}"
+          cache: pip
+          cache-dependency-path: requirements/platform.lock.txt
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "${{ env.NODE_VERSION }}"
+      - name: Install (as docs/LOCAL_SETUP.md describes)
+        run: pip install -r requirements/platform.lock.txt
+      - name: PostgreSQL server binaries (preinstalled on the runner, service not used)
+        run: echo "PG_BIN=$(ls -d /usr/lib/postgresql/*/bin | sort -V | tail -1)" >> "$GITHUB_ENV"
+      - name: Quickstart and the 11-step end-to-end check
+        run: |
+          unset POSTGRES_PASSWORD JWT_SECRET
+          python scripts/quickstart.py --verify
+      - name: Service status and logs
+        if: always()
+        run: |
+          python -m nexusflow.stack status || true
+          tail -n 60 data/run/*.log || true
+      - name: Stop
+        if: always()
+        run: python -m nexusflow.stack down || true
+
   terraform:
     name: Terraform (fmt, validate, tflint, checkov; no deployment)
     runs-on: ubuntu-latest

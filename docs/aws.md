@@ -103,14 +103,21 @@ also run locally.
 
 ## Gaps before a real deployment
 
-These are code changes the application would need. They are **not implemented**:
+Done since this design was written (see [AWS_SETUP.md](AWS_SETUP.md)):
 
-1. **Lake on S3.** The streaming job and Gold batch write to a local path (`lake_root`). On AWS they
-   need `s3a://` paths plus the `hadoop-aws` jars. The task definitions pass `LAKE_BUCKET`, but the
-   code does not read it yet.
-2. **MSK IAM authentication.** The producer, consumers and Spark connect with PLAINTEXT. MSK IAM
-   needs SASL/OAUTHBEARER with a token provider: `aws-msk-iam-sasl-signer-python` for confluent-kafka,
-   and `aws-msk-iam-auth` for Spark.
+- **MSK IAM authentication**: implemented. `KAFKA_AUTH=aws-msk-iam` makes every Kafka client and Spark
+  use SASL/OAUTHBEARER (botocore SigV4 tokens; AWS's `aws-msk-iam-auth` for Spark). Unit-tested, but
+  not yet run against a real cluster.
+- **S3**: `python -m nexusflow.aws s3-sync` copies lake layers to and from an existing bucket.
+
+Still **not implemented**:
+
+1. **Streaming straight to S3.** The streaming job and the Gold batch write to a local path
+   (`lake_root`), synced to S3 afterwards. Writing directly needs `s3a://` paths, the `hadoop-aws`
+   jars, and checkpoints on EFS (S3 has no atomic rename). The task definitions pass `LAKE_BUCKET`, but
+   the code does not read it.
+2. **Topic creation rights.** `python -m nexusflow.bootstrap` creates topics through the Kafka admin
+   API, which needs `kafka-cluster:CreateTopic`. The flows role has it; other roles deliberately do not.
 3. **Images.** Only the API image exists (`docker/api.Dockerfile`). The streaming job (Java +
    pyspark + project code) and the flows worker (Prefect, dbt, Feast, scikit-learn) need images.
    `docker/spark.Dockerfile` covers the Spark runtime but not the project code.

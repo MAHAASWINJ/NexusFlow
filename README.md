@@ -1,164 +1,183 @@
-# NexusFlow – Real-Time Distributed Data and ML Platform
+# NexusFlow: real-time data and ML platform you can run on a laptop
 
 [![CI](https://github.com/MAHAASWINJ/NexusFlow/actions/workflows/ci.yml/badge.svg)](https://github.com/MAHAASWINJ/NexusFlow/actions/workflows/ci.yml)
+[![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 
-NexusFlow processes a fictional e-commerce company's activity and transaction events in real time and
-turns them into analytics, machine-learning predictions and monitoring, end to end on one machine:
+NexusFlow takes a simulated e-commerce event stream and turns it into analytics, fraud and
+purchase-propensity predictions, and monitoring, end to end. Every stage is a real component, not a
+diagram:
 
-**Kafka** ingestion with validation and a dead-letter queue → **Spark Structured Streaming** into a
-Bronze/Silver/Gold **Parquet lakehouse** → incremental load into **PostgreSQL** and **dbt** models with
-tests → **Feast** feature store → **scikit-learn** models tracked and registered in **MLflow** →
-**FastAPI** serving and monitoring → a **React** dashboard, orchestrated by **Prefect**.
+- **Ingest and stream:** Kafka ingestion with validation and a dead-letter queue, then Spark Structured
+  Streaming into a Bronze/Silver/Gold Parquet lakehouse.
+- **Warehouse and features:** PostgreSQL with dbt models and tests, and a Feast feature store.
+- **ML:** scikit-learn models tracked and gated in MLflow.
+- **Serve:** a FastAPI service and a React dashboard.
+- **Run:** Prefect orchestration, with Prometheus and Grafana for observability.
 
-Everything runs natively on Windows: no Docker, no WSL, no administrator rights.
+**It runs locally with one command: no cloud account, no API keys, no Docker.** If you have
+them, the optional AWS integrations (Amazon S3 and MSK with IAM) connect to your existing resources.
 
 ![Overview](docs/screenshots/overview.png)
+
+## Why
+
+Data platforms are usually demonstrated with slides, or with cloud stacks that cost money to try.
+NexusFlow is a complete, inspectable platform for learning and experimentation. It works with messy
+data (duplicates, late and out-of-order events, schema changes, invalid records), with exactly-once
+outputs, point-in-time-correct features, gated model promotion and failure recovery. Each of these is
+tested rather than claimed.
+
+## Capabilities
+
+| Area | What you get | Details |
+|---|---|---|
+| Events | Session-based generator with fraud ground truth and injected faults; versioned JSON Schema contracts with a compatibility gate in CI | [DATA_PIPELINES.md](docs/DATA_PIPELINES.md) |
+| Streaming | Kafka with an idempotent producer and a DLQ; Spark Bronze, Silver, Quarantine and Gold with checkpoints, de-duplication and a watermark. A hard-kill test shows no record lost or duplicated | [data-engineering.md](docs/data-engineering.md) |
+| Warehouse | Idempotent incremental load, data-quality gate, 21 dbt models and 59 tests (one checks for leakage), generated lineage | [warehouse-and-orchestration.md](docs/warehouse-and-orchestration.md), [lineage.md](docs/lineage.md) |
+| ML | Feast offline and online store; purchase-propensity and fraud models, each selected from 3 candidates; dataset versions, calibration, promotion gates, rollback; a test that training and serving see the same features | [ML_PIPELINE.md](docs/ML_PIPELINE.md) |
+| Serving and UI | FastAPI with JWT roles, real-time scoring of every payment, drift and performance monitoring; an 18-page React dashboard with drill-downs | [api.md](docs/api.md) |
+| Operations | Prefect schedules and retries; Prometheus metrics with 14 tested alert rules and a Grafana dashboard; a failure/recovery timeline | [observability.md](docs/observability.md) |
+| Distributed profile | 3 Kafka brokers (RF 3) and Spark with 2 workers, run locally or with Docker Compose, with broker-kill and worker-kill tests | [distributed.md](docs/distributed.md) |
+| AWS (optional) | S3 lake sync, MSK IAM authentication for every Kafka client, a read-only access check; Terraform for a full deployment (validated, never applied) | [AWS_SETUP.md](docs/AWS_SETUP.md) |
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-  GEN[Event generator<br/>faults + fraud ground truth] -->|idempotent producer| K[(Kafka 3.9<br/>KRaft)]
+  GEN[Event generator<br/>faults + fraud ground truth] -->|idempotent producer| K[(Kafka<br/>local or Amazon MSK)]
   K --> SS[Spark Structured Streaming<br/>6 queries, checkpoints]
   SS --> B[(Bronze)] & S[(Silver<br/>validated, de-duplicated)] & Q[(Quarantine + DLQ)]
-  S --> G[(Gold: event-time windows<br/>+ daily batch datasets)]
-  S & Q -->|incremental, idempotent| PG[(PostgreSQL warehouse)]
-  PG --> DBT[dbt: staging → marts → features<br/>59 tests]
-  DBT --> F[Feast offline + online store]
-  F --> ML[Training: purchase propensity, fraud<br/>MLflow tracking + registry]
-  ML --> API[FastAPI: analytics, predictions,<br/>registry, monitoring]
+  S --> G[(Gold windows)]
+  B & S & G -. optional s3-sync .-> S3[(Amazon S3)]
+  S & Q -->|incremental, idempotent| PG[(PostgreSQL)]
+  PG --> DBT[dbt: staging → marts → features]
+  DBT --> F[Feast]
+  F --> ML[Training + MLflow registry]
+  ML --> API[FastAPI]
   F --> API
-  K -->|live consumer, real-time fraud scoring| API
-  API -->|REST + WebSocket| UI[React dashboard, 18 pages]
-  P[Prefect] -.schedules + retries.-> PG & DBT & F & ML & MON[Data quality + drift]
+  K -->|live scoring| API
+  API --> UI[React dashboard]
+  P[Prefect] -.-> PG & DBT & F & ML
 ```
 
-More views (event sequence, deployments, data model, ML lifecycle, security, failure and recovery):
-[docs/architecture.md](docs/architecture.md). Decisions: [docs/adr](docs/adr/README.md).
+Seven more views: the event sequence, deployments, the data model, the ML lifecycle, security, and
+failure and recovery ([docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)). Design decisions are recorded in
+[docs/adr](docs/adr/README.md).
 
-## What it does
+**Stack:**
+- **Data:** Python 3.12, Apache Kafka 3.9 (KRaft), PySpark 4.2, PostgreSQL, dbt, Feast.
+- **ML:** scikit-learn, MLflow.
+- **App:** FastAPI, React 18 with TypeScript, Vite and Recharts.
+- **Operations:** Prefect 3, Prometheus, Grafana.
+- **AWS:** boto3/botocore and Terraform, optional.
 
-| Area | Highlights | Details |
-|---|---|---|
-| Ingestion | Deterministic session-based generator with fraud ground truth and injected faults (duplicates, missing fields, invalid amounts and timestamps, late and out-of-order events, a second schema version); idempotent producer, validating consumer, DLQ with reasons, replay from Kafka, DLQ and Bronze | [design decisions D6](docs/design-decisions.md) |
-| Streaming lakehouse | Bronze/Silver/Quarantine/Gold queries with independent checkpoints, de-duplication, 10-minute watermark, late-event flags, per-batch progress in PostgreSQL; hard-kill test shows no record lost or duplicated in the committed output | [data-engineering.md](docs/data-engineering.md) |
-| Warehouse | Incremental load with a manifest (reruns load nothing twice), upsert on `event_id`; dbt staging, intermediate, marts and point-in-time feature tables; 59 tests including a leakage check | [warehouse-and-orchestration.md](docs/warehouse-and-orchestration.md) |
-| Orchestration | Prefect flows: hourly load → quality gate → dbt → Gold, daily training, hourly feature materialization, monitoring every 30 minutes, parameterized backfills; retries verified | same |
-| ML and MLOps | Feast (PostgreSQL offline/online stores); purchase propensity and fraud detection (3 supervised candidates each, plus an isolation-forest baseline) on time-based holdouts; training config files with seeds, dataset versions (content hash, rows, time range), calibration (Brier, reliability curve), fraud scenario metrics; gated champion/challenger promotion, rollback with champion history; training-serving consistency test | [ml.md](docs/ml.md) |
-| Serving and monitoring | Predictions from Feast online features; real-time scoring of every payment on the stream; PSI/KS data drift, prediction drift, live fraud precision/recall once labels arrive; data-quality checks and alerts | [api.md](docs/api.md), [monitoring.md](docs/monitoring.md) |
-| Data contracts and lineage | Versioned JSON Schema event contracts with a backward-compatibility gate in CI; generated lineage graph from Kafka topics to API endpoints (dbt manifest + Feast + pipeline stages); measured end-to-end latency | [data-engineering.md](docs/data-engineering.md), [lineage.md](docs/lineage.md) |
-| Security | JWT sign-in with roles (viewer, analyst, admin), scrypt password hashing, rate limiting, audit log, security headers; automated security tests | [security.md](docs/security.md) |
-| Observability | Prometheus metrics from every component (Kafka, Spark lag, PostgreSQL, API latency, predictions, drift, data quality, CPU/memory), 14 unit-tested alert rules verified against induced failures, provisioned Grafana dashboard | [observability.md](docs/observability.md) |
-| CI/CD | GitHub Actions: format, lint, mypy, unit + integration tests (PostgreSQL and Kafka containers), coverage, dependency audits, dashboard build, dbt parse, Docker image; approval-gated image release | [ci.md](docs/ci.md) |
-| Dashboard | 18 pages, black/green/red theme, live updates over WebSocket, loading/empty/error/disconnected states; date ranges, chart-to-orders drill-down, Kafka throughput and Spark lag history, batch durations, failure/recovery timeline, model version comparison; DevTools-driven smoke test of every page in CI | [api.md](docs/api.md#dashboard) |
-| Distributed profile | 3-broker KRaft cluster (replication 3, min.insync 2) and Spark standalone master + 2 workers, natively or with Docker Compose; broker-kill and worker-kill tests (no loss, no duplicates, task retry), run in CI | [distributed.md](docs/distributed.md) |
-| AWS (Terraform, not deployed) | Modules for S3 lake + Glue catalog, MSK, RDS PostgreSQL, ECS Fargate behind an HTTPS ALB with WAF, per-service IAM roles, Secrets Manager, KMS, CloudWatch alarms; dev and prod environments; cost estimate; deploy/teardown scripts; fmt, validate, tflint and checkov in CI | [aws.md](docs/aws.md) |
-| Reliability | 11-step end-to-end script; failure scenarios for PostgreSQL, Kafka, model loading, bad-data surges and Spark crashes | [reliability.md](docs/reliability.md) |
+## Quick start (local, about 20 minutes)
 
-## Results (measured on a 4-core laptop, 7 GB RAM; see [benchmarks.md](docs/benchmarks.md))
+You need Python 3.12, Java 17+, PostgreSQL server binaries and Node 20+. Per-OS install commands are in
+[docs/LOCAL_SETUP.md](docs/LOCAL_SETUP.md).
+
+```bash
+git clone https://github.com/MAHAASWINJ/NexusFlow.git && cd NexusFlow
+python3.12 -m venv .venv
+source .venv/bin/activate              # Windows: .venv\Scripts\activate
+pip install -r requirements/platform.lock.txt
+python scripts/quickstart.py          # fetch Kafka, init, start, backfill, transform, train, start the app
+```
+
+Open **http://127.0.0.1:18000** and sign in as `admin`; the password is in `data/quickstart-admin.txt`.
+Then send live traffic and watch it flow through the dashboard:
+
+```bash
+python -m nexusflow.events.publish --mode realtime --rate 2
+```
+
+## Configuration
+
+Everything is configured with environment variables. `python scripts/init_env.py` writes `.env` from
+[.env.example](.env.example) and replaces every placeholder with a random secret; `.env` is never
+committed. Settings are validated at startup, and a missing or placeholder secret stops the process
+with a message that says what to run.
+
+## Running components
+
+| Component | Command |
+|---|---|
+| All services | `python -m nexusflow.stack up all`, then `status`, `logs <service>`, `down` |
+| Publish events | `python -m nexusflow.events.publish --mode backfill\|realtime\|burst` |
+| Warehouse pipeline (load, quality gate, dbt, Gold) | `python -m orchestration.flows warehouse_pipeline` |
+| Feature store | `python -m nexusflow.features.store apply` / `materialize` |
+| Train models (gated promotion) | `python -m nexusflow.ml.train_purchase`, `python -m nexusflow.ml.train_fraud` |
+| Roll back a model | `python -m nexusflow.ml.lifecycle rollback fraud-detector` |
+| Score through the API | `POST /api/v1/predict/fraud`, `GET /api/v1/predict/purchase/{customer_id}` (OpenAPI at `/docs`) |
+| Observability | `python -m nexusflow.stack fetch --observability`, then `up observability` (Grafana :13000) |
+
+## Testing
+
+```bash
+python scripts/ci.py              # what CI runs: lint, mypy, unit tests, audits, dashboard build, contracts, dbt, alert rules
+pytest tests/unit                 # 100 tests, no services needed
+pytest tests/integration          # 34 tests against the running stack
+pytest tests/distributed          # 5 kill tests (python -m nexusflow.stack up distributed)
+python scripts/e2e.py             # 11-step end-to-end workflow with timings
+python scripts/ci.py ui           # every dashboard page in headless Chrome
+```
+
+On every push, GitHub Actions runs these checks plus:
+- integration tests against PostgreSQL and Kafka containers;
+- the Compose distributed profile;
+- Terraform validate, tflint and checkov;
+- a fresh-clone quickstart on Ubuntu.
+
+## Example workflows
+
+- **Follow an event from generation to a prediction:** [DATA_PIPELINES.md](docs/DATA_PIPELINES.md#example-follow-one-day-of-data).
+- **Train, compare and roll back a model:** [ML_PIPELINE.md](docs/ML_PIPELINE.md#rollback-and-champion-history),
+  and the model comparison on the dashboard's *Model registry* page.
+- **Kill a Kafka broker and watch no data being lost:** [distributed.md](docs/distributed.md#failure-tests).
+- **Copy the Gold layer to S3 (dry run first):** [AWS_SETUP.md](docs/AWS_SETUP.md#2-s3-sync-the-lake-with-an-existing-bucket).
+
+## Results
+
+All measured on a 4-core, 7 GB laptop. Methods and raw results are in [docs/benchmarks.md](docs/benchmarks.md).
 
 | | Result |
 |---|---|
-| Fraud model (time-based holdout, 2.8 % fraud) | PR-AUC **0.902**, precision 0.77, recall 0.84, calibration error 0.015 (isolation-forest baseline: 0.356) |
-| Purchase-propensity model | ROC-AUC 0.833, PR-AUC 0.958 at an 82 % base rate, calibration error 0.040 |
-| End-to-end workflow, 11 steps | **passed in 331 s** |
-| Spark crash mid-batch | no record lost or duplicated in the committed Bronze, Silver and Quarantine output (read through Spark's commit log); recovered in 143 s |
-| Failure scenarios | 4/4 pass (PostgreSQL down, Kafka down while producing, model unloadable, bad-data surge) |
-| Ingestion throughput (generator + idempotent producer) | **10.77 million records in 17 min** (10,490 records/s), 0 undelivered, 77 MB peak memory |
-| Spark processing (validate, de-duplicate, write Parquet; 2 cores) | 1.12 million records in 97.5 s (11,443 records/s) |
-| End-to-end latency, producer → committed Silver (p50, 3–4 runs each) | **36.8 s**, down from 95.9 s before validation was coalesced |
-| Kafka broker failover (3 brokers, RF 3, acks=all) | new leader in 7.6 s, 0 records lost or duplicated (30,000-record kill test) |
-| Configuration comparisons | Spark local[1]/local[2]/standalone, Kafka 1 vs 3 brokers × acks: [benchmarks.md §8](docs/benchmarks.md#8-configuration-comparisons-u8) |
-| API latency, p50 | analytics 11.5 ms; fraud scoring 129 ms (Feast online lookup + model) |
+| Fraud model (time-based holdout, 2.8 % fraud) | PR-AUC 0.902, precision 0.77, recall 0.84 (isolation-forest baseline: 0.356) |
+| Purchase-propensity model | ROC-AUC 0.833, PR-AUC 0.958 at an 82 % base rate |
+| End-to-end latency, producer → committed Silver (p50) | 36.8 s |
+| Ingestion throughput | 10,490 records/s, 0 undelivered over 10.8 million records |
+| Spark crash mid-batch | no record lost or duplicated; recovered in 143 s |
+| Kafka leader killed (3 brokers) | new leader in 7.6 s; 0 of 30,000 records lost or duplicated |
 
-## Quick start
+The models are trained on synthetic data, so their scores are far higher than real fraud detection
+achieves.
 
-Requirements: Python 3.12, Java 17+ (21 tested), PostgreSQL 13+ server binaries (only `initdb` and
-`pg_ctl` are used; set `PG_BIN` if they are not under `C:\Program Files\PostgreSQL\<version>\bin`),
-Node 20+ for the dashboard. Details and troubleshooting: [docs/runbook.md](docs/runbook.md).
+## Known limitations
 
-```bash
-python -m venv .venv
-.venv/Scripts/pip install -r requirements/platform.lock.txt
-python scripts/init_env.py                          # .env with random local secrets
-# Kafka 3.9.1 into tools/kafka (verified download steps in docs/runbook.md)
-.venv/Scripts/python -m nexusflow.stack init        # PostgreSQL cluster, Kafka storage, Spark jars
-.venv/Scripts/python -m nexusflow.stack up core streaming
-.venv/Scripts/python -m nexusflow.bootstrap         # databases and Kafka topics
+- **One machine.** The distributed profile proves replication and failover on one machine, not
+  scaling. On a laptop it is slower than local mode.
+- **Synthetic data.** The generator's rules define fraud, which a model can partly learn back.
+- **AWS is partial by design.** S3 sync and MSK IAM are implemented and unit-tested, but have not been
+  run against a real bucket or cluster. The Terraform has never been applied, and the streaming job
+  writes to a local lake rather than directly to S3 ([AWS_SETUP.md](docs/AWS_SETUP.md)).
+- **Platforms.** Developed on Windows 10, and the quickstart is tested on Ubuntu in CI. macOS paths
+  are supported but have not been tested on a Mac.
+- **Windows Kafka.** Kafka on Windows cannot delete topics while it runs ([TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md)).
 
-# history, then the batch side
-.venv/Scripts/python -m nexusflow.events.publish --mode backfill --days 14 --rate 0.3
-.venv/Scripts/python -m orchestration.flows warehouse_pipeline
-.venv/Scripts/python -m nexusflow.features.store apply && .venv/Scripts/python -m nexusflow.features.store materialize
-.venv/Scripts/python -m nexusflow.ml.train_purchase && .venv/Scripts/python -m nexusflow.ml.train_fraud
+## Roadmap
 
-# dashboard and live traffic
-cd frontend && npm install && npm run build && cd ..
-.venv/Scripts/python -m nexusflow.stack up app orchestration
-.venv/Scripts/python -m nexusflow.events.publish --mode realtime --rate 2
-```
+- Spark writing directly to S3 (`s3a://`), with checkpoints on EFS.
+- Container images for the streaming and flows services, and a one-off bootstrap task for ECS.
+- macOS verification, and a CI job on macOS.
+- Probability recalibration (Platt or isotonic) for the models.
+- A schema registry service for multi-team event producers.
 
-Create a login with `python -m nexusflow.api.security create-user admin --role admin`, then open
-http://127.0.0.1:18000 for the dashboard (API docs at `/docs`, Prefect UI at
-http://127.0.0.1:14200). `python -m nexusflow.stack status` shows every service with its memory;
-`python scripts/e2e.py` runs the whole workflow and checks it.
+## Contributing, security, license
 
-## Tests
+- **Contributions** are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md) and the
+  [Code of Conduct](CODE_OF_CONDUCT.md).
+- **Security issues:** report them privately as described in [SECURITY.md](SECURITY.md).
+- **License:** [Apache License 2.0](LICENSE).
 
-```bash
-python scripts/ci.py                                      # the CI jobs locally (lint, mypy, tests, audits, builds)
-.venv/Scripts/python -m pytest tests/unit                 # 89 tests, no services needed
-.venv/Scripts/python -m pytest tests/integration          # 34 tests; needs core (+ streaming, app for some)
-.venv/Scripts/python -m pytest tests/distributed          # 5 kill tests; needs `stack up distributed` (or Compose)
-python scripts/ci.py ui                                   # every dashboard page in headless Chrome (strict)
-python scripts/ci.py terraform                            # terraform fmt + checkov (validate/tflint run in CI)
-.venv/Scripts/python -m nexusflow.warehouse.dbt build     # dbt models and 59 data tests
-.venv/Scripts/python scripts/reliability.py               # failure scenarios
-```
-
-## Repository layout
-
-```
-nexusflow/          shared Python package
-  events/           event contract, validation, generator, publisher
-  kafka/            producer, validating consumer, DLQ, replay, topics
-  warehouse/        lakehouse → PostgreSQL load, dbt runner
-  features/         Feast definitions and store
-  ml/               training, evaluation, promotion gates, rollback (lifecycle), dataset versions
-  monitoring/       drift and performance monitoring, registry access
-  api/              FastAPI app, live feed, scoring
-  stack.py          native service manager (replaces docker compose), incl. the distributed profile
-  lineage.py        generated data lineage (docs/lineage.md)
-streaming/          Spark Structured Streaming and Gold batch jobs
-warehouse/dbt/      dbt project
-orchestration/      Prefect flows and schedules
-frontend/           React dashboard
-configs/ml/         training configs (seed, split, candidates, promotion gates)
-contracts/events/   versioned JSON Schema event contracts
-infra/hadoop-windows/  Hadoop file-system shim so Spark runs on Windows without winutils.exe
-infra/aws/          Terraform: modules, dev and prod environments, deploy/teardown scripts (not deployed)
-infra/observability/  Prometheus config, alert rules, Grafana dashboard
-deploy/compose/     distributed profile for Linux (3 Kafka brokers, Spark master + 2 workers)
-docker/             API image, Spark node image
-scripts/            env setup, end-to-end workflow, reliability scenarios
-benchmarks/         benchmark suite and measured results
-docs/               architecture, ADRs, runbook, per-area documentation
-```
-
-## Limitations (honest scope)
-
-- **One machine.** The default stack is one Kafka broker and Spark in local mode. The distributed
-  profile (3 brokers, Spark standalone with 2 workers) runs on the same machine. It proves replication
-  and failover, not cluster scaling ([distributed.md](docs/distributed.md)).
-- **AWS is designed, not deployed.** The Terraform is statically checked in CI. The application would
-  still need S3 lake paths and MSK IAM authentication to run there ([aws.md](docs/aws.md#gaps-before-a-real-deployment)).
-- **Synthetic data.** Fraud labels come from the generator's own rules, so model scores are far higher
-  than real fraud detection achieves; the first fraud model even reached PR-AUC 1.0 until the
-  generator was made more realistic ([ml.md](docs/ml.md#a-generator-flaw-found-by-the-first-training-run)).
-- **Windows specifics.** Kafka on Windows cannot delete topics or expired segments while running;
-  PostgreSQL 13 is used because those binaries were already installed (it is past end of life).
-- **Prefect instead of Airflow**, because Airflow does not run natively on Windows ([ADR 0002](docs/adr/0002-prefect-for-orchestration.md)).
-- The project started on Docker (Phases 1–3) and moved to native processes at the owner's request
-  ([ADR 0001](docs/adr/0001-native-runtime-instead-of-docker.md); history in [design-decisions.md](docs/design-decisions.md)).
-- **Benchmarks are single-machine numbers** on a laptop with about 1 GB of free RAM. Repeated runs
-  give a median and a range, but other load on the machine moves them ([benchmarks.md](docs/benchmarks.md)).
+Project history: [docs/upgrade-report.md](docs/upgrade-report.md). Troubleshooting:
+[docs/TROUBLESHOOTING.md](docs/TROUBLESHOOTING.md).

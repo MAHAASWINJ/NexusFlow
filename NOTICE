@@ -1,0 +1,9 @@
+NexusFlow
+Copyright 2026 MAHAASWINJ
+
+This product is licensed under the Apache License, Version 2.0 (see LICENSE).
+
+Third-party software is not bundled in this repository. Python and Node packages are installed from
+their registries under their own licenses (requirements/platform.lock.txt, frontend/package-lock.json).
+Apache Kafka, Prometheus and Grafana are downloaded by `python -m nexusflow.stack fetch` from their
+publishers, under their own licenses (Grafana: AGPL-3.0); they are run, not redistributed.

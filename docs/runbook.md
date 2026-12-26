@@ -8,23 +8,19 @@ Everything runs as ordinary user processes on one machine. No Docker, WSL or adm
 | Prerequisite | Tested version | Notes |
 |---|---|---|
 | Python | 3.12 | one virtual environment for every component |
-| Java | 21 (17+ works) | Kafka and Spark; found via `JAVA_HOME`, else `C:\Program Files\Java\jdk-21` |
-| PostgreSQL server binaries | 13.23 | only `initdb`, `pg_ctl`, `postgres` are used; set `PG_BIN` to their folder if needed. A machine-wide PostgreSQL service is left alone: NexusFlow runs its own cluster on port 15432 |
+| Java | 21 (17+ works) | Kafka and Spark; found via `JAVA_HOME`, `java` on PATH, or the standard JDK folders |
+| PostgreSQL server binaries | 13+ | only `initdb`, `pg_ctl`, `postgres` are used; found in the standard install folders, or set `PG_BIN`. A machine-wide PostgreSQL service is left alone: NexusFlow runs its own cluster on port 15432 |
 | Node | 20+ (24 tested) | building the dashboard |
+
+Per-OS install commands: [LOCAL_SETUP.md](LOCAL_SETUP.md). The one-command path is
+`python scripts/quickstart.py`. Step by step:
 
 ```bash
 python -m venv .venv
-.venv/Scripts/pip install -r requirements/platform.lock.txt
+.venv/Scripts/pip install -r requirements/platform.lock.txt     # Linux/macOS: .venv/bin/pip
 python scripts/init_env.py
-
-# Kafka 3.9.1 (verify against Apache's published SHA-512 before extracting)
-mkdir -p tools && cd tools
-curl -fLO https://archive.apache.org/dist/kafka/3.9.1/kafka_2.13-3.9.1.tgz
-curl -fLO https://archive.apache.org/dist/kafka/3.9.1/kafka_2.13-3.9.1.tgz.sha512
-sha512sum kafka_2.13-3.9.1.tgz        # must equal the value in the .sha512 file
-tar -xzf kafka_2.13-3.9.1.tgz && mv kafka_2.13-3.9.1 kafka && cd ..
-
-.venv/Scripts/python -m nexusflow.stack init
+python -m nexusflow.stack fetch     # Kafka 3.9.1 + Spark connector jars, verified against Apache's SHA-512 and Maven's SHA-1
+python -m nexusflow.stack init
 ```
 
 `stack init` is idempotent. It:
@@ -34,8 +30,7 @@ tar -xzf kafka_2.13-3.9.1.tgz && mv kafka_2.13-3.9.1 kafka && cd ..
    listening on 127.0.0.1:15432 only);
 3. formats Kafka's KRaft storage in `data/kafka/logs`;
 4. compiles `infra/hadoop-windows` into a jar (Windows only; see design decision D14);
-5. downloads the Spark Kafka connector jars from Maven Central into `tools/spark-jars`, checking
-   each against Maven's SHA-1.
+5. downloads the Spark Kafka connector jars if `stack fetch` has not already done so.
 
 ## 2. Daily operation
 

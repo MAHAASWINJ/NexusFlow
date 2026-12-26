@@ -118,4 +118,11 @@ def backfill(start: date, end: date) -> dict:
 if __name__ == "__main__":
     get_settings()  # fail fast on configuration problems
     name = sys.argv[1] if len(sys.argv) > 1 else "warehouse_pipeline"
-    print({"warehouse_pipeline": warehouse_pipeline, "backfill": backfill}[name]())
+    if name == "backfill":  # python -m orchestration.flows backfill 2026-12-01 2026-12-07
+        if len(sys.argv) != 4:
+            sys.exit("usage: python -m orchestration.flows backfill START_DATE END_DATE (YYYY-MM-DD)")
+        print(backfill(date.fromisoformat(sys.argv[2]), date.fromisoformat(sys.argv[3])))
+    elif name == "warehouse_pipeline":
+        print(warehouse_pipeline())
+    else:
+        sys.exit(f"unknown flow {name!r}; choose warehouse_pipeline or backfill")

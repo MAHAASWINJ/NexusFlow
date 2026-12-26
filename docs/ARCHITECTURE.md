@@ -67,7 +67,7 @@ flowchart LR
 | Event contracts (JSON Schema, compatibility gate) | `nexusflow/events/contracts.py`, `contracts/events/` | [data-engineering.md](data-engineering.md) |
 | Streaming job | `streaming/` | [data-engineering.md](data-engineering.md) |
 | Warehouse load and dbt | `nexusflow/warehouse`, `warehouse/dbt` | [warehouse-and-orchestration.md](warehouse-and-orchestration.md) |
-| Feast, training, registry | `nexusflow/features`, `nexusflow/ml`, `configs/ml` | [ml.md](ml.md) |
+| Feast, training, registry | `nexusflow/features`, `nexusflow/ml`, `configs/ml` | [ML_PIPELINE.md](ML_PIPELINE.md) |
 | API, dashboard | `nexusflow/api`, `frontend` | [api.md](api.md) |
 | Monitoring, observability | `nexusflow/monitoring`, `infra/observability` | [monitoring.md](monitoring.md), [observability.md](observability.md) |
 | Orchestration | `orchestration/` | [warehouse-and-orchestration.md](warehouse-and-orchestration.md) |
@@ -251,7 +251,7 @@ flowchart LR
 
 Training and serving use the same `fraud_frame` and `purchase_frame` functions. An integration test
 checks that online features through the API's own code path equal Feast's offline point-in-time
-features at the same moment. Results and gates are in [ml.md](ml.md).
+features at the same moment. Results and gates are in [ML_PIPELINE.md](ML_PIPELINE.md).
 
 ## 6. Security
 

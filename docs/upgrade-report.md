@@ -13,7 +13,7 @@ Every feature is classified as one of:
 
 ## 1. Architecture
 
-The [README diagram](../README.md#architecture) gives the overview. [architecture.md](architecture.md)
+The [README diagram](../README.md#architecture) gives the overview. [ARCHITECTURE.md](ARCHITECTURE.md)
 adds seven views: components, one event end to end, deployments, the data model, the ML lifecycle,
 security, and failure and recovery. Twelve ADRs in [adr/](adr/README.md) record the decisions, and
 [lineage.md](lineage.md) is the generated table-level lineage (66 nodes, 99 edges).
@@ -73,7 +73,7 @@ The main new files:
 | Dashboard | `frontend/src/components/drilldown.tsx`, `frontend/scripts/ui-smoke.mjs`, changes to four pages and the chart components |
 | AWS | `infra/aws/modules/*` (8), `infra/aws/envs/{dev,prod}`, `infra/aws/scripts/{deploy,teardown}.sh` |
 | Benchmarks | `benchmarks/latency.py`, `benchmarks/compare.py`, `benchmarks/results/*.json` |
-| Docs | `architecture.md`, `adr/` (13), `aws.md`, `distributed.md`, `upgrade-report.md` |
+| Docs | `ARCHITECTURE.md`, `adr/` (13), `aws.md`, `distributed.md`, `upgrade-report.md` |
 
 ## 5. Test results (2026-12-26)
 

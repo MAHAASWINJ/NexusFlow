@@ -1,7 +1,7 @@
 """From a fresh clone to a running platform with trained models, locally. No cloud account, no Docker.
 
     python scripts/quickstart.py                 # everything; about 15-25 minutes on a laptop
-    python scripts/quickstart.py --days 7        # less history (faster; models need at least about 7 days)
+    python scripts/quickstart.py --days 12       # the minimum (purchase labels need 7 later days)
     python scripts/quickstart.py --verify        # then run the 11-step end-to-end check (scripts/e2e.py)
 
 Prerequisites (docs/LOCAL_SETUP.md): Python 3.12 with the project's dependencies installed, Java 17+,
@@ -24,6 +24,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 PY = sys.executable
+MIN_DAYS = 12
 
 
 def run(*cmd: str, cwd: Path = ROOT, env: dict[str, str] | None = None) -> None:
@@ -125,11 +126,14 @@ def admin_user() -> None:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--days", type=int, default=14, help="days of simulated history to backfill (default 14)")
+    ap.add_argument("--days", type=int, default=14, help=f"days of simulated history (default 14, minimum {MIN_DAYS})")
     ap.add_argument("--seed", type=int, default=7)
     ap.add_argument("--skip-dashboard-build", action="store_true")
     ap.add_argument("--verify", action="store_true", help="run scripts/e2e.py afterwards")
     args = ap.parse_args()
+    if args.days < MIN_DAYS:
+        ap.error(f"--days must be at least {MIN_DAYS}: a snapshot is labelled once 7 later days exist, "
+                 "and the purchase model needs 5 labelled snapshot days")  # fmt: skip
 
     prerequisites()
     if not (ROOT / ".env").exists():
