@@ -44,7 +44,7 @@ log = logging.getLogger("nexusflow.streaming")
 INGEST_TOPICS = "ecommerce.activity,ecommerce.transactions"
 LABEL_TOPIC = "ecommerce.labels"
 DLQ_TOPIC = "ecommerce.dlq"
-TRIGGER = os.environ.get("STREAM_TRIGGER", "30 seconds")
+TRIGGER = get_settings().stream_trigger
 ARRIVAL_DEDUP_WINDOW = "15 minutes"
 EVENT_WATERMARK = "10 minutes"
 LATE_THRESHOLD_SECONDS = 600  # matches EVENT_WATERMARK: later arrivals miss their Gold window
@@ -56,7 +56,7 @@ def kafka_source(spark: SparkSession, topics: str) -> DataFrame:
         .option("kafka.bootstrap.servers", get_settings().kafka_bootstrap)
         .option("subscribe", topics)
         .option("startingOffsets", "earliest")
-        .option("maxOffsetsPerTrigger", os.environ.get("MAX_OFFSETS_PER_TRIGGER", "20000"))
+        .option("maxOffsetsPerTrigger", str(get_settings().max_offsets_per_trigger))
         # Records removed by retention before they were read are reported, not silently skipped.
         .option("failOnDataLoss", os.environ.get("FAIL_ON_DATA_LOSS", "true"))
         .load()
@@ -71,10 +71,17 @@ def kafka_source(spark: SparkSession, topics: str) -> DataFrame:
     )
 
 
+def validation_partitions(spark: SparkSession) -> int:
+    return get_settings().validation_partitions or spark.sparkContext.defaultParallelism
+
+
 def parsed(spark: SparkSession) -> DataFrame:
+    # Without the coalesce every Kafka partition (12 here) becomes its own Python task; measured on this machine
+    # that took 47 s per 20,400 records even for a pass-through function, against 10.6 s in one partition.
     return (
         kafka_source(spark, INGEST_TOPICS)
         .select("value", "topic", "partition", "offset", "kafka_ts")
+        .coalesce(validation_partitions(spark))
         .mapInPandas(parse_and_validate, PARSED_DDL)
     )
 

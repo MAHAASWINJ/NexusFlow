@@ -10,7 +10,8 @@ the production-grade upgrade; every later step updates the status columns below.
 | U1 Correctness + security | **Implemented and verified** | 7 unit + 8 integration security tests; regression suite green; `docs/security.md` |
 | U2 CI/CD | **Implemented and verified** | 7 jobs green on GitHub Actions (run 51946560692); unit coverage 30 %, with integration 49 % |
 | U3 Observability | **Implemented and verified** | `/metrics` from real sources; Prometheus (14 rules, 6 promtool tests) and Grafana (30 panels); 5 alerts fired on induced failures; `docs/observability.md` |
-| U4–U10 | Planned | — |
+| U4 Data engineering | **Implemented and verified** | Contracts + compatibility gate (CI job *Event contracts*, 14 tests); lineage graph checked in CI (6 tests); latency probe p50 96 s → 36.5 s after the validation-partitioning fix (profiled: per-task Python worker start-up, not validation); streaming hard-kill recovery test re-run on the changed plan; `docs/data-engineering.md` |
+| U5–U10 | Planned | — |
 
 ## 1. What exists today (inventory)
 
@@ -78,7 +79,8 @@ the production-grade upgrade; every later step updates the status columns below.
 8. **Schema evolution is implicit**: v2 handling lives in `validation.py`; there is no contract file, no
    compatibility check that would fail a breaking change before deployment.
 9. **Quarantine query is the streaming bottleneck** (about 130 s per 20k-record micro-batch vs 30 s for
-   Silver) and lags during backfills.
+   Silver) and lags during backfills. *Resolved in U4: the cause was one Python worker start-up per Kafka
+   partition in both queries; see data-engineering.md, "Validation partitioning".*
 
 ### Low
 

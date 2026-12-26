@@ -95,6 +95,7 @@ def contracts() -> None:
 
 def dbt() -> None:
     run([PY, "-m", "nexusflow.warehouse.dbt", "parse"])
+    run([PY, "-m", "nexusflow.lineage", "--check"])
 
 
 def observability() -> None:

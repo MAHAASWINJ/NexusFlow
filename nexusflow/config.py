@@ -37,6 +37,14 @@ class Settings(BaseSettings):
     kafka_bootstrap: str = Field(default="127.0.0.1:19092", validation_alias="KAFKA_BOOTSTRAP_SERVERS")
     kafka_topic_partitions: int = Field(default=6, ge=1, le=64)
 
+    # Spark streaming (streaming/jobs/stream_events.py)
+    stream_trigger: str = "30 seconds"
+    max_offsets_per_trigger: int = Field(default=20_000, ge=1)
+    # Partitions the Kafka input is coalesced to before Python validation. Each partition is one Python task,
+    # and on Windows every task starts a new Python worker (about 3 s), so more partitions than cores only
+    # adds start-up cost. 0 means Spark's default parallelism (the number of cores Spark was given).
+    validation_partitions: int = Field(default=0, ge=0, le=1024)
+
     # API security
     jwt_secret: SecretStr
     jwt_ttl_minutes: int = Field(default=30, ge=1, le=24 * 60)

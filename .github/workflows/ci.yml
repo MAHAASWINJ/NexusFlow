@@ -102,7 +102,7 @@ jobs:
       - run: npm audit --omit=dev --audit-level=high
 
   dbt:
-    name: dbt parse
+    name: dbt parse and data lineage
     runs-on: ubuntu-latest
     env:
       NEXUSFLOW_PG_PASSWORD: unused-for-parse
@@ -113,6 +113,8 @@ jobs:
         with: {python-version: "${{ env.PYTHON_VERSION }}"}
       - run: pip install "dbt-core==1.11.17" "dbt-postgres==1.9.1"
       - run: dbt parse --project-dir warehouse/dbt --profiles-dir warehouse/dbt
+      - name: Lineage graph is consistent and docs/lineage.md is current
+        run: python -m nexusflow.lineage --check
 
   observability:
     name: Prometheus rules and Grafana dashboard

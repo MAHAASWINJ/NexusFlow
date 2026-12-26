@@ -1,0 +1,114 @@
+[
+  {
+    "ran_at": "2026-12-26T13:04:18.315102+00:00",
+    "rate_per_second": 20.0,
+    "seconds": 120,
+    "stream_trigger": "30 seconds",
+    "sent": 2400,
+    "visible_in_silver": 2400,
+    "missing": 0,
+    "poll_resolution_s": 1.0,
+    "end_to_end_s": {
+      "p50": 95.876,
+      "p95": 149.09,
+      "p99": 153.89,
+      "max": 155.041,
+      "mean": 101.306
+    },
+    "spark_batches_during_run": {
+      "bronze": {
+        "batches": 4,
+        "mean_duration_s": 43.3,
+        "max_duration_s": 52.5,
+        "mean_input_rows": 600
+      },
+      "gold_customer_5min": {
+        "batches": 3,
+        "mean_duration_s": 46.7,
+        "max_duration_s": 88.5,
+        "mean_input_rows": 402
+      },
+      "gold_metrics_1min": {
+        "batches": 3,
+        "mean_duration_s": 47.2,
+        "max_duration_s": 90.9,
+        "mean_input_rows": 402
+      },
+      "gold_product_5min": {
+        "batches": 3,
+        "mean_duration_s": 46.8,
+        "max_duration_s": 87.8,
+        "mean_input_rows": 402
+      },
+      "quarantine": {
+        "batches": 2,
+        "mean_duration_s": 70.6,
+        "max_duration_s": 88.5,
+        "mean_input_rows": 1082
+      },
+      "silver": {
+        "batches": 3,
+        "mean_duration_s": 75.7,
+        "max_duration_s": 96.9,
+        "mean_input_rows": 800
+      }
+    },
+    "validation_partitions": "none: one Python task per Kafka partition (12), before the coalesce change"
+  },
+  {
+    "ran_at": "2026-12-26T13:39:25.405097+00:00",
+    "rate_per_second": 20.0,
+    "seconds": 120,
+    "stream_trigger": "30 seconds",
+    "validation_partitions": "default parallelism",
+    "sent": 2400,
+    "visible_in_silver": 2400,
+    "missing": 0,
+    "poll_resolution_s": 1.0,
+    "end_to_end_s": {
+      "p50": 36.502,
+      "p95": 50.803,
+      "p99": 53.213,
+      "max": 54.355,
+      "mean": 36.119
+    },
+    "spark_batches_during_run": {
+      "bronze": {
+        "batches": 5,
+        "mean_duration_s": 7.5,
+        "max_duration_s": 13.8,
+        "mean_input_rows": 480
+      },
+      "gold_customer_5min": {
+        "batches": 4,
+        "mean_duration_s": 22.6,
+        "max_duration_s": 26.9,
+        "mean_input_rows": 504
+      },
+      "gold_metrics_1min": {
+        "batches": 4,
+        "mean_duration_s": 23.8,
+        "max_duration_s": 28.2,
+        "mean_input_rows": 504
+      },
+      "gold_product_5min": {
+        "batches": 4,
+        "mean_duration_s": 22.5,
+        "max_duration_s": 24.6,
+        "mean_input_rows": 504
+      },
+      "quarantine": {
+        "batches": 5,
+        "mean_duration_s": 23.2,
+        "max_duration_s": 28.2,
+        "mean_input_rows": 480
+      },
+      "silver": {
+        "batches": 5,
+        "mean_duration_s": 20.8,
+        "max_duration_s": 23.5,
+        "mean_input_rows": 480
+      }
+    }
+  }
+]
