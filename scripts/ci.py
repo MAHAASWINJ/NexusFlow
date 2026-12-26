@@ -113,6 +113,30 @@ def integration() -> None:
     run([PY, "-m", "pytest", "tests/integration", "-m", "integration", "-q", "-ra", "-p", "no:cacheprovider"])
 
 
+def ui() -> None:
+    """Dashboard smoke test against the running stack (API and Vite dev server); strict, since data exists locally."""
+    sys.path.insert(0, str(ROOT))
+    from nexusflow.api.security import issue_token
+
+    node = shutil.which("node") or "node"
+    out = ROOT / "data" / "tmp" / "ui-smoke"
+    run(
+        [node, "scripts/ui-smoke.mjs", "--base", os.environ.get("UI_BASE", "http://127.0.0.1:15173"), "--strict",
+         "--out", str(out)],
+        cwd=ROOT / "frontend",
+        env={"UI_SMOKE_TOKEN": issue_token("ui-smoke", "admin", 15)},
+    )  # fmt: skip
+
+
+def terraform() -> None:
+    tf = shutil.which("terraform") or str(ROOT / "tools" / "terraform" / ("terraform.exe" if WIN else "terraform"))
+    run([tf, "-chdir=infra/aws", "fmt", "-check", "-recursive"])
+    venv_py = ROOT / ".venv-checkov" / ("Scripts/python.exe" if WIN else "bin/python")  # checkov in its own venv
+    run([str(venv_py), "-m", "checkov.main", "-d", "infra/aws", "--config-file", "infra/aws/.checkov.yml"])
+    # terraform validate and tflint need provider plugins; on a machine whose antivirus intercepts local TLS
+    # (docs/aws.md) they fail in the plugin handshake, so they are left to CI.
+
+
 JOBS = {
     "lint": lint,
     "typecheck": typecheck,
@@ -123,6 +147,8 @@ JOBS = {
     "dbt": dbt,
     "observability": observability,
     "integration": integration,
+    "ui": ui,
+    "terraform": terraform,
 }
 DEFAULT = ["lint", "typecheck", "unit", "audit", "frontend", "contracts", "dbt", "observability"]
 

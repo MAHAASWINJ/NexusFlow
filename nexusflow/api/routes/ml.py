@@ -104,6 +104,19 @@ def _registry_alert(title: str) -> None:
     )
 
 
+@router.get("/models/{name}/compare", dependencies=[Depends(require("read"))])
+def compare(
+    name: str, a: str = Query(..., pattern=r"^\d{1,6}$"), b: str = Query(..., pattern=r"^\d{1,6}$")
+) -> dict[str, Any]:
+    """Two registered versions side by side: metrics, settings, dataset version and reliability curve."""
+    from nexusflow.monitoring.registry import version_details
+
+    try:
+        return {"model": name, "versions": [version_details(name, v) for v in (a, b)]}
+    except MlflowException as exc:
+        raise HTTPException(404, f"{name} v{a} or v{b} not found") from exc
+
+
 @router.get("/models/{name}/history", dependencies=[Depends(require("read"))])
 def champion_history(name: str) -> dict[str, Any]:
     from nexusflow.ml.lifecycle import champion, history

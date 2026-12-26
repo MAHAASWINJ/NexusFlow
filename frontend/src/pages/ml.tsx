@@ -3,8 +3,8 @@ import { Play, Undo2 } from "lucide-react";
 import { api, ApiError, useApi } from "../lib/api";
 import { can, useAuth } from "../lib/auth";
 import { fmt } from "../lib/format";
-import { BarSeriesChart } from "../components/charts";
-import { Async, Card, DataTable, ErrorState, FRAUD_RED, PageHeader, SERIES, StatusBadge, Updated } from "../components/ui";
+import { BarSeriesChart, LineSeriesChart } from "../components/charts";
+import { Async, Card, DataTable, ErrorState, FRAUD_RED, PageHeader, Select, SERIES, StatusBadge, Updated } from "../components/ui";
 
 type Row = Record<string, unknown>;
 
@@ -13,6 +13,81 @@ interface ModelVersion {
   metrics: Record<string, number>; threshold: number; promotion: { promoted?: boolean; reason?: string };
 }
 interface RegisteredModel { name: string; aliases: Record<string, string>; versions: ModelVersion[] }
+
+interface VersionDetails {
+  version: string; model_type: string | null; threshold: number; metrics: Record<string, number>;
+  training: Record<string, string>; promotion: { promoted?: boolean; reason?: string };
+  calibration: { bin: string; n: number; mean_score: number; positive_rate: number }[] | null;
+}
+
+// Lower is better for these; everything else compared here is higher-is-better.
+const LOWER_BETTER = new Set(["test_brier", "test_ece", "val_brier", "val_ece"]);
+const COMPARED = ["test_pr_auc", "test_roc_auc", "test_precision", "test_recall", "test_f1", "test_brier", "test_ece",
+  "val_pr_auc", "test_precision_at_top10pct"];
+
+/** Two versions of one registered model side by side, with their reliability curves. */
+function CompareVersions({ model }: { model: RegisteredModel }) {
+  const ids = model.versions.map((v) => String(v.version));
+  const champion = String(model.aliases.champion ?? ids[0]);
+  const [a, setA] = useState(champion);
+  const [b, setB] = useState(ids.find((v) => v !== champion) ?? champion);
+  const cmp = useApi<{ versions: VersionDetails[] }>(
+    ids.length > 1 ? `/api/v1/models/${encodeURIComponent(model.name)}/compare?a=${a}&b=${b}` : null);
+  if (ids.length < 2) return null;
+  const options = ids.map((v) => ({ value: v, label: `v${v}${v === champion ? " (champion)" : ""}` }));
+  return (
+    <Card title={`Compare ${model.name} versions`} subtitle="Metrics are each version's own test window; the promotion gate re-scores the champion on the challenger's window"
+      action={<div className="flex gap-3"><Select label="A" value={a} onChange={setA} options={options} /><Select label="B" value={b} onChange={setB} options={options} /></div>}>
+      <Async state={cmp}>
+        {(d) => {
+          const [va, vb] = d.versions;
+          const rows: Row[] = [
+            { metric: "model", a: va.model_type ?? "—", b: vb.model_type ?? "—" },
+            { metric: "decision threshold", a: fmt.num(va.threshold, 3), b: fmt.num(vb.threshold, 3) },
+            ...COMPARED.filter((k) => k in va.metrics || k in vb.metrics).map((k) => {
+              const x = va.metrics[k], y = vb.metrics[k];
+              const better = x === undefined || y === undefined || x === y ? null : (LOWER_BETTER.has(k) ? x < y : x > y) ? "A" : "B";
+              return { metric: k.replace("test_", "test ").replace("val_", "validation ").replaceAll("_", " "),
+                a: fmt.num(x, 4), b: fmt.num(y, 4), better };
+            }),
+            ...["dataset_sha256", "config_sha256", "train_rows", "test_rows", "test_starts_at", "split_date"]
+              .filter((k) => va.training[k] || vb.training[k])
+              .map((k) => ({ metric: k.replaceAll("_", " "), a: va.training[k] ?? "not recorded", b: vb.training[k] ?? "not recorded" })),
+          ];
+          const curve = (va.calibration ?? vb.calibration ?? []).map((c, i) => ({
+            bin: c.bin,
+            ideal: (i + 0.5) / 10,
+            a: va.calibration?.[i]?.positive_rate,
+            b: vb.calibration?.[i]?.positive_rate,
+          }));
+          return (
+            <div className="grid gap-4 lg:grid-cols-2">
+              <DataTable rows={rows} columns={[
+                { key: "metric", label: "" },
+                { key: "a", label: `v${va.version}`, align: "right" },
+                { key: "b", label: `v${vb.version}`, align: "right" },
+                { key: "better", label: "Better", render: (r) => r.better ? <StatusBadge status="ok" label={String(r.better)} /> : null },
+              ]} />
+              {curve.length ? (
+                <div>
+                  <div className="mb-1 text-xs text-text-muted">Reliability: observed positive rate per score bin (test window). On the grey diagonal, scores are calibrated.</div>
+                  <LineSeriesChart data={curve} x="bin" label="Reliability curves" yFormat={(v) => fmt.pct(v, 0)}
+                    series={[
+                      { key: "ideal", label: "perfectly calibrated", color: "#6b756f", format: (v) => fmt.pct(v, 0) },
+                      ...(va.calibration ? [{ key: "a", label: `v${va.version}`, color: SERIES[0], format: (v: number) => fmt.pct(v, 1) }] : []),
+                      ...(vb.calibration ? [{ key: "b", label: `v${vb.version}`, color: SERIES[1], format: (v: number) => fmt.pct(v, 1) }] : []),
+                    ]} />
+                  {(!va.calibration || !vb.calibration) && <div className="text-xs text-text-faint">
+                    v{!va.calibration ? va.version : vb.version} was trained before reliability curves were recorded.</div>}
+                </div>
+              ) : <div className="py-6 text-sm text-text-muted">Neither version recorded a reliability curve (trained before calibration was logged).</div>}
+            </div>
+          );
+        }}
+      </Async>
+    </Card>
+  );
+}
 
 export function Models() {
   const m = useApi<RegisteredModel[]>("/api/v1/models", 30000);
@@ -78,6 +153,7 @@ export function Models() {
                 ]} />
               </Card>
             ))}
+            {d.map((rm) => <CompareVersions key={`cmp-${rm.name}`} model={rm} />)}
           </div>
         )}
       </Async>

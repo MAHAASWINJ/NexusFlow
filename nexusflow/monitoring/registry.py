@@ -104,6 +104,35 @@ def feature_table_sample(name: str, limit: int = 3000) -> tuple[pd.DataFrame, np
     return X, scores
 
 
+def version_details(name: str, version: str) -> dict[str, Any]:
+    """One model version for comparison: its run's metrics and parameters, the training run's dataset
+    version and config, and the reliability curve (older versions may predate some of these)."""
+    client = _client()
+    mv = client.get_model_version(name, version)
+    run = client.get_run(mv.run_id)
+    parent_id = run.data.tags.get("mlflow.parentRunId")
+    parent = client.get_run(parent_id) if parent_id else run
+    try:
+        path = mlflow.artifacts.download_artifacts(run_id=mv.run_id, artifact_path="calibration.json")
+        with open(path, encoding="utf-8") as f:
+            curve = json.load(f)["curve"]
+    except (OSError, KeyError, mlflow.exceptions.MlflowException):
+        curve = None
+    keep = ("dataset_sha256", "dataset_rows", "config_sha256", "seed", "train_rows", "test_rows",
+            "test_starts_at", "split_date", "train_from", "test_from", "test_to")  # fmt: skip
+    return {
+        "version": str(mv.version),
+        "created_at": mv.creation_timestamp,
+        "aliases": list(mv.aliases or []),
+        "model_type": run.data.params.get("model_type"),
+        "threshold": float(run.data.tags.get("decision_threshold", 0.5)),
+        "metrics": {k: round(v, 4) for k, v in sorted(run.data.metrics.items())},
+        "training": {k: parent.data.params[k] for k in keep if k in parent.data.params},
+        "promotion": json.loads(mv.tags.get("promotion", "{}")) if mv.tags else {},
+        "calibration": curve,
+    }
+
+
 def list_models() -> list[dict]:
     client = _client()
     out = []

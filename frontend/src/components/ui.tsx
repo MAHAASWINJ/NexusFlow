@@ -199,6 +199,37 @@ export function Select<T extends string | number>({ value, onChange, options, la
   );
 }
 
+/** "Last N days" presets plus an explicit from/to range (UTC dates). */
+export interface DateRange { days: number; start?: string; end?: string }
+
+export function rangeQuery(r: DateRange): string {
+  if (!r.start && !r.end) return `days=${r.days}`;
+  return [r.start && `start=${r.start}`, r.end && `end=${r.end}`].filter(Boolean).join("&");
+}
+
+export function DateRangePicker({ value, onChange, presets = [7, 14, 30, 90] }: {
+  value: DateRange; onChange: (r: DateRange) => void; presets?: number[];
+}) {
+  const custom = Boolean(value.start || value.end);
+  const input = "rounded-md border border-ink-line bg-ink-2 px-2 py-1 text-sm text-text [color-scheme:dark]";
+  return (
+    <div className="flex flex-wrap items-center gap-2 text-xs text-text-muted" role="group" aria-label="Date range">
+      {presets.map((d) => (
+        <button key={d} type="button" onClick={() => onChange({ days: d })} aria-pressed={!custom && value.days === d}
+          className={`rounded-md border px-2 py-1 ${!custom && value.days === d
+            ? "border-brand/60 bg-brand-soft text-brand" : "border-ink-line text-text-muted hover:text-text"}`}>
+          {d} d
+        </button>
+      ))}
+      <input type="date" aria-label="From" className={input} value={value.start ?? ""}
+        onChange={(e) => onChange({ ...value, start: e.target.value || undefined })} />
+      <span>to</span>
+      <input type="date" aria-label="To" className={input} value={value.end ?? ""}
+        onChange={(e) => onChange({ ...value, end: e.target.value || undefined })} />
+    </div>
+  );
+}
+
 export function Updated({ at, loading }: { at?: number; loading?: boolean }) {
   return <span className="text-xs text-text-faint">{loading ? "refreshing…" : `updated ${fmt.ago(at)}`}</span>;
 }

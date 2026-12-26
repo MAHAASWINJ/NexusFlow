@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import httpx
@@ -124,7 +125,9 @@ def streaming(minutes: int = Query(60, ge=1, le=1440)) -> dict[str, Any]:
     )
     series = db.rows(
         "SELECT query_name, date_trunc('minute', batch_timestamp) AS minute, sum(num_input_rows) AS rows, "
-        "round(avg(batch_duration_ms)) AS avg_batch_ms, sum(rows_dropped_by_watermark) AS dropped_late "
+        "round(avg(batch_duration_ms)) AS avg_batch_ms, max(batch_duration_ms) AS max_batch_ms, "
+        "round(avg(processed_rows_per_second)::numeric, 1) AS rows_per_second, "
+        "sum(rows_dropped_by_watermark) AS dropped_late "
         "FROM monitoring.stream_progress WHERE batch_timestamp > now() - make_interval(mins => %s) "
         "GROUP BY 1, 2 ORDER BY 2",
         (minutes,),
@@ -163,6 +166,121 @@ def kafka() -> dict[str, Any]:
     finally:
         c.close()
     return {"topics": topics}
+
+
+def _prometheus_range(query: str, minutes: int, step_s: int) -> list[dict[str, Any]]:
+    import time
+
+    s = get_settings()
+    end = time.time()
+    resp = httpx.get(
+        f"{s.prometheus_url}/api/v1/query_range",
+        params={"query": query, "start": end - minutes * 60, "end": end, "step": step_s},
+        timeout=10,
+    )
+    resp.raise_for_status()
+    return resp.json()["data"]["result"]
+
+
+@router.get("/kafka/history")
+def kafka_history(minutes: int = Query(60, ge=5, le=7 * 24 * 60)) -> dict[str, Any]:
+    """Kafka write throughput per topic and Spark's lag behind it, from Prometheus (measured, not estimated)."""
+    step = max(15, minutes * 60 // 240)  # at most ~240 points per series
+    try:
+        throughput = _prometheus_range("sum by (topic) (rate(nexusflow_kafka_topic_end_offset[5m]))", minutes, step)
+        lag = _prometheus_range("max by (query) (nexusflow_spark_kafka_lag_records)", minutes, step)
+    except (httpx.HTTPError, KeyError) as exc:
+        raise HTTPException(
+            503, f"Prometheus unavailable ({type(exc).__name__}); start the observability group"
+        ) from exc
+
+    def pivot(result: list[dict], label: str) -> list[dict[str, Any]]:
+        points: dict[float, dict[str, Any]] = {}
+        for series in result:
+            name = series["metric"].get(label, "total")
+            for ts, value in series["values"]:
+                points.setdefault(ts, {"t": ts})[name] = round(float(value), 2)
+        return [points[k] for k in sorted(points)]
+
+    return {
+        "step_s": step,
+        "throughput": pivot(throughput, "topic"),
+        "lag": pivot(lag, "query"),
+        "topics": sorted({r["metric"].get("topic", "total") for r in throughput}),
+        "queries": sorted({r["metric"].get("query", "total") for r in lag}),
+        "source": "Prometheus: rate of topic end offsets over 5 min; Spark records behind the topic end",
+    }
+
+
+def _as_datetime(value: Any) -> datetime:
+    if isinstance(value, datetime):
+        return value if value.tzinfo else value.replace(tzinfo=UTC)
+    parsed = datetime.fromisoformat(str(value))  # Python 3.11+ accepts a trailing Z
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+
+
+@router.get("/timeline")
+def timeline(hours: int = Query(24, ge=1, le=24 * 30)) -> dict[str, Any]:
+    """Failures and recoveries in one list: alerts, failed and recovered flow runs, Spark restarts."""
+    events: list[dict[str, Any]] = []
+    if db.table_exists("monitoring.alerts"):
+        for a in db.rows(
+            "SELECT id, source, severity, title, created_at, acknowledged_at FROM monitoring.alerts "
+            "WHERE created_at > now() - make_interval(hours => %s) ORDER BY created_at DESC LIMIT 300",
+            (hours,),
+        ):
+            events.append(
+                {
+                    "at": a["created_at"], "kind": "alert", "severity": a["severity"], "component": a["source"],
+                    "title": a["title"], "resolved_at": a["acknowledged_at"],
+                }
+            )  # fmt: skip
+    if db.table_exists("monitoring.stream_progress"):
+        # A new run id is a query (re)start: after a crash, a stack restart or a deployment.
+        for r in db.rows(
+            "WITH b AS (SELECT query_name, run_id, batch_timestamp, "
+            "lag(batch_timestamp) OVER w AS prev_ts, lag(run_id) OVER w AS prev_run "
+            "FROM monitoring.stream_progress WHERE batch_timestamp > now() - make_interval(hours => %s) "
+            "WINDOW w AS (PARTITION BY query_name ORDER BY batch_timestamp)) "
+            "SELECT date_trunc('minute', batch_timestamp) AS restarted_at, min(prev_ts) AS last_batch_before, "
+            "array_agg(DISTINCT query_name ORDER BY query_name) AS queries FROM b "
+            "WHERE prev_run IS NOT NULL AND run_id <> prev_run GROUP BY 1 ORDER BY 1 DESC",
+            (hours,),
+        ):
+            gap = (r["restarted_at"] - r["last_batch_before"]).total_seconds() if r["last_batch_before"] else None
+            events.append(
+                {
+                    "at": r["restarted_at"], "kind": "recovery", "severity": "info", "component": "spark-streaming",
+                    "title": f"Spark queries restarted from checkpoints: {', '.join(r['queries'])}",
+                    "detail": None if gap is None else f"first batch {gap / 60:.1f} min after the previous one",
+                    "down_since": r["last_batch_before"],
+                }
+            )  # fmt: skip
+    runs = flows(limit=200)
+    last_failed: dict[str, dict] = {}
+    for run in sorted((r for r in runs if r["start_time"]), key=lambda r: r["start_time"]):
+        if run["state"] in ("FAILED", "CRASHED", "TIMEDOUT"):
+            last_failed[run["flow"]] = run
+            events.append(
+                {
+                    "at": run["end_time"] or run["start_time"], "kind": "failure", "severity": "critical",
+                    "component": f"flow:{run['flow']}", "title": f"{run['flow']} run {run['name']} {run['state_name']}",
+                }
+            )  # fmt: skip
+        elif run["state"] == "COMPLETED" and run["flow"] in last_failed:
+            failed = last_failed.pop(run["flow"])
+            events.append(
+                {
+                    "at": run["end_time"], "kind": "recovery", "severity": "info", "component": f"flow:{run['flow']}",
+                    "title": f"{run['flow']} succeeded again after {failed['name']} {failed['state_name'].lower()}",
+                }
+            )  # fmt: skip
+    for e in events:  # PostgreSQL gives datetimes, Prefect ISO strings: one type, so they sort together
+        e["at"] = _as_datetime(e["at"])
+    since = datetime.now(UTC) - timedelta(hours=hours)
+    events = sorted((e for e in events if e["at"] >= since), key=lambda e: e["at"], reverse=True)
+    counts = {k: sum(e["kind"] == k for e in events) for k in ("alert", "failure", "recovery")}
+    return {"hours": hours, "counts": counts, "events": events}
 
 
 @router.get("/flows")

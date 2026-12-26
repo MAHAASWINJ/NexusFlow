@@ -191,6 +191,29 @@ jobs:
       - name: Integration tests
         # Spark-dependent tests (hard-kill recovery, Bronze replay) skip here: they need the streaming job.
         run: pytest tests/integration -m integration -q -ra --cov --cov-report=term
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "${{ env.NODE_VERSION }}"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - name: Build the dashboard
+        working-directory: frontend
+        run: npm ci --no-fund && npm run build
+      - name: Dashboard smoke test (every page in headless Chrome against the API)
+        # The warehouse is empty here, so pages show their empty and error states; the test fails on uncaught
+        # exceptions, missing headings and pages stuck loading. Locally, with data, it runs with --strict.
+        run: |
+          uvicorn nexusflow.api.main:app --host 127.0.0.1 --port 18000 > api.log 2>&1 &
+          for i in $(seq 1 30); do curl -sf http://127.0.0.1:18000/health > /dev/null && break; sleep 1; done
+          export UI_SMOKE_TOKEN=$(python -c "from nexusflow.api.security import issue_token; print(issue_token('ui-smoke', 'admin', 15))")
+          node frontend/scripts/ui-smoke.mjs --base http://127.0.0.1:18000 --out ui-smoke
+      - name: Dashboard screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: dashboard-screenshots
+          path: ui-smoke/
+          retention-days: 7
 
   distributed:
     name: Distributed profile (3 Kafka brokers, Spark master + 2 workers; kill tests)

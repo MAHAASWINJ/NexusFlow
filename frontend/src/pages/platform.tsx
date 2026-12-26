@@ -5,7 +5,8 @@ import { can, useAuth } from "../lib/auth";
 import { useLive } from "../lib/live";
 import { fmt } from "../lib/format";
 import { BarSeriesChart, LineSeriesChart } from "../components/charts";
-import { Async, Card, DataTable, Disconnected, ErrorState, Loading, PageHeader, Stat, StatusBadge, Updated } from "../components/ui";
+import { Async, Card, DataTable, Disconnected, ErrorState, Loading, PageHeader, Select, Stat, StatusBadge, Updated,
+  type Status } from "../components/ui";
 
 type Row = Record<string, unknown>;
 
@@ -56,22 +57,40 @@ export function LiveStream() {
   );
 }
 
+const WINDOWS = [
+  { value: 30, label: "Last 30 min" }, { value: 60, label: "Last hour" }, { value: 360, label: "Last 6 h" },
+  { value: 1440, label: "Last 24 h" }, { value: 10080, label: "Last 7 days" },
+];
+const QUERIES = ["bronze", "silver", "quarantine"];
+
+/** Rows of {minute, query_name, <field>} to one row per minute with a column per query. */
+function byQuery(rows: Row[], field: string): Row[] {
+  const byMinute = new Map<string, Row>();
+  for (const r of rows) {
+    const k = String(r.minute);
+    byMinute.set(k, { ...(byMinute.get(k) ?? { minute: k }), [String(r.query_name)]: r[field] });
+  }
+  return [...byMinute.values()];
+}
+
+interface KafkaHistory { throughput: Row[]; lag: Row[]; topics: string[]; queries: string[]; source: string; step_s: number }
+interface Timeline { counts: Record<string, number>; events: Row[] }
+
 export function Pipeline() {
+  const [minutes, setMinutes] = useState(60);
   const services = useApi<Row[]>("/api/v1/system/services", 10000);
-  const streaming = useApi<{ queries: Row[]; series: Row[]; time_basis: string }>("/api/v1/monitoring/streaming?minutes=60", 15000);
+  const streaming = useApi<{ queries: Row[]; series: Row[]; time_basis: string }>(`/api/v1/monitoring/streaming?minutes=${minutes}`, 15000);
   const kafka = useApi<{ topics: Row[] }>("/api/v1/monitoring/kafka", 15000);
+  const history = useApi<KafkaHistory>(`/api/v1/monitoring/kafka/history?minutes=${Math.max(minutes, 5)}`, 30000);
+  const timeline = useApi<Timeline>(`/api/v1/monitoring/timeline?hours=${Math.max(1, Math.ceil(minutes / 60))}`, 60000);
   const flows = useApi<Row[]>("/api/v1/monitoring/flows?limit=15", 20000);
-  const series = (() => {
-    const byMinute = new Map<string, Row>();
-    for (const r of streaming.data?.series ?? []) {
-      const k = String(r.minute);
-      byMinute.set(k, { ...(byMinute.get(k) ?? { minute: k }), [String(r.query_name)]: r.rows });
-    }
-    return [...byMinute.values()];
-  })();
+  const rows = byQuery(streaming.data?.series ?? [], "rows");
+  const batchMs = byQuery(streaming.data?.series ?? [], "avg_batch_ms");
+  const epoch = (data: Row[]) => data.map((r) => ({ ...r, t: new Date(Number(r.t) * 1000).toISOString() }));
   return (
     <>
-      <PageHeader title="Pipeline health" subtitle="Services, Spark streaming queries, Kafka topics and Prefect flow runs.">
+      <PageHeader title="Pipeline health" subtitle="Services, Kafka throughput and Spark's lag, streaming batch performance, Prefect runs, and the failure/recovery timeline.">
+        <Select label="Window" value={minutes} onChange={setMinutes} options={WINDOWS} />
         <Updated at={streaming.updatedAt} loading={streaming.loading} />
       </PageHeader>
       <div className="grid gap-4 lg:grid-cols-2">
@@ -79,7 +98,9 @@ export function Pipeline() {
           <Async state={services}>
             {(d) => <DataTable rows={d} columns={[
               { key: "service", label: "Service" },
-              { key: "running", label: "State", render: (r) => <StatusBadge status={r.running ? "running" : "stopped"} label={r.running ? "running" : "stopped"} /> },
+              { key: "running", label: "State", render: (r) => r.running ? <StatusBadge status="running" label="running" />
+                : r.optional ? <span className="text-xs text-text-faint">not started (distributed profile)</span>
+                : <StatusBadge status="stopped" label="stopped" /> },
               { key: "port", label: "Port", render: (r) => (r.port ? `127.0.0.1:${r.port}` : "—") },
               { key: "memory_mb", label: "Memory", align: "right", render: (r) => (r.memory_mb ? `${fmt.int(r.memory_mb)} MB` : "—") },
             ]} />}
@@ -108,11 +129,39 @@ export function Pipeline() {
             ]} />}
           </Async>
         </Card>
+        <Card title="Kafka write throughput" subtitle="Records per second per topic (rate of end offsets over 5 min, from Prometheus)">
+          <Async state={history} isEmpty={(d) => !d.throughput.length} emptyHint="No Prometheus samples in this window.">
+            {(d) => <LineSeriesChart data={epoch(d.throughput)} x="t" xFormat={fmt.time} label="Kafka records per second" yFormat={fmt.compact}
+              series={d.topics.map((t) => ({ key: t, label: t.replace("ecommerce.", ""), format: (v) => `${fmt.num(v, 1)}/s` }))} />}
+          </Async>
+        </Card>
+        <Card title="Spark lag behind Kafka" subtitle="Records in the topics not yet processed, per query (from Prometheus)">
+          <Async state={history} isEmpty={(d) => !d.lag.length} emptyHint="No lag samples in this window (is the streaming job running?).">
+            {(d) => <LineSeriesChart data={epoch(d.lag)} x="t" xFormat={fmt.time} label="Spark lag in records" yFormat={fmt.compact}
+              series={d.queries.map((q) => ({ key: q, label: q, format: fmt.int }))} />}
+          </Async>
+        </Card>
+        <Card title="Micro-batch duration" subtitle="Average per minute; the trigger interval is the floor of end-to-end latency">
+          {batchMs.length ? <LineSeriesChart data={batchMs} x="minute" xFormat={fmt.time} label="Batch duration by query"
+            yFormat={(v) => `${fmt.num(v / 1000, 0)} s`}
+            series={QUERIES.map((q) => ({ key: q, label: q, format: (v) => `${fmt.num(v / 1000, 1)} s` }))} />
+            : <div className="py-6 text-sm text-text-muted">No micro-batches in this window.</div>}
+        </Card>
+        <Card title="Failures and recoveries" subtitle={timeline.data ? `${timeline.data.counts.failure ?? 0} failed flow runs · ${timeline.data.counts.recovery ?? 0} recoveries · ${timeline.data.counts.alert ?? 0} alerts` : undefined}>
+          <Async state={timeline} isEmpty={(d) => !d.events.length} emptyHint="Nothing failed or recovered in this window.">
+            {(d) => <DataTable rows={d.events} max={40} columns={[
+              { key: "at", label: "When", render: (r) => fmt.datetime(r.at) },
+              { key: "kind", label: "Event", render: (r) => <StatusBadge status={r.kind === "failure" ? "fail" : r.kind === "recovery" ? "ok" : String(r.severity) as Status} label={String(r.kind)} /> },
+              { key: "component", label: "Component" },
+              { key: "title", label: "What happened", render: (r) => <span className="text-xs">{String(r.title)}{r.detail ? ` (${String(r.detail)})` : ""}</span> },
+            ]} />}
+          </Async>
+        </Card>
         <Card title="Rows processed per minute" className="lg:col-span-2">
-          {series.length ? <BarSeriesChart data={series} x="minute" xFormat={fmt.time} label="Rows per minute by query"
+          {rows.length ? <BarSeriesChart data={rows} x="minute" xFormat={fmt.time} label="Rows per minute by query"
             series={[{ key: "bronze", label: "Bronze", format: fmt.int }, { key: "silver", label: "Silver", format: fmt.int },
               { key: "quarantine", label: "Quarantine", format: fmt.int }]} />
-            : <div className="py-6 text-sm text-text-muted">No micro-batches in the last hour.</div>}
+            : <div className="py-6 text-sm text-text-muted">No micro-batches in this window.</div>}
         </Card>
         <Card title="Prefect flow runs" className="lg:col-span-2">
           <Async state={flows} isEmpty={(d) => !d.length} emptyHint="Start orchestration: python -m nexusflow.stack up orchestration">

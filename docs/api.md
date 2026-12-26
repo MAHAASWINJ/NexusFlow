@@ -19,7 +19,8 @@ alerts; **admin** for promoting models, user management (`/auth/users`) and the 
 | Health | `GET /health` | PostgreSQL, live Kafka feed, champion model per registered model |
 | Services | `GET /api/v1/system/services` | `nexusflow.stack` process table (state, port, memory) |
 | Analytics | `GET /api/v1/analytics/overview` | KPIs today vs previous day, totals, fraud, data quality |
-| | `GET /api/v1/analytics/revenue?days=` | `marts.mart_daily_kpis` |
+| | `GET /api/v1/analytics/revenue?days=` or `?start=&end=` | `marts.mart_daily_kpis` (last N days or an explicit date range) |
+| | `GET /api/v1/analytics/orders?day=&status=&fraud_only=&limit=` | drill-down: the orders behind one day (`marts.fct_orders`) |
 | | `GET /api/v1/analytics/funnel?days=` | `marts.mart_conversion_funnel` |
 | | `GET /api/v1/analytics/products?days=&limit=&sort=` | `marts.mart_product_performance` |
 | | `GET /api/v1/analytics/payments?days=` | `marts.mart_payment_methods`, `marts.fct_payments` |
@@ -32,12 +33,14 @@ alerts; **admin** for promoting models, user management (`/auth/users`) and the 
 | | `GET /api/v1/predict/purchase/{customer_id}` | Feast online `customer_activity` → purchase champion |
 | | `GET /api/v1/predict/purchase?limit=` | batch-scores the newest feature snapshot |
 | | `GET /api/v1/predictions/recent`, `/predictions/stats` | `monitoring.predictions` (with labels when they arrive) |
-| Registry | `GET /api/v1/models`, `GET /api/v1/models/{name}/history`, `POST /api/v1/models/{name}/promote`, `POST /api/v1/models/{name}/rollback` (admin) | MLflow registry (aliases `champion`, `challenger`), champion history and rollback: see [ml.md](ml.md#rollback-and-champion-history) |
+| Registry | `GET /api/v1/models`, `GET /api/v1/models/{name}/compare?a=&b=`, `GET /api/v1/models/{name}/history`, `POST /api/v1/models/{name}/promote`, `POST /api/v1/models/{name}/rollback` (admin) | MLflow registry (aliases `champion`, `challenger`), champion history and rollback: see [ml.md](ml.md#rollback-and-champion-history) |
 | Monitoring | `GET /api/v1/monitoring/data-quality`, `POST …/data-quality/run` | `monitoring.dq_results` |
 | | `GET /api/v1/monitoring/drift`, `POST …/drift/run` | `monitoring.drift_reports` |
 | | `GET /api/v1/monitoring/alerts`, `POST …/alerts/{id}/ack` | `monitoring.alerts` |
 | | `GET /api/v1/monitoring/streaming` | `monitoring.stream_progress` (Spark listener) |
 | | `GET /api/v1/monitoring/kafka` | topic offsets |
+| | `GET /api/v1/monitoring/kafka/history?minutes=` | Kafka records/s per topic and Spark's lag per query over time (Prometheus range queries) |
+| | `GET /api/v1/monitoring/timeline?hours=` | failures and recoveries: alerts, failed flow runs and the next successful run, Spark query restarts (new run ids) |
 | | `GET /api/v1/monitoring/quarantine` | `raw.quarantine` |
 | | `GET /api/v1/monitoring/flows` | Prefect REST API |
 
@@ -68,14 +71,27 @@ React 18, TypeScript, Vite, Tailwind and Recharts, in a dark black/green/red the
 | Group | Pages |
 |---|---|
 | Business | Overview, Live stream, Revenue, Conversion funnel, Products, Customers (with a customer detail page), Payments |
-| Risk & ML | Fraud monitoring, Fraud scoring, Purchase propensity, Model registry (with promotion), Model performance, Drift |
-| Platform | Pipeline health, Data quality, Quarantine, Alerts |
+| Risk & ML | Fraud monitoring, Fraud scoring, Purchase propensity, Model registry (promotion, rollback, version comparison with reliability curves), Model performance, Drift |
+| Platform | Pipeline health (time window; Kafka throughput, Spark lag, micro-batch duration, failure/recovery timeline), Data quality, Quarantine, Alerts |
 
 Every data view handles loading, empty, error (with retry) and stale-data states; the live pages
 show a reconnecting banner when the WebSocket drops and reconnect with back-off. Status is never
 shown by colour alone: badges carry an icon and a label. Chart colours follow a validated
 categorical order on the dark surface (green, blue, amber, violet: CVD-separation and contrast
 checks pass); red is reserved for fraud, failures and critical alerts.
+
+**Interaction.** Revenue takes a date range (presets or from/to). Clicking a bar or row on Revenue,
+or a day on the fraud-rate chart, opens the orders behind that day.
+
+**Automated UI check** (`frontend/scripts/ui-smoke.mjs`, no test framework). Node's built-in
+WebSocket drives headless Chrome through the DevTools protocol. It opens all 17 routes as a signed-in
+user (a short-lived token, no password) and saves a full-page screenshot of each. It fails on an
+uncaught exception, a missing heading or a page still loading after 20 s; with `--strict` it also
+fails on any error panel.
+
+- **Locally, with data:** `python scripts/ci.py ui` (strict). 17/17 passed on 2026-12-26.
+- **In CI:** it runs after the integration tests against an empty warehouse, so pages show their
+  empty and error states. It is not strict there, and the screenshots are uploaded as an artifact.
 
 Development: `cd frontend && npm install && npm run dev` (http://127.0.0.1:15173, proxied to the
 API). Production build: `npm run build`; the API serves `frontend/dist`.

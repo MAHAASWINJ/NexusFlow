@@ -2,7 +2,9 @@ import { useState } from "react";
 import { useApi } from "../lib/api";
 import { delta, fmt } from "../lib/format";
 import { BarSeriesChart, LineSeriesChart } from "../components/charts";
-import { Async, Card, DataTable, PageHeader, Select, Stat, StatusBadge, Updated } from "../components/ui";
+import { DayOrders } from "../components/drilldown";
+import { Async, Card, DataTable, DateRangePicker, PageHeader, rangeQuery, Select, Stat, StatusBadge, Updated,
+  type DateRange } from "../components/ui";
 
 type Row = Record<string, number | string | null>;
 const DAYS = [7, 14, 30, 90].map((d) => ({ value: d, label: `Last ${d} days` }));
@@ -65,12 +67,14 @@ export function Overview() {
 }
 
 export function Revenue() {
-  const [days, setDays] = useState(30);
-  const rev = useApi<Row[]>(`/api/v1/analytics/revenue?days=${days}`, 60000);
+  const [range, setRange] = useState<DateRange>({ days: 30 });
+  const [day, setDay] = useState<string>();
+  const rev = useApi<Row[]>(`/api/v1/analytics/revenue?${rangeQuery(range)}`, 60000);
+  const open = (row: Record<string, unknown>) => setDay(String(row.date_day).slice(0, 10));
   return (
     <>
-      <PageHeader title="Revenue" subtitle="Daily KPIs from marts.mart_daily_kpis. Refunds are dated when they are issued.">
-        <Select label="Range" value={days} onChange={setDays} options={DAYS} />
+      <PageHeader title="Revenue" subtitle="Daily KPIs from marts.mart_daily_kpis. Refunds are dated when they are issued. Click a day for its orders.">
+        <DateRangePicker value={range} onChange={setRange} />
       </PageHeader>
       <Async state={rev} isEmpty={(d) => !d.length}>
         {(d) => (
@@ -79,16 +83,17 @@ export function Revenue() {
               <LineSeriesChart data={d} x="date_day" label="Gross revenue per day" xFormat={fmt.date} yFormat={fmt.compact}
                 series={[{ key: "gross_revenue_usd", label: "Gross revenue", format: (v) => fmt.usd(v) }]} area />
             </Card>
-            <Card title="Orders paid per day">
-              <BarSeriesChart data={d} x="date_day" label="Orders paid" xFormat={fmt.date}
+            <Card title="Orders paid per day" subtitle="Click a bar for that day's orders">
+              <BarSeriesChart data={d} x="date_day" label="Orders paid" xFormat={fmt.date} onBarClick={open}
                 series={[{ key: "orders_paid", label: "Orders paid", format: fmt.int }]} />
             </Card>
             <Card title="Average order value (USD)">
               <LineSeriesChart data={d} x="date_day" label="Average order value" xFormat={fmt.date}
                 series={[{ key: "avg_order_value_usd", label: "AOV", format: (v) => fmt.usd(v, true) }]} />
             </Card>
-            <Card title="Daily detail" className="lg:col-span-2">
-              <DataTable rows={[...d].reverse()} columns={[
+            {day && <DayOrders day={day} onClose={() => setDay(undefined)} />}
+            <Card title="Daily detail" subtitle="Click a row for that day's orders" className="lg:col-span-2">
+              <DataTable rows={[...d].reverse()} onRowClick={open} columns={[
                 { key: "date_day", label: "Date", render: (r) => fmt.date(r.date_day) },
                 { key: "sessions", label: "Sessions", align: "right", render: (r) => fmt.int(r.sessions) },
                 { key: "orders_paid", label: "Orders", align: "right", render: (r) => fmt.int(r.orders_paid) },

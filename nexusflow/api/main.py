@@ -151,9 +151,10 @@ def metrics(request: Request) -> Response:
 
 @app.get("/api/v1/system/services", tags=["system"], dependencies=[Depends(require("read"))])
 def services() -> list[dict[str, Any]]:
-    from nexusflow.stack import SERVICES
+    from nexusflow.stack import GROUPS, SERVICES
 
     s = get_settings()
+    optional = set(GROUPS["distributed"])  # the distributed profile is started only on demand
     out = []
     for name, svc in SERVICES.items():
         proc = svc.process(s) if name != "postgres" else None
@@ -163,7 +164,15 @@ def services() -> list[dict[str, Any]]:
                 rss = round(sum(p.memory_info().rss for p in [proc, *proc.children(recursive=True)]) / 2**20)
             except Exception:
                 rss = None
-        out.append({"service": name, "running": svc.running(s), "port": svc.port, "memory_mb": rss})
+        out.append(
+            {
+                "service": name,
+                "running": svc.running(s),
+                "port": svc.port,
+                "memory_mb": rss,
+                "optional": name in optional,
+            }
+        )
     return out
 
 

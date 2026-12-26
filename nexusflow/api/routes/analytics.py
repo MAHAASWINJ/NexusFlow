@@ -3,8 +3,8 @@
 from __future__ import annotations
 
 import time
-from datetime import UTC, datetime
-from typing import Any
+from datetime import UTC, date, datetime
+from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query
 
@@ -53,12 +53,54 @@ def overview() -> dict[str, Any]:
 
 
 @router.get("/revenue")
-def revenue(days: int = Query(30, ge=1, le=365)) -> list[dict[str, Any]]:
+def revenue(
+    days: int = Query(30, ge=1, le=365),
+    start: Annotated[date | None, Query(description="first day (inclusive); overrides days")] = None,
+    end: Annotated[date | None, Query(description="last day (inclusive)")] = None,
+) -> list[dict[str, Any]]:
     _require("marts.mart_daily_kpis")
+    if start or end:
+        return db.rows(
+            "SELECT * FROM marts.mart_daily_kpis WHERE date_day BETWEEN coalesce(%s, '-infinity'::date) "
+            "AND coalesce(%s, 'infinity'::date) ORDER BY date_day",
+            (start, end),
+        )
     return db.rows(
         "SELECT * FROM (SELECT * FROM marts.mart_daily_kpis ORDER BY date_day DESC LIMIT %s) d ORDER BY date_day",
         (days,),
     )
+
+
+@router.get("/orders")
+def orders(
+    day: Annotated[date, Query(description="order date (UTC)")],
+    status: str | None = Query(None, pattern="^(created|paid|failed|cancelled|refunded)$"),
+    fraud_only: bool = False,
+    limit: int = Query(200, ge=1, le=500),
+) -> dict[str, Any]:
+    """Drill-down from the daily charts: the orders behind one day's numbers."""
+    _require("marts.fct_orders")
+    where: list[str] = ["order_date = %s"]
+    params: list[Any] = [day]
+    if status:
+        where.append("status = %s")
+        params.append(status)
+    if fraud_only:
+        where.append("is_fraud")
+    cond = " AND ".join(where)
+    summary = db.one(
+        f"SELECT count(*) AS orders, count(*) FILTER (WHERE paid_ts IS NOT NULL) AS paid, "
+        f"round(coalesce(sum(paid_amount_usd), 0), 2) AS paid_usd, count(*) FILTER (WHERE is_fraud) AS fraud "
+        f"FROM marts.fct_orders WHERE {cond}",
+        tuple(params),
+    ) or {"orders": 0}
+    rows = db.rows(
+        f"SELECT order_id, customer_id, created_ts, status, order_amount_usd, paid_amount_usd, payment_method, "
+        f"failed_attempts, country, device_type, is_fraud, is_labelled FROM marts.fct_orders WHERE {cond} "
+        f"ORDER BY created_ts DESC LIMIT %s",
+        (*params, limit),
+    )
+    return {"day": day, "summary": summary, "orders": rows, "truncated": summary["orders"] > len(rows)}
 
 
 @router.get("/funnel")

@@ -50,10 +50,21 @@ function Frame({ height, children, label }: { height: number; children: ReactNod
   );
 }
 
-export function LineSeriesChart({ data, x, series, height = 260, xFormat, yFormat, area = false, label }: {
+/** Drill-down: the row under the pointer when the chart is clicked (Recharts 2 passes its index). */
+const pointClick = (data: Row[], onPointClick?: (row: Row) => void) =>
+  onPointClick
+    ? (state: { activeTooltipIndex?: number } | null) => {
+        const i = state?.activeTooltipIndex;
+        if (i !== undefined && i >= 0 && data[i]) onPointClick(data[i]);
+      }
+    : undefined;
+
+export function LineSeriesChart({ data, x, series, height = 260, xFormat, yFormat, area = false, label, onPointClick }: {
   data: Row[]; x: string; series: Series[]; height?: number; xFormat?: (v: unknown) => string;
-  yFormat?: (v: number) => string; area?: boolean; label: string;
+  yFormat?: (v: number) => string; area?: boolean; label: string; onPointClick?: (row: Row) => void;
 }) {
+  const click = pointClick(data, onPointClick);
+  const style = onPointClick ? { cursor: "pointer" } : undefined;
   const color = (s: Series, i: number) => s.color ?? SERIES[i % SERIES.length];
   const common = (
     <>
@@ -67,7 +78,7 @@ export function LineSeriesChart({ data, x, series, height = 260, xFormat, yForma
   return (
     <Frame height={height} label={label}>
       {area ? (
-        <AreaChart data={data} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
+        <AreaChart data={data} margin={{ top: 8, right: 12, left: 0, bottom: 0 }} onClick={click} style={style}>
           {common}
           {series.map((s, i) => (
             <Area key={s.key} type="monotone" dataKey={s.key} stroke={color(s, i)} fill={color(s, i)} fillOpacity={0.18}
@@ -75,7 +86,7 @@ export function LineSeriesChart({ data, x, series, height = 260, xFormat, yForma
           ))}
         </AreaChart>
       ) : (
-        <LineChart data={data} margin={{ top: 8, right: 12, left: 0, bottom: 0 }}>
+        <LineChart data={data} margin={{ top: 8, right: 12, left: 0, bottom: 0 }} onClick={click} style={style}>
           {common}
           {series.map((s, i) => (
             <Line key={s.key} type="monotone" dataKey={s.key} stroke={color(s, i)} strokeWidth={2} dot={false}
@@ -88,10 +99,10 @@ export function LineSeriesChart({ data, x, series, height = 260, xFormat, yForma
 }
 
 export function BarSeriesChart({ data, x, series, height = 260, horizontal = false, xFormat, yFormat, colorFor, label, stacked,
-  categoryWidth = 96 }: {
+  categoryWidth = 96, onBarClick }: {
   data: Row[]; x: string; series: Series[]; height?: number; horizontal?: boolean; xFormat?: (v: unknown) => string;
   yFormat?: (v: number) => string; colorFor?: (row: Row) => string | undefined; label: string; stacked?: boolean;
-  categoryWidth?: number;
+  categoryWidth?: number; onBarClick?: (row: Row) => void;
 }) {
   return (
     <Frame height={height} label={label}>
@@ -114,7 +125,9 @@ export function BarSeriesChart({ data, x, series, height = 260, horizontal = fal
         {series.length > 1 && <Legend wrapperStyle={{ fontSize: 12 }} formatter={legendLabel(series)} />}
         {series.map((s, i) => (
           <Bar key={s.key} dataKey={s.key} fill={s.color ?? SERIES[i % SERIES.length]} radius={stacked ? 0 : 4}
-            stackId={stacked ? "s" : undefined} stroke="#111413" strokeWidth={stacked ? 2 : 0} isAnimationActive={false}>
+            stackId={stacked ? "s" : undefined} stroke="#111413" strokeWidth={stacked ? 2 : 0} isAnimationActive={false}
+            onClick={onBarClick ? (_: unknown, j: number) => onBarClick(data[j]) : undefined}
+            style={onBarClick ? { cursor: "pointer" } : undefined}>
             {colorFor && data.map((row, j) => <Cell key={j} fill={colorFor(row) ?? s.color ?? SERIES[i]} />)}
           </Bar>
         ))}

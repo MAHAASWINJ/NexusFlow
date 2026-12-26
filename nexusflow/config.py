@@ -67,6 +67,7 @@ class Settings(BaseSettings):
     api_port: int = 18000
     prefect_port: int = 14200
     spark_ui_port: int = 14040
+    prometheus_url: str = "http://127.0.0.1:19090"  # history charts (Kafka throughput, Spark lag)
 
     # Monitoring thresholds
     drift_psi_warn: float = Field(default=0.1, gt=0)

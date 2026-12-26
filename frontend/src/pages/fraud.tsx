@@ -5,6 +5,7 @@ import { can, useAuth } from "../lib/auth";
 import { useLive } from "../lib/live";
 import { fmt } from "../lib/format";
 import { BarSeriesChart, LineSeriesChart } from "../components/charts";
+import { DayOrders } from "../components/drilldown";
 import { Async, Card, DataTable, Disconnected, ErrorState, FRAUD_RED, PageHeader, StatusBadge } from "../components/ui";
 
 type Row = Record<string, number | string | boolean | null>;
@@ -12,6 +13,7 @@ interface FraudData { daily: Row[]; by_country: Row[]; recent_confirmed_fraud: R
 
 export function FraudMonitor() {
   const f = useApi<FraudData>("/api/v1/analytics/fraud?days=30", 60000);
+  const [day, setDay] = useState<string>();
   const recent = useApi<Row[]>("/api/v1/predictions/recent?model=fraud-detector&limit=30", 10000);
   const { snapshot, status } = useLive();
   return (
@@ -52,14 +54,16 @@ export function FraudMonitor() {
         <Async state={f} isEmpty={(d) => !d.daily.length}>
           {(d) => (
             <>
-              <Card title="Confirmed fraud rate per day" subtitle="Fraud labels ÷ labelled paid orders, by order date">
+              <Card title="Confirmed fraud rate per day" subtitle="Fraud labels ÷ labelled paid orders, by order date. Click a day for its fraud orders">
                 <LineSeriesChart data={d.daily} x="order_date" xFormat={fmt.date} label="Fraud rate" yFormat={(v) => fmt.pct(v, 1)}
+                  onPointClick={(row) => setDay(String(row.order_date).slice(0, 10))}
                   series={[{ key: "fraud_rate", label: "Fraud rate", color: FRAUD_RED, format: (v) => fmt.pct(v, 2) }]} />
               </Card>
               <Card title="Confirmed fraud by country">
                 <BarSeriesChart data={d.by_country} x="country" label="Fraud by country"
                   series={[{ key: "fraud", label: "Fraud orders", color: FRAUD_RED, format: fmt.int }]} />
               </Card>
+              {day && <DayOrders day={day} fraudOnly onClose={() => setDay(undefined)} />}
               <Card title="Latest confirmed fraud" className="lg:col-span-2">
                 <DataTable rows={d.recent_confirmed_fraud} empty="No confirmed fraud yet" columns={[
                   { key: "order_id", label: "Order" }, { key: "customer_id", label: "Customer" },
