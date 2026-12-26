@@ -43,11 +43,11 @@ JAVA_HOME = Path(os.environ.get("JAVA_HOME", r"C:\Program Files\Java\jdk-21"))
 SHIM_SRC = ROOT / "infra" / "hadoop-windows" / "src"
 SHIM_JAR = ROOT / "infra" / "hadoop-windows" / "build" / "nexusflow-hadoop-windows.jar"
 PYTHON = Path(sys.executable)
-DETACHED = (
-    subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
-    if os.name == "nt"
-    else 0
-)
+# sys.platform (not os.name) so type checkers on Linux skip the Windows-only flags.
+if sys.platform == "win32":
+    DETACHED = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
+else:
+    DETACHED = 0
 
 
 def run_dir(s: Settings) -> Path:

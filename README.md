@@ -1,5 +1,7 @@
 # NexusFlow – Real-Time Distributed Data and ML Platform
 
+[![CI](https://github.com/MAHAASWINJ/NexusFlow/actions/workflows/ci.yml/badge.svg)](https://github.com/MAHAASWINJ/NexusFlow/actions/workflows/ci.yml)
+
 NexusFlow processes a fictional e-commerce company's activity and transaction events in real time and
 turns them into analytics, machine-learning predictions and monitoring, end to end on one machine:
 
@@ -42,6 +44,7 @@ flowchart LR
 | ML | Feast (PostgreSQL offline/online stores); purchase propensity (3 models compared) and fraud detection (random forest vs isolation-forest baseline) on time-based holdouts; champion/challenger promotion | [ml.md](docs/ml.md) |
 | Serving and monitoring | Predictions from Feast online features; real-time scoring of every payment on the stream; PSI/KS data drift, prediction drift, live fraud precision/recall once labels arrive; data-quality checks and alerts | [api.md](docs/api.md), [monitoring.md](docs/monitoring.md) |
 | Security | JWT sign-in with roles (viewer, analyst, admin), scrypt password hashing, rate limiting, audit log, security headers; automated security tests | [security.md](docs/security.md) |
+| CI/CD | GitHub Actions: format, lint, mypy, unit + integration tests (PostgreSQL and Kafka containers), coverage, dependency audits, dashboard build, dbt parse, Docker image; approval-gated image release | [ci.md](docs/ci.md) |
 | Dashboard | 18 pages, black/green/red theme, live updates over WebSocket, loading/empty/error/disconnected states | [api.md](docs/api.md#dashboard) |
 | Reliability | 11-step end-to-end script; failure scenarios for PostgreSQL, Kafka, model loading, bad-data surges and Spark crashes | [reliability.md](docs/reliability.md) |
 
@@ -93,7 +96,8 @@ http://127.0.0.1:14200). `python -m nexusflow.stack status` shows every service 
 ## Tests
 
 ```bash
-.venv/Scripts/python -m pytest tests/unit                 # 49 tests, no services needed
+python scripts/ci.py                                      # the CI jobs locally (lint, mypy, tests, audits, builds)
+.venv/Scripts/python -m pytest tests/unit                 # 56 tests, no services needed
 .venv/Scripts/python -m pytest tests/integration          # needs core + streaming + app running
 .venv/Scripts/python -m nexusflow.warehouse.dbt build     # dbt models and 59 data tests
 .venv/Scripts/python scripts/reliability.py               # failure scenarios

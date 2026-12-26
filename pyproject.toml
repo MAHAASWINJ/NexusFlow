@@ -21,3 +21,24 @@ markers = [
     "streaming: also needs the Spark streaming job running (python -m nexusflow.stack up streaming)",
 ]
 addopts = "-ra"
+
+[tool.mypy]
+# Runs from a separate tools environment (.venv-tools) without the project's dependencies, so third-party
+# packages are treated as Any; the check covers NexusFlow's own code. Run: python scripts/ci.py typecheck
+python_version = "3.12"
+files = ["nexusflow", "streaming", "orchestration", "scripts", "benchmarks"]
+ignore_missing_imports = true
+follow_imports = "silent"
+warn_unused_ignores = true
+warn_redundant_casts = true
+no_implicit_optional = true
+check_untyped_defs = true
+strict_equality = true
+
+[tool.coverage.run]
+source = ["nexusflow", "streaming"]
+omit = ["*/__main__.py"]
+
+[tool.coverage.report]
+skip_empty = true
+show_missing = false

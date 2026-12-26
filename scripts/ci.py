@@ -1,0 +1,130 @@
+"""Run the CI jobs locally, the same way GitHub Actions runs them (.github/workflows/ci.yml).
+
+    python scripts/ci.py                # lint, typecheck, unit, audit, frontend, dbt
+    python scripts/ci.py lint unit      # selected jobs
+    python scripts/ci.py integration    # needs: python -m nexusflow.stack up core
+
+Type checking and the dependency audit run from .venv-tools (mypy and pip-audit conflict with dbt's
+pinned dependencies); create it once with:
+    python -m venv .venv-tools
+    .venv-tools/Scripts/pip install "mypy==1.18.*" "pip-audit==2.9.*" types-psutil types-requests
+"""
+
+from __future__ import annotations
+
+import os
+import shutil
+import ssl
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+WIN = os.name == "nt"
+VENV = ROOT / ".venv" / ("Scripts" if WIN else "bin")
+TOOLS = ROOT / ".venv-tools" / ("Scripts" if WIN else "bin")
+PY = str(VENV / "python")
+TOOLS_PY = str(TOOLS / "python")
+IGNORED_VULNS = ["GHSA-rr9w-vmjp-9cg9"]  # pillow: no fixed release yet (see ci.yml)
+
+
+def run(cmd: list[str], cwd: Path = ROOT, env: dict[str, str] | None = None) -> None:
+    print(f"$ {' '.join(cmd)}", flush=True)
+    subprocess.run(cmd, cwd=cwd, env={**os.environ, "PYTHONUTF8": "1", **(env or {})}, check=True)
+
+
+def windows_ca_bundle() -> str:
+    """Export the Windows trusted roots so `requests` (pip-audit) works behind TLS-inspecting antivirus."""
+    target = ROOT / "data" / "tmp" / "windows-ca.pem"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    enum_certificates = getattr(ssl, "enum_certificates")  # noqa: B009 - Windows-only API; keeps mypy portable
+    pem = [
+        ssl.DER_cert_to_PEM_cert(cert)
+        for store in ("ROOT", "CA")
+        for cert, enc, _ in enum_certificates(store)
+        if enc == "x509_asn"
+    ]
+    target.write_text("".join(pem), encoding="ascii")
+    return str(target)
+
+
+def lint() -> None:
+    run([PY, "-m", "ruff", "format", "--check", "."])
+    run([PY, "-m", "ruff", "check", "."])
+
+
+def typecheck() -> None:
+    run([TOOLS_PY, "-m", "mypy"])
+
+
+def unit() -> None:
+    run([PY, "-m", "pytest", "tests/unit", "-q", "--cov", "--cov-report=term", "-p", "no:cacheprovider"])
+
+
+def audit() -> None:
+    env = {"REQUESTS_CA_BUNDLE": windows_ca_bundle()} if WIN else {}
+    site = ROOT / ".venv" / ("Lib" if WIN else f"lib/python{sys.version_info.major}.{sys.version_info.minor}")
+    site = site / "site-packages"
+    cmd = [TOOLS_PY, "-m", "pip_audit", "--path", str(site), "--progress-spinner", "off"]
+    cmd += ["--cache-dir", str(ROOT / "data" / "tmp" / "pip-audit-cache")]
+    for v in IGNORED_VULNS:
+        cmd += ["--ignore-vuln", v]
+    run(cmd, env=env)
+    npm = shutil.which("npm") or "npm"
+    node_env = {"NODE_OPTIONS": "--use-system-ca"} if WIN else {}
+    run([npm, "audit", "--omit=dev", "--audit-level=high"], cwd=ROOT / "frontend", env=node_env)
+
+
+def frontend() -> None:
+    npm = shutil.which("npm") or "npm"
+    npx = shutil.which("npx") or "npx"
+    env = {"NODE_OPTIONS": "--use-system-ca"} if WIN else {}
+    # CI uses `npm ci`; locally `npm install` honours the same lock file without deleting node_modules,
+    # which a running dev server keeps locked on Windows.
+    run([npm, "install", "--no-fund", "--no-audit"], cwd=ROOT / "frontend", env=env)
+    run([npx, "tsc", "-b", "--noEmit"], cwd=ROOT / "frontend", env=env)
+    run([npm, "run", "build"], cwd=ROOT / "frontend", env=env)
+
+
+def dbt() -> None:
+    run([PY, "-m", "nexusflow.warehouse.dbt", "parse"])
+
+
+def integration() -> None:
+    run([PY, "-m", "nexusflow.bootstrap"])
+    run([PY, "-m", "pytest", "tests/integration", "-m", "integration", "-q", "-ra", "-p", "no:cacheprovider"])
+
+
+JOBS = {
+    "lint": lint,
+    "typecheck": typecheck,
+    "unit": unit,
+    "audit": audit,
+    "frontend": frontend,
+    "dbt": dbt,
+    "integration": integration,
+}
+DEFAULT = ["lint", "typecheck", "unit", "audit", "frontend", "dbt"]
+
+
+def main() -> int:
+    chosen = sys.argv[1:] or DEFAULT
+    unknown = [j for j in chosen if j not in JOBS]
+    if unknown:
+        print(f"unknown job(s): {unknown}; choose from {list(JOBS)}")
+        return 2
+    results = {}
+    for job in chosen:
+        t0 = time.monotonic()
+        try:
+            JOBS[job]()
+            results[job] = f"passed ({time.monotonic() - t0:.0f}s)"
+        except subprocess.CalledProcessError as exc:
+            results[job] = f"FAILED (exit {exc.returncode})"
+    print("\n" + "\n".join(f"{job:<12} {r}" for job, r in results.items()))
+    return 0 if all(r.startswith("passed") for r in results.values()) else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

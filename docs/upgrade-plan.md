@@ -8,7 +8,8 @@ the production-grade upgrade; every later step updates the status columns below.
 | Step | Status | Evidence |
 |---|---|---|
 | U1 Correctness + security | **Implemented and verified** | 7 unit + 8 integration security tests; regression suite green; `docs/security.md` |
-| U2–U10 | Planned | — |
+| U2 CI/CD | **Implemented**; verification = first green GitHub Actions run (see below) | `docs/ci.md`; local `scripts/ci.py` all green |
+| U3–U10 | Planned | — |
 
 ## 1. What exists today (inventory)
 
@@ -39,7 +40,7 @@ the production-grade upgrade; every later step updates the status columns below.
 | Data lineage | Partially implemented (dbt lineage only, not published) |
 | Distributed execution (multi-broker Kafka, multi-worker Spark) | Not implemented (single broker, `local[n]`) |
 | Authentication, authorization, rate limiting, audit log | Implemented and verified (U1) |
-| CI/CD | Not implemented |
+| CI/CD | Implemented (U2) |
 | Prometheus/Grafana observability | Not implemented (metrics live only in PostgreSQL and the dashboard) |
 | Cloud deployment / IaC | Not implemented |
 | Model rollback, promotion thresholds, calibration, dataset versioning | Not implemented (rollback is possible by manual promotion of an older version) |

@@ -41,7 +41,13 @@ def test_historical_features_are_point_in_time():
     from nexusflow.features.store import get_store
 
     s = get_settings()
-    with psycopg.connect(s.warehouse_dsn) as conn:
+    try:
+        conn = psycopg.connect(s.warehouse_dsn, connect_timeout=3)
+    except psycopg.OperationalError as exc:
+        pytest.skip(f"PostgreSQL not reachable: {exc}")
+    with conn:
+        if conn.execute("SELECT to_regclass('features.feat_customer_daily')").fetchone()[0] is None:
+            pytest.skip("feature tables not built yet (dbt build)")
         rows = conn.execute(
             "SELECT customer_id, snapshot_date, feature_ts, views_7d FROM features.feat_customer_daily "
             "WHERE customer_id = (SELECT customer_id FROM features.feat_customer_daily "
