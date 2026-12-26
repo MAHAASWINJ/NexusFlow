@@ -130,6 +130,9 @@ Tailwind 3 + Recharts 2. Exact versions are recorded in the lock/requirements fi
 | 8 | End-to-end workflow, reliability tests | Scripted run of the 11-step workflow passes; failure scenarios tested |
 | 9 | Benchmarks, documentation, screenshots | Measured results with hardware and method recorded; docs match the implementation |
 
+**Completion (2026-12-26):** all nine phases are implemented and verified; see the README for the
+results and `docs/reliability.md` / `docs/benchmarks.md` for the measurements behind the exit criteria.
+
 ## 7. Dashboard visual direction (requested by the project owner)
 
 Dark theme built on **black, green and red**: near-black surfaces, green as the primary accent

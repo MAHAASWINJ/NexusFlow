@@ -32,11 +32,22 @@ class TransactionIn(BaseModel):
 
 
 def online_features(service: str, feature_names: list[str], customer_id: str) -> dict[str, Any]:
+    import psycopg
+
     from nexusflow.features.store import get_store
-    store = get_store()
     with _feast_lock:  # the Feast client is not documented as thread-safe
-        resp = store.get_online_features(features=store.get_feature_service(service),
-                                         entity_rows=[{"customer_id": customer_id}]).to_dict()
+        for attempt in (1, 2):
+            store = get_store()
+            try:
+                resp = store.get_online_features(features=store.get_feature_service(service),
+                                                 entity_rows=[{"customer_id": customer_id}]).to_dict()
+                break
+            except psycopg.OperationalError:
+                # Feast's online store keeps one connection; after a PostgreSQL restart it is dead for good.
+                # Rebuild the client once; a second failure means the database really is down.
+                get_store.cache_clear()
+                if attempt == 2:
+                    raise
     return {f: (resp.get(f) or [None])[0] for f in feature_names}
 
 

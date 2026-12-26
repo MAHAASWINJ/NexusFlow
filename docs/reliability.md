@@ -29,7 +29,7 @@ Python validation in every Silver and Quarantine micro-batch.
 
 | Scenario | What happens | Measured |
 |---|---|---|
-| **PostgreSQL down** | `/health` reports `degraded`; analytics endpoints return `503 warehouse database unavailable; retry shortly`; the warehouse load raises the error the Prefect task retries; after restart the API serves again without a restart of its own, and Spark's progress recorder reconnects | API recovered 0.6 s after PostgreSQL was back; Spark progress recorded again after 30.5 s |
+| **PostgreSQL down** | `/health` reports `degraded`; analytics endpoints return `503 warehouse database unavailable; retry shortly`; the warehouse load raises the error the Prefect task retries; after restart the API serves again without a restart of its own, and Spark's progress recorder reconnects | analytics recovered 0.4 s and predictions 8.1 s after PostgreSQL was back; Spark progress recorded again after 25.4 s |
 | **Kafka down while producing** | the live feed marks itself disconnected; records produced during the outage are buffered by the idempotent producer and delivered when the broker returns; the Spark job is restarted by its supervisor and catches up from its checkpoint | disconnect seen in 0.3 s; 2,960 records sent during the outage, 0 undelivered; reconnected 0.3 s after restart; Spark caught up in 61 s |
 | **Champion model unloadable** (its artifact removed, API restarted) | `/predict/fraud` returns `503 model unavailable: …` while analytics keep working; once the artifact is back the next request loads it | recovered 4.8 s after the artifact returned |
 | **Bad-data surge** (40 % missing fields, 10 % invalid timestamps) | records quarantined with reasons; the 1-hour invalid-rate check fails and raises an alert, so the warehouse pipeline stops before dbt | 1,878 records quarantined within 94 s; invalid rate 31.3 % in the last hour (fail) vs 3.0 % over 24 h (warn) |
@@ -40,6 +40,7 @@ Python validation in every Silver and Quarantine micro-batch.
 | Found by | Defect | Fix |
 |---|---|---|
 | PostgreSQL scenario | Spark's progress recorder kept one connection; after a database restart it silently stopped recording, freezing the pipeline-health page | reconnect on failure |
+| PostgreSQL scenario (after a benchmark exposed it) | Feast's online store keeps a single connection: after a database restart every prediction failed until the API was restarted | rebuild the Feast client once on a lost connection; the scenario now also requires predictions to recover |
 | PostgreSQL scenario | `/health` waited on MLflow's retries against the same downed database and timed out | skip registry checks when PostgreSQL is down |
 | Kafka scenario | the live feed kept reporting "connected" while the broker was gone (the client retries silently) | error callback plus a metadata probe every 10 s |
 | Bad-data scenario | a surge was diluted by a day of good data, so the 24-hour invalid-rate check never failed | additional 1-hour window |

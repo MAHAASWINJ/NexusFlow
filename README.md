@@ -1,66 +1,133 @@
 # NexusFlow – Real-Time Distributed Data and ML Platform
 
-NexusFlow processes a fictional e-commerce company's activity and transaction events in real time:
-Kafka ingestion, Spark Structured Streaming into a Bronze/Silver/Gold Parquet lakehouse, dbt models
-in PostgreSQL, a Feast feature store, scikit-learn models tracked in MLflow, FastAPI inference and
-monitoring services, Airflow orchestration and a React dashboard.
+NexusFlow processes a fictional e-commerce company's activity and transaction events in real time and
+turns them into analytics, machine-learning predictions and monitoring, end to end on one machine:
 
-> **Status: under construction (Phases 1–8 complete).** This README is expanded as each phase is
-> implemented and verified. See [docs/implementation-plan.md](docs/implementation-plan.md) for the
-> plan, the environment findings and the phase exit criteria, and
-> [docs/design-decisions.md](docs/design-decisions.md) for decisions made so far.
+**Kafka** ingestion with validation and a dead-letter queue → **Spark Structured Streaming** into a
+Bronze/Silver/Gold **Parquet lakehouse** → incremental load into **PostgreSQL** and **dbt** models with
+tests → **Feast** feature store → **scikit-learn** models tracked and registered in **MLflow** →
+**FastAPI** serving and monitoring → a **React** dashboard, orchestrated by **Prefect**.
 
-## What works today
+Everything runs natively on Windows: no Docker, no WSL, no administrator rights.
 
-- Runs natively on one Windows machine, no Docker or admin rights: PostgreSQL, Kafka 3.9 (KRaft),
-  Spark 4.2 (local mode) and a local Parquet lakehouse, managed by `python -m nexusflow.stack`
-  ([design decision D14](docs/design-decisions.md)).
-- Validated configuration (`nexusflow/config.py`) and an idempotent bootstrap
-  (`python -m nexusflow.bootstrap`).
-- A deterministic e-commerce event generator with fraud ground truth and configurable data faults,
-  and Kafka ingestion with validation, de-duplication, a dead-letter queue and replay
-  ([design decisions D6](docs/design-decisions.md)).
-- Spark Structured Streaming into a Bronze/Silver/Gold lakehouse, with watermarking, late-event
-  handling, quarantine, checkpoint recovery verified by a hard-kill test, and batch Gold datasets
-  ([docs/data-engineering.md](docs/data-engineering.md)).
-- Incremental, idempotent warehouse load into PostgreSQL; dbt staging/intermediate/marts/feature models
-  with 59 tests including a point-in-time leakage check; data-quality gate; Prefect flows with retries,
-  schedules and backfills ([docs/warehouse-and-orchestration.md](docs/warehouse-and-orchestration.md)).
-- Feast feature store (PostgreSQL offline/online stores) with point-in-time training data; purchase-propensity
-  and fraud models tracked in MLflow with champion/challenger promotion; fraud PR-AUC 0.870 on a
-  time-based holdout ([docs/ml.md](docs/ml.md)).
-- FastAPI service: analytics, predictions (Feast online features, champion models), model registry and
-  promotion, live Kafka feed over WebSocket with real-time fraud scoring, data-quality and drift
-  monitoring with alerts ([docs/api.md](docs/api.md), [docs/monitoring.md](docs/monitoring.md)).
-- React dashboard with 18 pages in a black/green/red theme: business KPIs, live stream, fraud monitoring and
-  scoring, model registry and drift, pipeline health, data quality, quarantine and alerts.
-- Scripted 11-step end-to-end workflow (passes in 331 s) and failure scenarios for PostgreSQL, Kafka,
-  model loading, bad-data surges and Spark crashes ([docs/reliability.md](docs/reliability.md)).
+![Overview](docs/screenshots/overview.png)
 
-## Quick start (runs natively, no Docker)
+## Architecture
+
+```mermaid
+flowchart LR
+  GEN[Event generator<br/>faults + fraud ground truth] -->|idempotent producer| K[(Kafka 3.9<br/>KRaft)]
+  K --> SS[Spark Structured Streaming<br/>6 queries, checkpoints]
+  SS --> B[(Bronze)] & S[(Silver<br/>validated, de-duplicated)] & Q[(Quarantine + DLQ)]
+  S --> G[(Gold: event-time windows<br/>+ daily batch datasets)]
+  S & Q -->|incremental, idempotent| PG[(PostgreSQL warehouse)]
+  PG --> DBT[dbt: staging → marts → features<br/>59 tests]
+  DBT --> F[Feast offline + online store]
+  F --> ML[Training: purchase propensity, fraud<br/>MLflow tracking + registry]
+  ML --> API[FastAPI: analytics, predictions,<br/>registry, monitoring]
+  F --> API
+  K -->|live consumer, real-time fraud scoring| API
+  API -->|REST + WebSocket| UI[React dashboard, 18 pages]
+  P[Prefect] -.schedules + retries.-> PG & DBT & F & ML & MON[Data quality + drift]
+```
+
+## What it does
+
+| Area | Highlights | Details |
+|---|---|---|
+| Ingestion | Deterministic session-based generator with fraud ground truth and injected faults (duplicates, missing fields, invalid amounts and timestamps, late and out-of-order events, a second schema version); idempotent producer, validating consumer, DLQ with reasons, replay from Kafka, DLQ and Bronze | [design decisions D6](docs/design-decisions.md) |
+| Streaming lakehouse | Bronze/Silver/Quarantine/Gold queries with independent checkpoints, de-duplication, 10-minute watermark, late-event flags, per-batch progress in PostgreSQL; hard-kill test proves every record lands exactly once | [data-engineering.md](docs/data-engineering.md) |
+| Warehouse | Incremental load with a manifest (reruns load nothing twice), upsert on `event_id`; dbt staging, intermediate, marts and point-in-time feature tables; 59 tests including a leakage check | [warehouse-and-orchestration.md](docs/warehouse-and-orchestration.md) |
+| Orchestration | Prefect flows: hourly load → quality gate → dbt → Gold, daily training, hourly feature materialization, monitoring every 30 minutes, parameterized backfills; retries verified | same |
+| ML | Feast (PostgreSQL offline/online stores); purchase propensity (3 models compared) and fraud detection (random forest vs isolation-forest baseline) on time-based holdouts; champion/challenger promotion | [ml.md](docs/ml.md) |
+| Serving and monitoring | Predictions from Feast online features; real-time scoring of every payment on the stream; PSI/KS data drift, prediction drift, live fraud precision/recall once labels arrive; data-quality checks and alerts | [api.md](docs/api.md), [monitoring.md](docs/monitoring.md) |
+| Dashboard | 18 pages, black/green/red theme, live updates over WebSocket, loading/empty/error/disconnected states | [api.md](docs/api.md#dashboard) |
+| Reliability | 11-step end-to-end script; failure scenarios for PostgreSQL, Kafka, model loading, bad-data surges and Spark crashes | [reliability.md](docs/reliability.md) |
+
+## Results (measured on a 4-core laptop, 7 GB RAM; see [benchmarks.md](docs/benchmarks.md))
+
+| | Result |
+|---|---|
+| Fraud model (time-based holdout, 2.8 % fraud) | PR-AUC **0.870**, precision 0.75, recall 0.87 (isolation-forest baseline: 0.356) |
+| Purchase-propensity model | ROC-AUC 0.844, PR-AUC 0.951 at a 77 % base rate |
+| End-to-end workflow, 11 steps | **passed in 331 s** |
+| Spark crash mid-batch | every record exactly once in Bronze, Silver and Quarantine; recovered in 143 s |
+| Failure scenarios | 4/4 pass (PostgreSQL down, Kafka down while producing, model unloadable, bad-data surge) |
+| Ingestion throughput (generator + idempotent producer) | **10.77 million records in 17 min** (10,490 records/s), 0 undelivered, 77 MB peak memory |
+| Spark processing (validate, de-duplicate, write Parquet; 2 cores) | 1.12 million records in 97.5 s (11,443 records/s) |
+| API latency, p50 | analytics 11.5 ms; fraud scoring 129 ms (Feast online lookup + model) |
+
+## Quick start
 
 Requirements: Python 3.12, Java 17+ (21 tested), PostgreSQL 13+ server binaries (only `initdb` and
 `pg_ctl` are used; set `PG_BIN` if they are not under `C:\Program Files\PostgreSQL\<version>\bin`),
-Node 20+ for the dashboard. No administrator rights are needed. See [docs/runbook.md](docs/runbook.md)
-for details and troubleshooting.
+Node 20+ for the dashboard. Details and troubleshooting: [docs/runbook.md](docs/runbook.md).
 
 ```bash
 python -m venv .venv
-.venv/Scripts/pip install -r requirements/platform.lock.txt   # Linux/macOS: .venv/bin/pip
-python scripts/init_env.py                     # .env with random local secrets
-# Kafka 3.9.1 binaries into tools/kafka (see docs/runbook.md for the verified download)
-.venv/Scripts/python -m nexusflow.stack init   # PostgreSQL cluster, Kafka storage, Spark connector jars
+.venv/Scripts/pip install -r requirements/platform.lock.txt
+python scripts/init_env.py                          # .env with random local secrets
+# Kafka 3.9.1 into tools/kafka (verified download steps in docs/runbook.md)
+.venv/Scripts/python -m nexusflow.stack init        # PostgreSQL cluster, Kafka storage, Spark jars
 .venv/Scripts/python -m nexusflow.stack up core streaming
-.venv/Scripts/python -m nexusflow.bootstrap    # databases and Kafka topics
-.venv/Scripts/python -m nexusflow.stack status
+.venv/Scripts/python -m nexusflow.bootstrap         # databases and Kafka topics
+
+# history, then the batch side
+.venv/Scripts/python -m nexusflow.events.publish --mode backfill --days 14 --rate 0.3
+.venv/Scripts/python -m orchestration.flows warehouse_pipeline
+.venv/Scripts/python -m nexusflow.features.store apply && .venv/Scripts/python -m nexusflow.features.store materialize
+.venv/Scripts/python -m nexusflow.ml.train_purchase && .venv/Scripts/python -m nexusflow.ml.train_fraud
+
+# dashboard and live traffic
+cd frontend && npm install && npm run build && cd ..
+.venv/Scripts/python -m nexusflow.stack up app orchestration
+.venv/Scripts/python -m nexusflow.events.publish --mode realtime --rate 2
 ```
 
-| Service | Address |
-|---|---|
-| PostgreSQL | 127.0.0.1:15432 |
-| Kafka | 127.0.0.1:19092 |
-| Spark UI (while streaming runs) | http://127.0.0.1:14040 |
+Open http://127.0.0.1:18000 for the dashboard (API docs at `/docs`, Prefect UI at
+http://127.0.0.1:14200). `python -m nexusflow.stack status` shows every service with its memory;
+`python scripts/e2e.py` runs the whole workflow and checks it.
 
-All state lives under `data/` (git-ignored): PostgreSQL cluster, Kafka logs, lakehouse, checkpoints,
-MLflow artifacts, service logs (`data/run/*.log`). Stop everything with
-`python -m nexusflow.stack down`; data is kept.
+## Tests
+
+```bash
+.venv/Scripts/python -m pytest tests/unit                 # 49 tests, no services needed
+.venv/Scripts/python -m pytest tests/integration          # needs core + streaming + app running
+.venv/Scripts/python -m nexusflow.warehouse.dbt build     # dbt models and 59 data tests
+.venv/Scripts/python scripts/reliability.py               # failure scenarios
+```
+
+## Repository layout
+
+```
+nexusflow/          shared Python package
+  events/           event contract, validation, generator, publisher
+  kafka/            producer, validating consumer, DLQ, replay, topics
+  warehouse/        lakehouse → PostgreSQL load, dbt runner
+  features/         Feast definitions and store
+  ml/               training, evaluation, promotion
+  monitoring/       drift and performance monitoring, registry access
+  api/              FastAPI app, live feed, scoring
+  stack.py          native service manager (replaces docker compose)
+streaming/          Spark Structured Streaming and Gold batch jobs
+warehouse/dbt/      dbt project
+orchestration/      Prefect flows and schedules
+frontend/           React dashboard
+infra/hadoop-windows/  Hadoop file-system shim so Spark runs on Windows without winutils.exe
+scripts/            env setup, end-to-end workflow, reliability scenarios
+benchmarks/         benchmark suite and measured results
+docs/               design decisions, runbook, per-area documentation
+```
+
+## Limitations (honest scope)
+
+- **One machine.** Single Kafka broker (replication factor 1), Spark in local mode: this shows the
+  semantics of a distributed platform, not cluster scaling.
+- **Synthetic data.** Fraud labels come from the generator's own rules, so model scores are far higher
+  than real fraud detection achieves; the first fraud model even reached PR-AUC 1.0 until the
+  generator was made more realistic ([ml.md](docs/ml.md#a-generator-flaw-found-by-the-first-training-run)).
+- **Windows specifics.** Kafka on Windows cannot delete topics or expired segments while running;
+  PostgreSQL 13 is used because those binaries were already installed (it is past end of life).
+- **Prefect instead of Airflow**, because Airflow does not run natively on Windows (D15).
+- The project started on Docker (Phases 1–3) and moved to native processes at the owner's request;
+  the history and reasons are in [design-decisions.md](docs/design-decisions.md) (D12–D14).

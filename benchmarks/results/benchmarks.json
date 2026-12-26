@@ -1,0 +1,152 @@
+{
+  "environment": {
+    "machine": {
+      "cpu": "AMD Ryzen 5 PRO 2500U w/ Radeon Vega Mobile Gfx",
+      "logical_cpus": 8,
+      "physical_cpus": 4,
+      "ram_gb": 7.0,
+      "os": "Windows-10-10.0.19045-SP0",
+      "python": "3.12.4",
+      "data_disk": "E:",
+      "versions": {
+        "pyspark": "4.2.1",
+        "confluent-kafka": "2.16.2",
+        "dbt-core": "1.10.23",
+        "feast": "0.68.0",
+        "mlflow": "3.18.0",
+        "prefect": "3.9.9",
+        "fastapi": "0.165.2",
+        "scikit-learn": "1.10.0",
+        "pandas": "2.3.3",
+        "pyarrow": "26.0.1"
+      },
+      "kafka": "3.9.1",
+      "postgresql": "13.23",
+      "java": "21",
+      "measured_at": "2026-12-26T09:05:36.536540+00:00"
+    }
+  },
+  "producer": {
+    "100000": {
+      "business_events": 100000,
+      "records": 101462,
+      "seconds": 11.4,
+      "records_per_second": 8872,
+      "undelivered": 0,
+      "delivered": 101462,
+      "peak_rss_mb": 42,
+      "per_topic": {
+        "ecommerce.activity": 88002,
+        "ecommerce.transactions": 12782,
+        "ecommerce.labels": 678
+      },
+      "kafka_disk_mb": 495
+    },
+    "1000000": {
+      "business_events": 1000000,
+      "records": 1045384,
+      "seconds": 125.5,
+      "records_per_second": 8332,
+      "undelivered": 0,
+      "delivered": 1045384,
+      "peak_rss_mb": 70,
+      "per_topic": {
+        "ecommerce.activity": 886364,
+        "ecommerce.transactions": 128372,
+        "ecommerce.labels": 30648
+      },
+      "kafka_disk_mb": 158
+    },
+    "10000000": {
+      "business_events": 10000000,
+      "records": 10766834,
+      "seconds": 1026.4,
+      "records_per_second": 10490,
+      "undelivered": 0,
+      "delivered": 10766834,
+      "peak_rss_mb": 77,
+      "per_topic": {
+        "ecommerce.activity": 8880364,
+        "ecommerce.transactions": 1311745,
+        "ecommerce.labels": 574725
+      },
+      "kafka_disk_mb": 1546
+    }
+  },
+  "validation": {
+    "1014592": {
+      "records": 1014592,
+      "valid": 1000868,
+      "seconds": 34.1,
+      "records_per_second": 29749
+    }
+  },
+  "spark_batch": {
+    "100000": {
+      "input_records": 100759,
+      "silver_rows_written": 97431,
+      "seconds": 41.0,
+      "records_per_second": 2456,
+      "master": "local[2]",
+      "generation": 8.4
+    },
+    "1000000": {
+      "input_records": 1115671,
+      "silver_rows_written": 1078760,
+      "seconds": 97.5,
+      "records_per_second": 11443,
+      "master": "local[2]",
+      "generation": 80.4
+    }
+  },
+  "api": {
+    "predict_fraud_c1": {
+      "requests": 300,
+      "concurrency": 1,
+      "p50_ms": 129.3,
+      "p95_ms": 183.7,
+      "p99_ms": 228.8,
+      "throughput_rps": 7.2
+    },
+    "predict_fraud_c4": {
+      "requests": 300,
+      "concurrency": 4,
+      "p50_ms": 516.9,
+      "p95_ms": 594.8,
+      "p99_ms": 1344.3,
+      "throughput_rps": 7.5
+    },
+    "predict_purchase_c1": {
+      "requests": 300,
+      "concurrency": 1,
+      "p50_ms": 95.4,
+      "p95_ms": 117.8,
+      "p99_ms": 150.7,
+      "throughput_rps": 10.3
+    },
+    "predict_purchase_c4": {
+      "requests": 300,
+      "concurrency": 4,
+      "p50_ms": 337.0,
+      "p95_ms": 411.0,
+      "p99_ms": 1122.6,
+      "throughput_rps": 11.2
+    },
+    "analytics_overview_c1": {
+      "requests": 300,
+      "concurrency": 1,
+      "p50_ms": 11.5,
+      "p95_ms": 14.3,
+      "p99_ms": 15.8,
+      "throughput_rps": 78.4
+    },
+    "analytics_overview_c4": {
+      "requests": 300,
+      "concurrency": 4,
+      "p50_ms": 16.9,
+      "p95_ms": 21.8,
+      "p99_ms": 472.2,
+      "throughput_rps": 169.8
+    }
+  }
+}

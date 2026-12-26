@@ -78,6 +78,10 @@ def postgres_down() -> dict[str, Any]:
         stack("up", "postgres")
     restarted = datetime.now(UTC)
     recovered = wait_until(lambda: get("/api/v1/analytics/overview").status_code == 200, 120)
+    # Predictions use other connections (Feast online store, MLflow registry): they must recover too.
+    body = {"customer_id": "C000042", "amount_usd": 120}
+    predictions = wait_until(lambda: httpx.post(f"{API}/api/v1/predict/fraud", json=body, timeout=60).status_code
+                             == 200, 120)
 
     publish(300, int(time.time()) % 1_000_000)  # Spark only reports progress when a micro-batch runs
 
@@ -88,7 +92,8 @@ def postgres_down() -> dict[str, Any]:
     streaming_monitoring = wait_until(progress_recorded, 180, every=5)
     return {"health_while_down": health["status"], "overview_status_while_down": overview.status_code,
             "overview_body": overview.json(), "warehouse_load_while_down": load_error,
-            "api_recovered_after_s": recovered, "spark_progress_recorded_again_after_s": streaming_monitoring}
+            "api_recovered_after_s": recovered, "predictions_recovered_after_s": predictions,
+            "spark_progress_recorded_again_after_s": streaming_monitoring}
 
 
 def produce_burst(n: int, seed: int, out: dict[str, Any]) -> None:

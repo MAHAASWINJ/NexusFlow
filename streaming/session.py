@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
 from pyspark.sql import SparkSession
@@ -48,6 +49,10 @@ def checkpoint_path(query: str) -> str:
 
 def build_spark(app_name: str, *, master: str | None = None, driver_memory: str | None = None) -> SparkSession:
     s = get_settings()
+    # Python workers must use this interpreter (the project venv, with pandas/pyarrow), not whatever
+    # "python" happens to be first on PATH.
+    os.environ.setdefault("PYSPARK_PYTHON", sys.executable)
+    os.environ.setdefault("PYSPARK_DRIVER_PYTHON", sys.executable)
     tmp = s.data_dir / "tmp" / "spark"
     tmp.mkdir(parents=True, exist_ok=True)
     builder = (

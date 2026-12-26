@@ -1,7 +1,7 @@
 {
   "postgres_down": {
     "ok": true,
-    "seconds": 43.0,
+    "seconds": 42.5,
     "detail": {
       "health_while_down": "degraded",
       "overview_status_while_down": 503,
@@ -9,10 +9,11 @@
         "detail": "warehouse database unavailable; retry shortly"
       },
       "warehouse_load_while_down": "OperationalError",
-      "api_recovered_after_s": 0.6,
-      "spark_progress_recorded_again_after_s": 30.5
+      "api_recovered_after_s": 0.4,
+      "predictions_recovered_after_s": 8.1,
+      "spark_progress_recorded_again_after_s": 25.4
     },
-    "ran_at": "2026-12-26T10:02:56.772692+00:00"
+    "ran_at": "2026-12-26T10:40:12.105503+00:00"
   },
   "kafka_down": {
     "ok": true,
