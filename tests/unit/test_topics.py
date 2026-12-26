@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from concurrent.futures import Future
 from types import SimpleNamespace
+from typing import ClassVar
 
 import pytest
 
@@ -12,7 +13,7 @@ from nexusflow.kafka import topics
 
 
 class FakeAdmin:
-    created: list = []
+    created: ClassVar[list] = []
 
     def __init__(self, conf):
         self.conf = conf
