@@ -62,7 +62,7 @@ def publish(
             delay = (em.emit_at - sim0).total_seconds() - (time.monotonic() - wall0)
             if delay > 0:
                 time.sleep(delay)
-        producer.send(em.topic, em.key, em.value)
+        producer.send(em.topic, em.key, {**em.value, "data_mode": "synthetic"})
         counts[em.topic] += 1
         if time.monotonic() - last_log > 10:
             log.info("published %s (sim time %s)", dict(counts), gen.clock.isoformat(timespec="seconds"))
@@ -71,7 +71,7 @@ def publish(
         for em in gen.drain():
             if em.emit_at > datetime.now(UTC):
                 break
-            producer.send(em.topic, em.key, em.value)
+            producer.send(em.topic, em.key, {**em.value, "data_mode": "synthetic"})
             counts[em.topic] += 1
     return counts
 
@@ -91,7 +91,8 @@ def publish_replay(producer: EventProducer, args: argparse.Namespace, now: datet
         items = sources.replay(now, end, shift)
     elif args.mode == "tail":
         # Widen the window until it holds enough records (nights and weekends are quiet).
-        days, found = 2, []
+        days = 2
+        found: list[sources.Emission] = []
         while len(found) < (args.events or 1000) and days < 60:
             found = [e for e in sources.replay(now - timedelta(days=days), now, shift) if e.emit_at <= now]
             days *= 2
@@ -112,7 +113,7 @@ def publish_replay(producer: EventProducer, args: argparse.Namespace, now: datet
                 time.sleep(min(delay, 1.0))
         elif em.emit_at > datetime.now(UTC):
             continue  # e.g. a label that is not due yet; realtime mode delivers it
-        producer.send(em.topic, em.key, em.value)
+        producer.send(em.topic, em.key, {**em.value, "data_mode": "batch"})
         counts[em.topic] += 1
         if time.monotonic() - last_log > 10:
             log.info("published %s (replay time %s)", dict(counts), em.emit_at.isoformat(timespec="seconds"))
@@ -150,7 +151,8 @@ def main() -> None:
             undelivered = producer.flush(120)
         elapsed, total = time.monotonic() - t0, sum(counts.values())
         log.info("done: %d records in %.1fs (%.0f/s); per topic %s; producer %s; undelivered %d",
-                 total, elapsed, total / max(elapsed, 1e-9), dict(counts), dict(producer.stats), undelivered)  # fmt: skip
+                 total, elapsed, total / max(elapsed, 1e-9), dict(counts), dict(producer.stats),
+                 undelivered)  # fmt: skip
         return
     if args.mode == "burst" and args.events is None:
         args.events = 10_000

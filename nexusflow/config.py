@@ -26,6 +26,20 @@ class Settings(BaseSettings):
 
     data_dir: Path = Field(default=ROOT / "data", validation_alias="NEXUSFLOW_DATA_DIR")
 
+    # Data source (docs/DATA_PIPELINES.md). Live mode fails visibly when its source is unavailable; it never
+    # switches to generated data. "synthetic" must be chosen explicitly.
+    data_mode: Literal["live", "batch", "synthetic"] = "live"
+    data_source: str = "wikimedia"
+    wikimedia_stream_url: str = "https://stream.wikimedia.org/v2/stream"
+    wikimedia_wikis: list[str] = ["enwiki", "dewiki", "frwiki", "eswiki", "itwiki", "jawiki"]
+    wikimedia_contact: str | None = None  # e-mail or URL for the User-Agent, as Wikimedia's policy asks
+    wikimedia_idle_timeout_s: float = Field(default=30, gt=0)  # the stream is never silent this long
+    # Webhook secrets; an endpoint without its secret is disabled.
+    shopify_webhook_secret: SecretStr | None = None
+    woocommerce_webhook_secret: SecretStr | None = None
+    stripe_webhook_secret: SecretStr | None = None
+    generic_webhook_secret: SecretStr | None = None
+
     # PostgreSQL
     postgres_host: str = "127.0.0.1"
     postgres_port: int = 15432
@@ -103,6 +117,12 @@ class Settings(BaseSettings):
         if self.kafka_auth == "aws-msk-iam" and not self.aws_region:
             raise ValueError("KAFKA_AUTH=aws-msk-iam needs AWS_REGION (the MSK cluster's region)")
         return self
+
+    def pseudonym_salt(self) -> str:
+        """Stable, installation-specific key for hashing public user names (derived from an existing secret)."""
+        import hashlib
+
+        return hashlib.sha256(b"nexusflow-pseudonym|" + self.jwt_secret.get_secret_value().encode()).hexdigest()
 
     @property
     def lake_root(self) -> Path:

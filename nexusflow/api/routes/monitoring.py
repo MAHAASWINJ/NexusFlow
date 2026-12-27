@@ -150,7 +150,7 @@ def kafka() -> dict[str, Any]:
     c = Consumer({"bootstrap.servers": bootstrap, "group.id": "nexusflow-api-offsets"})
     topics = []
     try:
-        for name in (Topics.ACTIVITY, Topics.TRANSACTIONS, Topics.DLQ, Topics.LABELS):
+        for name in (*Topics.INGEST, Topics.DLQ, Topics.LABELS):
             if name not in meta.topics:
                 continue
             parts = meta.topics[name].partitions

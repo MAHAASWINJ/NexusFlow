@@ -28,6 +28,8 @@ def topic_specs(partitions: int = 6) -> list[TopicSpec]:
         # Keyed by customer_id so one customer's events stay ordered within a partition.
         TopicSpec(Topics.ACTIVITY, partitions, 7 * DAY_MS, "browse, search, cart and checkout events"),
         TopicSpec(Topics.TRANSACTIONS, partitions, 7 * DAY_MS, "orders, payments, cancellations and refunds"),
+        # Keyed by page, so one page's edits stay ordered.
+        TopicSpec(Topics.EDITS, partitions, 7 * DAY_MS, "live wiki edits"),
         TopicSpec(Topics.DLQ, 3, 30 * DAY_MS, "records that failed parsing, validation or processing"),
         TopicSpec(Topics.LABELS, 3, 30 * DAY_MS, "delayed ground-truth labels for model monitoring"),
     ]

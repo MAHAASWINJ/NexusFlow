@@ -119,7 +119,7 @@ class PlatformCollector(Collector):
             end = _gauge("nexusflow_kafka_topic_end_offset", "Sum of partition end offsets", ["topic"])
             partitions = _gauge("nexusflow_kafka_topic_partitions", "Partitions per topic", ["topic"])
             self._ends: dict[str, dict[str, int]] = {}
-            for t in (Topics.ACTIVITY, Topics.TRANSACTIONS, Topics.DLQ, Topics.LABELS):
+            for t in (*Topics.INGEST, Topics.DLQ, Topics.LABELS):
                 if t not in meta.topics:
                     continue
                 marks = {

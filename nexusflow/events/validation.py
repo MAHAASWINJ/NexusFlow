@@ -1,8 +1,9 @@
 """Record validation and normalization, shared by Kafka consumers and the Spark job.
 
-``validate(record)`` returns a canonical record (all ``CANONICAL_FIELDS``, v1 and v2 schemas
-normalized, ``amount_usd`` derived; v3 fields a source does not record stay null) or the list of reasons it was rejected. It is a plain function
-over dicts so Spark can apply it with ``mapInPandas`` and every component uses identical rules.
+``validate(record)`` returns a canonical record (all ``CANONICAL_FIELDS``, v1 and v2 schemas normalized,
+``amount_usd`` derived; v3 fields a source does not record stay null) or the list of reasons it was rejected.
+It is a plain function over dicts, so Spark can apply it with ``mapInPandas`` and every component uses
+identical rules.
 
 Late events are *valid*: whether an event is too late for a window is decided by the streaming
 watermark, not here. Timestamps that are unparseable, implausibly old or in the future are invalid.
@@ -20,10 +21,12 @@ from typing import Any
 from nexusflow.events.schema import (
     CANONICAL_FIELDS,
     CURRENCIES,
+    DATA_MODES,
     FX_TO_USD,
     MAX_AMOUNT,
     MAX_QUANTITY,
     MONETARY_TYPES,
+    REQUIRED_ATTRIBUTES,
     SUPPORTED_SCHEMA_VERSIONS,
     TYPE_REQUIRED,
     V3_TYPES,
@@ -156,6 +159,13 @@ def validate(record: Any, now: datetime | None = None) -> ValidationResult:
     attributes = rec.get("attributes") if version >= 3 else None
     if attributes is not None and not isinstance(attributes, dict):
         errors.append("attributes must be an object")
+    elif attributes is not None:
+        absent = [a for a in REQUIRED_ATTRIBUTES.get(event_type, ()) if _blank(attributes.get(a))]
+        if absent:
+            errors.append("missing required field(s): " + ", ".join(f"attributes.{a}" for a in absent))
+    data_mode = rec.get("data_mode")
+    if not _blank(data_mode) and data_mode not in DATA_MODES:
+        errors.append(f"unknown data_mode {data_mode!r}")
 
     if errors:
         return ValidationResult(None, errors)

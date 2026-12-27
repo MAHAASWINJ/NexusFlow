@@ -42,9 +42,10 @@ CREATE TABLE IF NOT EXISTS raw.events (
     payment_method TEXT, failure_reason TEXT, device_type TEXT, device_os TEXT, country TEXT, source TEXT,
     schema_version INT, lateness_seconds DOUBLE PRECISION, is_late BOOLEAN,
     source_topic TEXT, source_partition INT, source_offset BIGINT,
-    attributes JSONB, loaded_at TIMESTAMPTZ NOT NULL DEFAULT now());
+    attributes JSONB, data_mode TEXT, loaded_at TIMESTAMPTZ NOT NULL DEFAULT now());
 -- Warehouses created before event contract v3
 ALTER TABLE raw.events ADD COLUMN IF NOT EXISTS attributes JSONB;
+ALTER TABLE raw.events ADD COLUMN IF NOT EXISTS data_mode TEXT;
 ALTER TABLE raw.events ALTER COLUMN customer_id DROP NOT NULL;
 CREATE INDEX IF NOT EXISTS events_event_ts ON raw.events (event_ts);
 CREATE INDEX IF NOT EXISTS events_customer_ts ON raw.events (customer_id, event_ts);
@@ -52,6 +53,11 @@ CREATE INDEX IF NOT EXISTS events_loaded_at ON raw.events (loaded_at);
 CREATE TABLE IF NOT EXISTS raw.fraud_labels (
     order_id TEXT PRIMARY KEY, customer_id TEXT, is_fraud BOOLEAN NOT NULL,
     transaction_ts TIMESTAMPTZ, label_ts TIMESTAMPTZ NOT NULL, loaded_at TIMESTAMPTZ NOT NULL DEFAULT now());
+-- Confirmed outcomes other than card/payment fraud, e.g. an edit that was reverted. One row per entity and kind.
+CREATE TABLE IF NOT EXISTS raw.outcomes (
+    entity_id TEXT NOT NULL, label_type TEXT NOT NULL, outcome BOOLEAN NOT NULL, source TEXT,
+    occurred_at TIMESTAMPTZ, label_ts TIMESTAMPTZ NOT NULL, submitted_by TEXT,
+    loaded_at TIMESTAMPTZ NOT NULL DEFAULT now(), PRIMARY KEY (entity_id, label_type));
 CREATE TABLE IF NOT EXISTS raw.quarantine (
     source_topic TEXT NOT NULL, source_partition INT NOT NULL, source_offset BIGINT NOT NULL,
     event_id TEXT, event_type TEXT, errors JSONB NOT NULL, raw_value TEXT, kafka_ts TIMESTAMPTZ,
@@ -88,6 +94,7 @@ EVENT_COLUMNS = [
     "source_partition",
     "source_offset",
     "attributes",
+    "data_mode",
 ]
 LABEL_COLUMNS = ["order_id", "customer_id", "is_fraud", "transaction_ts", "label_ts"]
 QUARANTINE_COLUMNS = [
@@ -173,7 +180,7 @@ def load_events(conn: psycopg.Connection, s: Settings, result: LoadResult) -> No
 def load_labels(conn: psycopg.Connection, s: Settings, result: LoadResult) -> None:
     for path in _pending(conn, "bronze_labels", committed_files(table_path("bronze", "events", settings=s))):
         table = ds.dataset(path, format="parquet").to_table(columns=["topic", "value"])
-        rows = []
+        rows, outcomes = [], []
         for topic, value in zip(table.column("topic").to_pylist(), table.column("value").to_pylist(), strict=True):
             if topic != "ecommerce.labels":
                 continue
@@ -181,7 +188,12 @@ def load_labels(conn: psycopg.Connection, s: Settings, result: LoadResult) -> No
                 lbl = json.loads(value)
             except (TypeError, ValueError):
                 continue
-            if lbl.get("label_type", "fraud") == "fraud" and lbl.get("order_id") and "is_fraud" in lbl:
+            if lbl.get("label_type") == "revert" and lbl.get("order_id") and lbl.get("label_timestamp"):
+                outcomes.append(
+                    (lbl["order_id"], "revert", bool(lbl.get("outcome")), lbl.get("source"),
+                     lbl.get("transaction_timestamp"), lbl["label_timestamp"])
+                )  # fmt: skip
+            elif lbl.get("label_type", "fraud") == "fraud" and lbl.get("order_id") and "is_fraud" in lbl:
                 rows.append(
                     (
                         lbl["order_id"],
@@ -193,9 +205,12 @@ def load_labels(conn: psycopg.Connection, s: Settings, result: LoadResult) -> No
                 )
         with conn.transaction():
             n = 0
+            if outcomes:  # the first confirmation counts; the source may repeat it
+                cols = ["entity_id", "label_type", "outcome", "source", "occurred_at", "label_ts"]
+                n = _copy_upsert(conn, "raw.outcomes", cols, outcomes, "entity_id, label_type")
             if rows:
                 # A later label for the same order replaces an earlier one (corrections).
-                n = _copy_upsert(
+                n += _copy_upsert(
                     conn,
                     "raw.fraud_labels",
                     LABEL_COLUMNS,
@@ -207,9 +222,9 @@ def load_labels(conn: psycopg.Connection, s: Settings, result: LoadResult) -> No
             conn.execute(
                 "INSERT INTO raw.load_manifest (source, file_path, rows_read, rows_inserted) "
                 "VALUES ('bronze_labels', %s, %s, %s)",
-                (path, len(rows), n),
+                (path, len(rows) + len(outcomes), n),
             )
-        result.add("bronze_labels", len(rows), n)
+        result.add("bronze_labels", len(rows) + len(outcomes), n)
 
 
 def load_quarantine(conn: psycopg.Connection, s: Settings, result: LoadResult) -> None:

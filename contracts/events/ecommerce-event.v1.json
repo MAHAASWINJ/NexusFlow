@@ -32,6 +32,18 @@
       "type": "string",
       "pattern": "^C\\d{6}$"
     },
+    "data_mode": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "enum": [
+        "live",
+        "batch",
+        "synthetic",
+        null
+      ]
+    },
     "device_os": {
       "type": [
         "string",

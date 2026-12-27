@@ -26,6 +26,7 @@ class EventType(StrEnum):
     REFUND_ISSUED = "refund_issued"
     ORDER_ITEM = "order_item"  # v3: one invoice line
     CARD_TRANSACTION = "card_transaction"  # v3: a card payment seen by the processor, not linked to an order
+    PAGE_EDIT = "page_edit"  # v3: one edit of a wiki page (live source)
 
 
 ACTIVITY_TYPES = frozenset(
@@ -62,19 +63,27 @@ MONETARY_TYPES = frozenset(
 # Card processors report zero-amount transactions (card verifications); everything else must be positive.
 ZERO_AMOUNT_TYPES = frozenset({EventType.CARD_TRANSACTION})
 # Event types introduced with v3; older versions never carried them.
-V3_TYPES = frozenset({EventType.ORDER_ITEM, EventType.CARD_TRANSACTION})
+V3_TYPES = frozenset({EventType.ORDER_ITEM, EventType.CARD_TRANSACTION, EventType.PAGE_EDIT})
+# Attributes an event type cannot do without.
+REQUIRED_ATTRIBUTES: dict[str, tuple[str, ...]] = {
+    EventType.PAGE_EDIT: ("wiki", "rev_id", "title", "namespace", "user_key", "user_kind", "new_len"),
+}
+DATA_MODES = ("live", "batch", "synthetic")  # provenance: how the record entered the platform
 
 
 class Topics:
     ACTIVITY = "ecommerce.activity"
     TRANSACTIONS = "ecommerce.transactions"
     DLQ = "ecommerce.dlq"
+    EDITS = "wiki.edits"  # live public edits (nexusflow.connectors.wikimedia)
     LABELS = "ecommerce.labels"  # delayed ground-truth labels (fraud outcomes), for model monitoring
 
-    INGEST = (ACTIVITY, TRANSACTIONS)
+    INGEST = (ACTIVITY, TRANSACTIONS, EDITS)
 
 
 def topic_for(event_type: str) -> str:
+    if event_type == EventType.PAGE_EDIT:
+        return Topics.EDITS
     return Topics.TRANSACTIONS if event_type in TRANSACTION_TYPES else Topics.ACTIVITY
 
 
@@ -113,6 +122,7 @@ TYPE_REQUIRED: dict[str, tuple[str, ...]] = {
     EventType.REFUND_ISSUED: ("order_id", "amount", "currency"),
     EventType.ORDER_ITEM: ("order_id", "product_id", "quantity", "amount", "currency"),
     EventType.CARD_TRANSACTION: ("order_id", "amount", "currency", "attributes"),
+    EventType.PAGE_EDIT: ("order_id", "attributes"),
 }
 
 # Canonical column order used by Spark, the lakehouse and the warehouse.
@@ -138,6 +148,7 @@ CANONICAL_FIELDS = (
     "source",
     "schema_version",
     "attributes",  # JSON object as text (v3), e.g. a line's description or a card transaction's components
+    "data_mode",
 )
 
 SUPPORTED_SCHEMA_VERSIONS = (1, 2, 3)

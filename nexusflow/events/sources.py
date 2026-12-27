@@ -135,7 +135,7 @@ def _convert_sheet(archive: Path, sheet: int, out: Path) -> None:
     expected = ["Invoice", "StockCode", "Description", "Quantity", "InvoiceDate", "Price", "Customer ID", "Country"]
     if rows[0] != expected:
         raise SystemExit(f"unexpected columns in sheet {sheet}: {rows[0]}")
-    df = pd.DataFrame(rows[1:], columns=["invoice", "code", "description", "quantity", "ts", "price", "customer", "country"])  # fmt: skip
+    df = pd.DataFrame(rows[1:], columns=["invoice", "code", "description", "quantity", "ts", "price", "customer", "country"])  # noqa: E501  # fmt: skip
     # Excel day numbers, rounded to the minute the retailer recorded
     minutes = (df["ts"].astype(float) * 1440).round()
     df["ts"] = pd.Timestamp("1899-12-30", tz="UTC") + pd.to_timedelta(minutes, unit="min")

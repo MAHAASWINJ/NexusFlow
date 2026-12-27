@@ -25,7 +25,7 @@ from psycopg_pool import PoolTimeout
 from nexusflow.api import db
 from nexusflow.api.live import feed
 from nexusflow.api.metrics import HTTP_LATENCY, HTTP_REQUESTS, REGISTRY, route_template
-from nexusflow.api.routes import analytics, auth, ml, monitoring
+from nexusflow.api.routes import analytics, auth, ingest, ml, monitoring
 from nexusflow.api.security import audit, decode_token, limiter, rate_limit_key, require
 from nexusflow.config import ROOT, get_settings
 
@@ -68,7 +68,11 @@ app.add_middleware(
 )
 
 STATE_CHANGING = {"POST", "PUT", "PATCH", "DELETE"}
-NOT_AUDITED = ("/api/v1/auth/login", "/api/v1/predict/")  # login audits itself; predictions are logged elsewhere
+NOT_AUDITED = (
+    "/api/v1/auth/login",
+    "/api/v1/predict/",
+    "/api/v1/ingest/",
+)  # login audits itself; predictions are logged elsewhere
 CSP = (
     "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
     "connect-src 'self' ws: wss:; frame-ancestors 'none'; base-uri 'self'"
@@ -115,6 +119,7 @@ app.include_router(auth.router)
 app.include_router(analytics.router)
 app.include_router(ml.router)
 app.include_router(monitoring.router)
+app.include_router(ingest.router)
 
 
 @app.get("/health", tags=["system"])

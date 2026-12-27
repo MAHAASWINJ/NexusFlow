@@ -37,12 +37,13 @@ from pyspark.sql.streaming import StreamingQueryListener
 
 from nexusflow.aws import msk
 from nexusflow.config import get_settings
+from nexusflow.events.schema import Topics
 from streaming.session import build_spark, checkpoint_path, lake_path
 from streaming.transforms import PARSED_DDL, parse_and_validate
 
 log = logging.getLogger("nexusflow.streaming")
 
-INGEST_TOPICS = "ecommerce.activity,ecommerce.transactions"
+INGEST_TOPICS = ",".join(Topics.INGEST)
 LABEL_TOPIC = "ecommerce.labels"
 DLQ_TOPIC = "ecommerce.dlq"
 TRIGGER = get_settings().stream_trigger
@@ -233,6 +234,7 @@ def gold_metrics_query(spark: SparkSession):
             F.sum(_is("payment_failed")).alias("payments_failed"),
             F.sum(_is("refund_issued")).alias("refunds"),
             F.sum(_is("card_transaction")).alias("card_transactions"),
+            F.sum(_is("page_edit")).alias("page_edits"),
             F.round(F.sum(F.when(paid, F.col("amount_usd")).otherwise(0.0)), 2).alias("revenue_usd"),
             F.round(F.sum(F.when(F.col("event_type") == "refund_issued", F.col("amount_usd")).otherwise(0.0)), 2).alias(
                 "refunds_usd"

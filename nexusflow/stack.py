@@ -419,6 +419,13 @@ SERVICES: dict[str, Service] = {
         supervised=True,
         depends=["postgres", "kafka"],
     ),
+    "ingest": Service(  # the configured live source (DATA_MODE, DATA_SOURCE)
+        "ingest",
+        None,
+        lambda s: [str(PYTHON), "-m", "nexusflow.connectors.run", "live"],
+        supervised=True,
+        depends=["postgres", "kafka"],
+    ),
     "prefect": Service(
         "prefect",
         14200,
@@ -486,6 +493,7 @@ SERVICES: dict[str, Service] = {
 GROUPS = {
     "core": ["postgres", "kafka"],
     "streaming": ["spark-streaming"],
+    "sources": ["ingest"],
     "orchestration": ["prefect", "flows"],
     "app": ["api"],
     "observability": ["prometheus", "grafana"],
@@ -493,7 +501,7 @@ GROUPS = {
     "spark-cluster": ["spark-master", *(f"spark-worker-{n}" for n in SPARK_WORKERS)],
 }
 GROUPS["distributed"] = GROUPS["kafka-cluster"] + GROUPS["spark-cluster"]
-GROUPS["all"] = [n for g in ("core", "streaming", "orchestration", "app") for n in GROUPS[g]]
+GROUPS["all"] = [n for g in ("core", "streaming", "sources", "orchestration", "app") for n in GROUPS[g]]
 
 
 def resolve(targets: list[str]) -> list[str]:

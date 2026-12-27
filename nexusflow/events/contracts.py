@@ -30,6 +30,7 @@ from typing import Any
 
 from nexusflow.events.schema import (
     CURRENCIES,
+    DATA_MODES,
     MAX_QUANTITY,
     SUPPORTED_SCHEMA_VERSIONS,
     TYPE_REQUIRED,
@@ -69,6 +70,7 @@ def _properties(version: int) -> dict[str, Any]:
         "country": _NON_EMPTY,
         "source": _NON_EMPTY,
         "schema_version": {"const": version},
+        "data_mode": {"type": ["string", "null"], "enum": [*DATA_MODES, None]},
     }
     if version == 1:
         props["amount"] = {"type": ["number", "null"], "exclusiveMinimum": 0}
