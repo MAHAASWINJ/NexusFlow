@@ -1,7 +1,7 @@
 """Record validation and normalization, shared by Kafka consumers and the Spark job.
 
 ``validate(record)`` returns a canonical record (all ``CANONICAL_FIELDS``, v1 and v2 schemas
-normalized, ``amount_usd`` derived) or the list of reasons it was rejected. It is a plain function
+normalized, ``amount_usd`` derived; v3 fields a source does not record stay null) or the list of reasons it was rejected. It is a plain function
 over dicts so Spark can apply it with ``mapInPandas`` and every component uses identical rules.
 
 Late events are *valid*: whether an event is too late for a window is decided by the streaming
@@ -10,6 +10,7 @@ watermark, not here. Timestamps that are unparseable, implausibly old or in the 
 
 from __future__ import annotations
 
+import json
 import math
 import re
 from dataclasses import dataclass, field
@@ -18,19 +19,23 @@ from typing import Any
 
 from nexusflow.events.schema import (
     CANONICAL_FIELDS,
-    COMMON_REQUIRED,
     CURRENCIES,
     FX_TO_USD,
     MAX_AMOUNT,
+    MAX_QUANTITY,
     MONETARY_TYPES,
     SUPPORTED_SCHEMA_VERSIONS,
     TYPE_REQUIRED,
+    V3_TYPES,
+    ZERO_AMOUNT_TYPES,
+    required_fields,
 )
 
 FUTURE_TOLERANCE = timedelta(minutes=5)  # allowed producer clock skew
 EARLIEST_VALID = datetime(2020, 1, 1, tzinfo=UTC)
 _CUSTOMER_ID = re.compile(r"^C\d{6}$")
 _PRODUCT_ID = re.compile(r"^P\d{5}$")
+_STOCK_CODE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _.-]{0,19}$")  # v3: the source system's own product codes
 _FRACTION = re.compile(r"\.(\d+)(?=[+-]\d{2}:\d{2}$|$)")
 _EVENT_ID = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 
@@ -99,8 +104,10 @@ def validate(record: Any, now: datetime | None = None) -> ValidationResult:
     event_type = rec.get("event_type")
     if event_type not in TYPE_REQUIRED:
         return ValidationResult(None, [f"unknown event_type {event_type!r}"])
+    if event_type in V3_TYPES and version < 3:
+        return ValidationResult(None, [f"event_type {event_type!r} needs schema_version 3"])
 
-    missing = [f for f in (*COMMON_REQUIRED, *TYPE_REQUIRED[event_type]) if _blank(rec.get(f))]
+    missing = [f for f in (*required_fields(version), *TYPE_REQUIRED[event_type]) if _blank(rec.get(f))]
     if missing:
         errors.append("missing required field(s): " + ", ".join(missing))
 
@@ -108,7 +115,8 @@ def validate(record: Any, now: datetime | None = None) -> ValidationResult:
         errors.append("event_id is not a UUID")
     if not _blank(rec.get("customer_id")) and not _CUSTOMER_ID.match(str(rec["customer_id"])):
         errors.append(f"malformed customer_id {rec['customer_id']!r}")
-    if not _blank(rec.get("product_id")) and not _PRODUCT_ID.match(str(rec["product_id"])):
+    product_pattern = _STOCK_CODE if version >= 3 else _PRODUCT_ID
+    if not _blank(rec.get("product_id")) and not product_pattern.match(str(rec["product_id"])):
         errors.append(f"malformed product_id {rec['product_id']!r}")
 
     ts = parse_timestamp(rec.get("event_timestamp"))
@@ -127,7 +135,7 @@ def validate(record: Any, now: datetime | None = None) -> ValidationResult:
         except (TypeError, ValueError):
             errors.append(f"amount is not numeric: {rec['amount']!r}")
         else:
-            if not math.isfinite(amount) or amount <= 0:
+            if not math.isfinite(amount) or amount < 0 or (amount == 0 and event_type not in ZERO_AMOUNT_TYPES):
                 errors.append(f"amount must be positive, got {rec['amount']!r}")
                 amount = None
     currency = rec.get("currency")
@@ -141,9 +149,13 @@ def validate(record: Any, now: datetime | None = None) -> ValidationResult:
         isinstance(quantity, bool)
         or not isinstance(quantity, int | float)
         or quantity != int(quantity)
-        or not 1 <= int(quantity) <= 100
+        or not 1 <= int(quantity) <= MAX_QUANTITY[version]
     ):
-        errors.append(f"quantity must be an integer from 1 to 100, got {quantity!r}")
+        errors.append(f"quantity must be an integer from 1 to {MAX_QUANTITY[version]}, got {quantity!r}")
+
+    attributes = rec.get("attributes") if version >= 3 else None
+    if attributes is not None and not isinstance(attributes, dict):
+        errors.append("attributes must be an object")
 
     if errors:
         return ValidationResult(None, errors)
@@ -156,5 +168,6 @@ def validate(record: Any, now: datetime | None = None) -> ValidationResult:
     assert currency is not None or amount is None  # required for monetary events, checked above
     canonical["amount_usd"] = round(amount * FX_TO_USD[str(currency)], 2) if amount is not None else None
     canonical["quantity"] = int(quantity) if quantity is not None and not _blank(quantity) else None
+    canonical["attributes"] = json.dumps(attributes, separators=(",", ":")) if attributes else None
     canonical["schema_version"] = int(str(version))  # validated as 1 or 2 above
     return ValidationResult(canonical)

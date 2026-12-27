@@ -2,7 +2,10 @@
 
 Schema version 1 is the original contract. Version 2 (introduced mid-stream to exercise schema
 evolution) nests device information (``device: {type, os}``) instead of ``device_type`` and sends
-``amount`` as a decimal string. ``nexusflow.events.validation`` normalizes both to the canonical form.
+``amount`` as a decimal string. Version 3 is for sources that are not a web shop front end (invoicing
+systems, card processors): what such a source does not record (device, session, country, sometimes the
+customer) may be absent instead of being filled with invented values, and ``attributes`` carries
+source-specific facts. ``nexusflow.events.validation`` normalizes all versions to the canonical form.
 """
 
 from __future__ import annotations
@@ -21,6 +24,8 @@ class EventType(StrEnum):
     PAYMENT_FAILED = "payment_failed"
     ORDER_CANCELLED = "order_cancelled"
     REFUND_ISSUED = "refund_issued"
+    ORDER_ITEM = "order_item"  # v3: one invoice line
+    CARD_TRANSACTION = "card_transaction"  # v3: a card payment seen by the processor, not linked to an order
 
 
 ACTIVITY_TYPES = frozenset(
@@ -39,12 +44,25 @@ TRANSACTION_TYPES = frozenset(
         EventType.PAYMENT_FAILED,
         EventType.ORDER_CANCELLED,
         EventType.REFUND_ISSUED,
+        EventType.ORDER_ITEM,
+        EventType.CARD_TRANSACTION,
     }
 )
 # Event types that carry money and must have a valid positive amount.
 MONETARY_TYPES = frozenset(
-    {EventType.ORDER_CREATED, EventType.PAYMENT_COMPLETED, EventType.PAYMENT_FAILED, EventType.REFUND_ISSUED}
+    {
+        EventType.ORDER_CREATED,
+        EventType.PAYMENT_COMPLETED,
+        EventType.PAYMENT_FAILED,
+        EventType.REFUND_ISSUED,
+        EventType.ORDER_ITEM,
+        EventType.CARD_TRANSACTION,
+    }
 )
+# Card processors report zero-amount transactions (card verifications); everything else must be positive.
+ZERO_AMOUNT_TYPES = frozenset({EventType.CARD_TRANSACTION})
+# Event types introduced with v3; older versions never carried them.
+V3_TYPES = frozenset({EventType.ORDER_ITEM, EventType.CARD_TRANSACTION})
 
 
 class Topics:
@@ -73,6 +91,14 @@ COMMON_REQUIRED = (
     "schema_version",
 )
 
+# What every v3 event must carry; the other common fields are validated only when present.
+V3_REQUIRED = ("event_id", "event_type", "event_timestamp", "source", "schema_version")
+
+
+def required_fields(version: int) -> tuple[str, ...]:
+    return V3_REQUIRED if version >= 3 else COMMON_REQUIRED
+
+
 # Additional fields required per event type (canonical names, after v2 normalization).
 TYPE_REQUIRED: dict[str, tuple[str, ...]] = {
     EventType.PRODUCT_VIEW: ("product_id",),
@@ -85,6 +111,8 @@ TYPE_REQUIRED: dict[str, tuple[str, ...]] = {
     EventType.PAYMENT_FAILED: ("order_id", "amount", "currency", "payment_method", "failure_reason"),
     EventType.ORDER_CANCELLED: ("order_id",),
     EventType.REFUND_ISSUED: ("order_id", "amount", "currency"),
+    EventType.ORDER_ITEM: ("order_id", "product_id", "quantity", "amount", "currency"),
+    EventType.CARD_TRANSACTION: ("order_id", "amount", "currency", "attributes"),
 }
 
 # Canonical column order used by Spark, the lakehouse and the warehouse.
@@ -109,9 +137,10 @@ CANONICAL_FIELDS = (
     "country",
     "source",
     "schema_version",
+    "attributes",  # JSON object as text (v3), e.g. a line's description or a card transaction's components
 )
 
-SUPPORTED_SCHEMA_VERSIONS = (1, 2)
+SUPPORTED_SCHEMA_VERSIONS = (1, 2, 3)
 CURRENCIES = ("USD", "EUR", "GBP", "INR")
 # Fixed demonstration exchange rates (to USD); real systems would use a dated rates table.
 FX_TO_USD = {"USD": 1.0, "EUR": 1.08, "GBP": 1.27, "INR": 0.012}
@@ -119,5 +148,7 @@ DEVICE_TYPES = ("desktop", "mobile", "tablet")
 COUNTRIES = ("US", "GB", "DE", "FR", "IN", "CA")
 COUNTRY_CURRENCY = {"US": "USD", "CA": "USD", "GB": "GBP", "DE": "EUR", "FR": "EUR", "IN": "INR"}
 PAYMENT_METHODS = ("card", "paypal", "upi", "bank_transfer")
-SOURCES = ("web-frontend", "mobile-app", "order-service", "payment-service")
-MAX_AMOUNT = 50_000.0  # amounts above this (in the event's currency, USD-equivalent) are rejected as invalid
+SOURCES = ("web-frontend", "mobile-app", "order-service", "payment-service", "retail-invoicing", "card-processor")
+MAX_QUANTITY = {1: 100, 2: 100, 3: 100_000}  # v3 includes wholesale order lines
+# Wholesale invoices reach 215,000 USD (docs/real-data.md), so the limit only stops corrupt values.
+MAX_AMOUNT = 500_000.0  # amounts above this (in the event's currency, USD-equivalent) are rejected as invalid

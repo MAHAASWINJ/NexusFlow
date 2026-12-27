@@ -2,7 +2,7 @@ version: 2
 
 models:
   - name: dim_customers
-    description: One row per customer seen in any event.
+    description: One row per identified customer.
     columns:
       - name: customer_id
         tests: [unique, not_null]
@@ -20,8 +20,8 @@ models:
       - name: order_id
         tests: [unique, not_null]
       - name: customer_id
+        description: Null for guest orders.
         tests:
-          - not_null
           - relationships:
               to: ref('dim_customers')
               field: customer_id

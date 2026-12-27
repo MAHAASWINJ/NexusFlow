@@ -1,4 +1,5 @@
--- One row per validated event, typed and with UTC dates.
+-- One row per validated shop event, typed and with UTC dates. Card-processor transactions are a separate
+-- source with no link to shop customers or orders: see stg_card_transactions.
 select
     event_id,
     event_type,
@@ -23,6 +24,7 @@ select
     country,
     source,
     schema_version,
+    attributes,
     lateness_seconds,
     coalesce(is_late, false) as is_late,
     source_topic,
@@ -30,3 +32,4 @@ select
     source_offset,
     loaded_at
 from {{ source('raw', 'events') }}
+where event_type <> 'card_transaction'

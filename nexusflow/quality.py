@@ -86,8 +86,12 @@ def run_checks(conn: psycopg.Connection, s: Settings, window_hours: int = 24) ->
             )
         )
 
-    # 3. Required fields: null customer_id / event_ts / event_type in the warehouse (should be impossible).
-    (nulls,) = q("SELECT count(*) FROM raw.events WHERE customer_id IS NULL OR event_ts IS NULL OR event_type IS NULL")
+    # 3. Required fields missing in the warehouse (should be impossible). Since contract v3 the customer is
+    #    optional: guest invoices and card transactions have none.
+    (nulls,) = q(
+        "SELECT count(*) FROM raw.events WHERE event_ts IS NULL OR event_type IS NULL "
+        "OR (customer_id IS NULL AND schema_version < 3)"
+    )
     results.append(CheckResult("required_field_nulls", "fail" if nulls else "pass", nulls, 1, 1, {}))
 
     # 4. Payments must carry an amount and an order.

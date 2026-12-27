@@ -1,5 +1,5 @@
--- One row per customer. home_country / usual_device are the most frequent values seen.
-with ev as (select * from {{ ref('stg_events') }}),
+-- One row per identified customer (guest orders have no customer_id). home_country / usual_device are the most frequent values seen.
+with ev as (select * from {{ ref('stg_events') }} where customer_id is not null),
 country_rank as (
     select customer_id, country,
            row_number() over (partition by customer_id order by count(*) desc, country) as rn
@@ -13,7 +13,7 @@ device_rank as (
 orders as (
     select customer_id, count(*) filter (where paid_ts is not null) as paid_orders,
            coalesce(sum(paid_amount_usd), 0) as lifetime_spend_usd, max(paid_ts) as last_purchase_ts
-    from {{ ref('int_orders') }} group by customer_id
+    from {{ ref('int_orders') }} where customer_id is not null group by customer_id
 )
 select
     ev.customer_id,

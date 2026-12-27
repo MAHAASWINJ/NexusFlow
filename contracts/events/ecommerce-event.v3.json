@@ -1,0 +1,538 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/MAHAASWINJ/NexusFlow/contracts/events/ecommerce-event.v3.json",
+  "title": "NexusFlow e-commerce event, schema version 3",
+  "type": "object",
+  "properties": {
+    "amount": {
+      "type": [
+        "number",
+        "null"
+      ],
+      "minimum": 0
+    },
+    "attributes": {
+      "type": [
+        "object",
+        "null"
+      ]
+    },
+    "country": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "currency": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "enum": [
+        "USD",
+        "EUR",
+        "GBP",
+        "INR",
+        null
+      ]
+    },
+    "customer_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^C\\d{6}$"
+    },
+    "device_os": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "device_type": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "event_id": {
+      "type": "string",
+      "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"
+    },
+    "event_timestamp": {
+      "type": "string",
+      "format": "date-time",
+      "minLength": 1
+    },
+    "event_type": {
+      "type": "string",
+      "enum": [
+        "add_to_cart",
+        "card_transaction",
+        "checkout_started",
+        "order_cancelled",
+        "order_created",
+        "order_item",
+        "payment_completed",
+        "payment_failed",
+        "product_search",
+        "product_view",
+        "refund_issued",
+        "remove_from_cart"
+      ]
+    },
+    "failure_reason": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "ingestion_timestamp": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "format": "date-time"
+    },
+    "order_id": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "payment_method": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "product_id": {
+      "type": [
+        "string",
+        "null"
+      ],
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9 _.-]{0,19}$"
+    },
+    "quantity": {
+      "type": [
+        "integer",
+        "null"
+      ],
+      "minimum": 1,
+      "maximum": 100000
+    },
+    "schema_version": {
+      "const": 3
+    },
+    "search_query": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "session_id": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "source": {
+      "type": "string",
+      "minLength": 1
+    }
+  },
+  "required": [
+    "event_id",
+    "event_type",
+    "event_timestamp",
+    "source",
+    "schema_version"
+  ],
+  "additionalProperties": true,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "const": "add_to_cart"
+          }
+        },
+        "required": [
+          "event_type"
+        ]
+      },
+      "then": {
+        "required": [
+          "product_id",
+          "quantity"
+        ],
+        "properties": {
+          "product_id": {
+            "not": {
+              "type": "null"
+            }
+          },
+          "quantity": {
+            "not": {
+              "type": "null"
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "const": "card_transaction"
+          }
+        },
+        "required": [
+          "event_type"
+        ]
+      },
+      "then": {
+        "required": [
+          "order_id",
+          "amount",
+          "currency",
+          "attributes"
+        ],
+        "properties": {
+          "order_id": {
+            "not": {
+              "type": "null"
+            }
+          },
+          "amount": {
+            "not": {
+              "type": "null"
+            }
+          },
+          "currency": {
+            "not": {
+              "type": "null"
+            }
+          },
+          "attributes": {
+            "not": {
+              "type": "null"
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "const": "order_cancelled"
+          }
+        },
+        "required": [
+          "event_type"
+        ]
+      },
+      "then": {
+        "required": [
+          "order_id"
+        ],
+        "properties": {
+          "order_id": {
+            "not": {
+              "type": "null"
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "const": "order_created"
+          }
+        },
+        "required": [
+          "event_type"
+        ]
+      },
+      "then": {
+        "required": [
+          "order_id",
+          "amount",
+          "currency"
+        ],
+        "properties": {
+          "order_id": {
+            "not": {
+              "type": "null"
+            }
+          },
+          "amount": {
+            "not": {
+              "type": "null"
+            },
+            "exclusiveMinimum": 0
+          },
+          "currency": {
+            "not": {
+              "type": "null"
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "const": "order_item"
+          }
+        },
+        "required": [
+          "event_type"
+        ]
+      },
+      "then": {
+        "required": [
+          "order_id",
+          "product_id",
+          "quantity",
+          "amount",
+          "currency"
+        ],
+        "properties": {
+          "order_id": {
+            "not": {
+              "type": "null"
+            }
+          },
+          "product_id": {
+            "not": {
+              "type": "null"
+            }
+          },
+          "quantity": {
+            "not": {
+              "type": "null"
+            }
+          },
+          "amount": {
+            "not": {
+              "type": "null"
+            },
+            "exclusiveMinimum": 0
+          },
+          "currency": {
+            "not": {
+              "type": "null"
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "const": "payment_completed"
+          }
+        },
+        "required": [
+          "event_type"
+        ]
+      },
+      "then": {
+        "required": [
+          "order_id",
+          "amount",
+          "currency",
+          "payment_method"
+        ],
+        "properties": {
+          "order_id": {
+            "not": {
+              "type": "null"
+            }
+          },
+          "amount": {
+            "not": {
+              "type": "null"
+            },
+            "exclusiveMinimum": 0
+          },
+          "currency": {
+            "not": {
+              "type": "null"
+            }
+          },
+          "payment_method": {
+            "not": {
+              "type": "null"
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "const": "payment_failed"
+          }
+        },
+        "required": [
+          "event_type"
+        ]
+      },
+      "then": {
+        "required": [
+          "order_id",
+          "amount",
+          "currency",
+          "payment_method",
+          "failure_reason"
+        ],
+        "properties": {
+          "order_id": {
+            "not": {
+              "type": "null"
+            }
+          },
+          "amount": {
+            "not": {
+              "type": "null"
+            },
+            "exclusiveMinimum": 0
+          },
+          "currency": {
+            "not": {
+              "type": "null"
+            }
+          },
+          "payment_method": {
+            "not": {
+              "type": "null"
+            }
+          },
+          "failure_reason": {
+            "not": {
+              "type": "null"
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "const": "product_search"
+          }
+        },
+        "required": [
+          "event_type"
+        ]
+      },
+      "then": {
+        "required": [
+          "search_query"
+        ],
+        "properties": {
+          "search_query": {
+            "not": {
+              "type": "null"
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "const": "product_view"
+          }
+        },
+        "required": [
+          "event_type"
+        ]
+      },
+      "then": {
+        "required": [
+          "product_id"
+        ],
+        "properties": {
+          "product_id": {
+            "not": {
+              "type": "null"
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "const": "refund_issued"
+          }
+        },
+        "required": [
+          "event_type"
+        ]
+      },
+      "then": {
+        "required": [
+          "order_id",
+          "amount",
+          "currency"
+        ],
+        "properties": {
+          "order_id": {
+            "not": {
+              "type": "null"
+            }
+          },
+          "amount": {
+            "not": {
+              "type": "null"
+            },
+            "exclusiveMinimum": 0
+          },
+          "currency": {
+            "not": {
+              "type": "null"
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "const": "remove_from_cart"
+          }
+        },
+        "required": [
+          "event_type"
+        ]
+      },
+      "then": {
+        "required": [
+          "product_id"
+        ],
+        "properties": {
+          "product_id": {
+            "not": {
+              "type": "null"
+            }
+          }
+        }
+      }
+    }
+  ],
+  "x-compatibility": "BACKWARD"
+}

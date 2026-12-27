@@ -576,6 +576,9 @@ def init_postgres(s: Settings) -> None:
             f"\n# NexusFlow (nexusflow.stack)\nport = {s.postgres_port}\nlisten_addresses = '127.0.0.1'\n"
             "shared_buffers = 64MB\nwork_mem = 8MB\nmax_connections = 80\n"
             "logging_collector = off\ntimezone = 'UTC'\n"
+            # TCP only. Debian and Ubuntu builds default to /var/run/postgresql, which only the postgres
+            # system user can write, so a cluster owned by a normal user would not start there.
+            "unix_socket_directories = ''\n"
         )
     print(f"postgres: cluster initialized in {pgdata}")
 

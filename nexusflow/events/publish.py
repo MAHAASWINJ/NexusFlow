@@ -1,14 +1,21 @@
-"""Publish generated events to Kafka.
+"""Publish events to Kafka: real datasets replayed (default), or generated load for tests and benchmarks.
 
 Examples:
-  python -m nexusflow.events.publish --mode realtime --rate 50 --duration 300
-  python -m nexusflow.events.publish --mode backfill --days 3 --rate 20
-  python -m nexusflow.events.publish --mode burst --events 100000 --no-faults
+  python -m nexusflow.events.publish --mode backfill                 # all real history up to now
+  python -m nexusflow.events.publish --mode backfill --months 6      # the most recent six months of it
+  python -m nexusflow.events.publish --mode realtime                 # continue live from now
+  python -m nexusflow.events.publish --mode tail --events 2000       # the newest records again (idempotency)
+  python -m nexusflow.events.publish --source generator --mode burst --events 100000 --no-faults
+
+Sources:
+  replay     public retail and card-transaction datasets (nexusflow.events.sources, docs/real-data.md)
+  generator  the synthetic load generator, with fault injection (nexusflow.events.generator)
 
 Modes:
-  realtime  event time follows the wall clock; records are delivered when their simulated time comes
-  backfill  simulated history from N days ago until now, delivered as fast as possible
-  burst     N events in the recent past (never future-dated), delivered as fast as possible (benchmarks)
+  realtime  records are delivered when their time comes on the wall clock
+  backfill  history until now, delivered as fast as possible
+  tail      replay only: the last N records before now, once more; their ids make them duplicates
+  burst     generator only: N events in the recent past, as fast as possible (benchmarks)
 """
 
 from __future__ import annotations
@@ -69,23 +76,82 @@ def publish(
     return counts
 
 
+def publish_replay(producer: EventProducer, args: argparse.Namespace, now: datetime) -> Counter[str]:
+    """Replay the real datasets. A long history is sent in time order, so event time only moves forward."""
+    from itertools import chain
+
+    from nexusflow.events import sources
+
+    if not sources.available():
+        raise SystemExit("datasets missing; run: python -m nexusflow.events.sources fetch")
+    shift = sources.load_shift(now=now)
+    first = sources.RETAIL_START + shift.retail
+    if args.mode == "realtime":
+        end = now + timedelta(seconds=args.duration) if args.duration else sources.RETAIL_END + shift.retail
+        items = sources.replay(now, end, shift)
+    elif args.mode == "tail":
+        # Widen the window until it holds enough records (nights and weekends are quiet).
+        days, found = 2, []
+        while len(found) < (args.events or 1000) and days < 60:
+            found = [e for e in sources.replay(now - timedelta(days=days), now, shift) if e.emit_at <= now]
+            days *= 2
+        items = iter(found[-(args.events or 1000) :])
+    else:
+        start = max(first, now - timedelta(days=args.months * 30.4375)) if args.months else first
+        items = sources.replay(start, now, shift)
+    counts: Counter[str] = Counter()
+    last_log = time.monotonic()
+    head = next(items, None)
+    if head is None:
+        log.warning("no records in this window: the replayed history ends %s", sources.RETAIL_END + shift.retail)
+        return counts
+    for em in chain([head], items):
+        if args.mode == "realtime":
+            while (delay := (em.emit_at - datetime.now(UTC)).total_seconds()) > 0:
+                producer.poll()
+                time.sleep(min(delay, 1.0))
+        elif em.emit_at > datetime.now(UTC):
+            continue  # e.g. a label that is not due yet; realtime mode delivers it
+        producer.send(em.topic, em.key, em.value)
+        counts[em.topic] += 1
+        if time.monotonic() - last_log > 10:
+            log.info("published %s (replay time %s)", dict(counts), em.emit_at.isoformat(timespec="seconds"))
+            last_log = time.monotonic()
+    return counts
+
+
 def main() -> None:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--mode", choices=("realtime", "backfill", "burst"), default="realtime")
+    p.add_argument("--mode", choices=("realtime", "backfill", "tail", "burst"), default="realtime")
+    p.add_argument("--source", choices=("replay", "generator"), default="replay")
+    p.add_argument("--months", type=float, default=None, help="replay backfill: only the most recent N months")
     p.add_argument("--rate", type=float, default=float(os.environ.get("GENERATOR_EVENTS_PER_SECOND", 50)))
     p.add_argument("--duration", type=float, default=None, help="realtime: seconds to run (default: forever)")
-    p.add_argument("--days", type=float, default=1.0, help="backfill: days of history")
-    p.add_argument("--events", type=int, default=None, help="burst: number of business events")
+    p.add_argument("--days", type=float, default=1.0, help="generator backfill: days of history")
+    p.add_argument("--events", type=int, default=None, help="burst, tail: number of records")
     p.add_argument("--seed", type=int, default=int(os.environ.get("GENERATOR_SEED", 42)))
     p.add_argument("--customers", type=int, default=int(os.environ.get("GENERATOR_CUSTOMERS", 2000)))
     p.add_argument("--products", type=int, default=int(os.environ.get("GENERATOR_PRODUCTS", 400)))
     p.add_argument("--no-faults", action="store_true", help="disable all data-quality fault injection")
     args = p.parse_args()
+    if (args.source, args.mode) in {("replay", "burst"), ("generator", "tail")}:
+        p.error(f"--mode {args.mode} is not available for --source {args.source}")
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
     settings = get_settings()
     ensure_topics(settings.kafka_bootstrap, settings.kafka_topic_partitions)
     now = datetime.now(UTC)
+    if args.source == "replay":
+        producer = EventProducer(settings.kafka_bootstrap, client_id=f"nexusflow-replay-{args.mode}")
+        t0 = time.monotonic()
+        try:
+            counts = publish_replay(producer, args, now)
+        finally:
+            undelivered = producer.flush(120)
+        elapsed, total = time.monotonic() - t0, sum(counts.values())
+        log.info("done: %d records in %.1fs (%.0f/s); per topic %s; producer %s; undelivered %d",
+                 total, elapsed, total / max(elapsed, 1e-9), dict(counts), dict(producer.stats), undelivered)  # fmt: skip
+        return
     if args.mode == "burst" and args.events is None:
         args.events = 10_000
     start = now

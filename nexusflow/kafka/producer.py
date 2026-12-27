@@ -112,6 +112,10 @@ class EventProducer:
         self._produce_raw(self.dlq_topic, key, record, headers)
         self.stats["dlq_sent"] += 1
 
+    def poll(self, timeout: float = 0.0) -> None:
+        """Serve delivery callbacks (for callers that wait between records)."""
+        self._producer.poll(timeout)
+
     def flush(self, timeout: float = 60.0) -> int:
         """Wait for outstanding deliveries; returns the number of records still undelivered."""
         deadline = time.monotonic() + timeout

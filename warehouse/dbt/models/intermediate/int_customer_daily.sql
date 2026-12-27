@@ -13,4 +13,5 @@ select
     count(*) filter (where event_type = 'payment_failed') as failed_payments,
     coalesce(sum(amount_usd) filter (where event_type = 'payment_completed'), 0) as spend_usd
 from {{ ref('stg_events') }}
+where customer_id is not null
 group by customer_id, event_date

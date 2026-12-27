@@ -19,6 +19,10 @@ models:
     tests:
       - unique_combination:
           columns: [event_date, payment_method, country]
+  - name: mart_card_fraud_hourly
+    columns:
+      - name: event_hour_ts
+        tests: [unique, not_null]
   - name: mart_fraud_daily
     columns:
       - name: order_date

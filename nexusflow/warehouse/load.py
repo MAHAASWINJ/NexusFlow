@@ -37,12 +37,15 @@ CREATE TABLE IF NOT EXISTS raw.load_manifest (
 CREATE TABLE IF NOT EXISTS raw.events (
     event_id UUID PRIMARY KEY, event_type TEXT NOT NULL, event_ts TIMESTAMPTZ NOT NULL,
     ingestion_ts TIMESTAMPTZ, kafka_ts TIMESTAMPTZ NOT NULL, processed_at TIMESTAMPTZ,
-    customer_id TEXT NOT NULL, session_id TEXT, product_id TEXT, order_id TEXT,
+    customer_id TEXT, session_id TEXT, product_id TEXT, order_id TEXT,
     amount NUMERIC(12, 2), currency TEXT, amount_usd NUMERIC(12, 2), quantity INT, search_query TEXT,
     payment_method TEXT, failure_reason TEXT, device_type TEXT, device_os TEXT, country TEXT, source TEXT,
     schema_version INT, lateness_seconds DOUBLE PRECISION, is_late BOOLEAN,
     source_topic TEXT, source_partition INT, source_offset BIGINT,
-    loaded_at TIMESTAMPTZ NOT NULL DEFAULT now());
+    attributes JSONB, loaded_at TIMESTAMPTZ NOT NULL DEFAULT now());
+-- Warehouses created before event contract v3
+ALTER TABLE raw.events ADD COLUMN IF NOT EXISTS attributes JSONB;
+ALTER TABLE raw.events ALTER COLUMN customer_id DROP NOT NULL;
 CREATE INDEX IF NOT EXISTS events_event_ts ON raw.events (event_ts);
 CREATE INDEX IF NOT EXISTS events_customer_ts ON raw.events (customer_id, event_ts);
 CREATE INDEX IF NOT EXISTS events_loaded_at ON raw.events (loaded_at);
@@ -84,6 +87,7 @@ EVENT_COLUMNS = [
     "source_topic",
     "source_partition",
     "source_offset",
+    "attributes",
 ]
 LABEL_COLUMNS = ["order_id", "customer_id", "is_fraud", "transaction_ts", "label_ts"]
 QUARANTINE_COLUMNS = [

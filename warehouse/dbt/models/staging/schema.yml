@@ -10,14 +10,28 @@ models:
           - not_null
           - accepted_values:
               values: [product_view, product_search, add_to_cart, remove_from_cart, checkout_started,
-                       order_created, payment_completed, payment_failed, order_cancelled, refund_issued]
+                       order_created, payment_completed, payment_failed, order_cancelled, refund_issued,
+                       order_item]
       - name: customer_id
-        tests: [not_null]
+        description: Null for guest orders (event contract v3); required before v3.
+        tests:
+          - not_null:
+              config: {where: "schema_version < 3"}
       - name: event_ts
         tests: [not_null]
       - name: amount_usd
         tests:
           - dbt_utils_free_non_negative
+  - name: stg_card_transactions
+    columns:
+      - name: transaction_id
+        tests: [unique, not_null]
+      - name: amount_usd
+        tests: [not_null, dbt_utils_free_non_negative]
+      - name: v1
+        tests: [not_null]
+      - name: v28
+        tests: [not_null]
   - name: stg_fraud_labels
     columns:
       - name: order_id

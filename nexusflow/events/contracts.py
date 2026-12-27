@@ -29,11 +29,14 @@ from pathlib import Path
 from typing import Any
 
 from nexusflow.events.schema import (
-    COMMON_REQUIRED,
     CURRENCIES,
+    MAX_QUANTITY,
     SUPPORTED_SCHEMA_VERSIONS,
     TYPE_REQUIRED,
+    V3_TYPES,
+    ZERO_AMOUNT_TYPES,
     EventType,
+    required_fields,
 )
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -41,13 +44,17 @@ CONTRACTS = ROOT / "contracts" / "events"
 SUBJECT = "ecommerce-event"
 
 _NON_EMPTY = {"type": "string", "minLength": 1}
+_NULLABLE = {"type": ["string", "null"]}
 _TIMESTAMP = {"type": "string", "format": "date-time", "minLength": 1}
 
 
 def _properties(version: int) -> dict[str, Any]:
     props: dict[str, Any] = {
         "event_id": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"},
-        "event_type": {"type": "string", "enum": sorted(str(t) for t in EventType)},
+        "event_type": {
+            "type": "string",
+            "enum": sorted(str(t) for t in EventType if version >= 3 or t not in V3_TYPES),
+        },
         "event_timestamp": _TIMESTAMP,
         "ingestion_timestamp": {"type": ["string", "null"], "format": "date-time"},
         "customer_id": {"type": "string", "pattern": r"^C\d{6}$"},
@@ -55,7 +62,7 @@ def _properties(version: int) -> dict[str, Any]:
         "session_id": _NON_EMPTY,
         "order_id": {"type": ["string", "null"]},
         "currency": {"type": ["string", "null"], "enum": [*CURRENCIES, None]},
-        "quantity": {"type": ["integer", "null"], "minimum": 1, "maximum": 100},
+        "quantity": {"type": ["integer", "null"], "minimum": 1, "maximum": MAX_QUANTITY[version]},
         "search_query": {"type": ["string", "null"]},
         "payment_method": {"type": ["string", "null"]},
         "failure_reason": {"type": ["string", "null"]},
@@ -67,6 +74,13 @@ def _properties(version: int) -> dict[str, Any]:
         props["amount"] = {"type": ["number", "null"], "exclusiveMinimum": 0}
         props["device_type"] = _NON_EMPTY
         props["device_os"] = {"type": ["string", "null"]}
+    elif version == 3:  # fields the source does not record may be absent or null
+        props["amount"] = {"type": ["number", "null"], "minimum": 0}
+        props["attributes"] = {"type": ["object", "null"]}
+        props["customer_id"] = {"type": ["string", "null"], "pattern": r"^C\d{6}$"}
+        props["product_id"] = {"type": ["string", "null"], "pattern": r"^[A-Za-z0-9][A-Za-z0-9 _.-]{0,19}$"}
+        for name in ("session_id", "country", "device_type", "device_os"):
+            props[name] = _NULLABLE
     else:  # v2: nested device, amount as a decimal string
         props["amount"] = {"type": ["string", "null"], "pattern": r"^\d+(\.\d+)?$"}
         props["device"] = {
@@ -83,14 +97,19 @@ def _rename(fields: tuple[str, ...], version: int) -> list[str]:
 
 def contract(version: int) -> dict[str, Any]:
     """The JSON Schema (draft 2020-12) for one schema version."""
-    per_type = [
-        {
+
+    def rule(t: str, fields: tuple[str, ...]) -> dict[str, Any]:
+        # required for this type means present *and* not null
+        props: dict[str, Any] = {f: {"not": {"type": "null"}} for f in fields}
+        if version >= 3 and "amount" in fields and t not in ZERO_AMOUNT_TYPES:
+            props["amount"]["exclusiveMinimum"] = 0
+        return {
             "if": {"properties": {"event_type": {"const": str(t)}}, "required": ["event_type"]},
-            # required for this type means present *and* not null
-            "then": {"required": list(fields), "properties": {f: {"not": {"type": "null"}} for f in fields}},
+            "then": {"required": list(fields), "properties": props},
         }
-        for t, fields in sorted(TYPE_REQUIRED.items())
-        if fields
+
+    per_type = [
+        rule(t, fields) for t, fields in sorted(TYPE_REQUIRED.items()) if fields and (version >= 3 or t not in V3_TYPES)
     ]
     return {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -98,7 +117,7 @@ def contract(version: int) -> dict[str, Any]:
         "title": f"NexusFlow e-commerce event, schema version {version}",
         "type": "object",
         "properties": _properties(version),
-        "required": _rename(COMMON_REQUIRED, version),
+        "required": _rename(required_fields(version), version),
         "additionalProperties": True,  # producers may add fields; readers ignore unknown ones
         "allOf": per_type,
         "x-compatibility": "BACKWARD",

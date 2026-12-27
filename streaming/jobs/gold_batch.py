@@ -78,6 +78,10 @@ def product_performance(ev: DataFrame) -> DataFrame:
             F.sum(
                 F.when((F.col("event_type") == "add_to_cart") & F.col("session_paid"), F.col("quantity")).otherwise(0)
             ).alias("units_in_paid_sessions"),
+            F.sum(F.when(F.col("event_type") == "order_item", F.col("quantity")).otherwise(0)).alias("units_sold"),
+            F.round(F.sum(F.when(F.col("event_type") == "order_item", F.col("amount_usd")).otherwise(0.0)), 2).alias(
+                "sales_usd"
+            ),
         )
         .withColumn("view_to_cart_rate", _rate(F.col("cart_additions"), F.col("views")))
     )
@@ -85,25 +89,31 @@ def product_performance(ev: DataFrame) -> DataFrame:
 
 def customer_activity(ev: DataFrame) -> DataFrame:
     paid = F.col("event_type") == "payment_completed"
-    return ev.groupBy("event_date", "customer_id").agg(
-        F.countDistinct("session_id").alias("sessions"),
-        F.count("*").alias("events"),
-        _count("product_view").alias("views"),
-        _count("add_to_cart").alias("cart_additions"),
-        _count("checkout_started").alias("checkouts"),
-        _count("order_created").alias("orders"),
-        _count("payment_completed").alias("payments_completed"),
-        _count("payment_failed").alias("payments_failed"),
-        F.round(F.sum(F.when(paid, F.col("amount_usd")).otherwise(0.0)), 2).alias("spend_usd"),
-        F.countDistinct("country").alias("countries_seen"),
-        F.countDistinct("device_type").alias("devices_seen"),
+    return (
+        ev.filter(F.col("customer_id").isNotNull())
+        .groupBy("event_date", "customer_id")
+        .agg(
+            F.countDistinct("session_id").alias("sessions"),
+            F.count("*").alias("events"),
+            _count("product_view").alias("views"),
+            _count("add_to_cart").alias("cart_additions"),
+            _count("checkout_started").alias("checkouts"),
+            _count("order_created").alias("orders"),
+            _count("payment_completed").alias("payments_completed"),
+            _count("payment_failed").alias("payments_failed"),
+            F.round(F.sum(F.when(paid, F.col("amount_usd")).otherwise(0.0)), 2).alias("spend_usd"),
+            F.countDistinct("country").alias("countries_seen"),
+            F.countDistinct("device_type").alias("devices_seen"),
+        )
     )
 
 
 def conversion_funnel(ev: DataFrame) -> DataFrame:
     stages = ["product_view", "add_to_cart", "checkout_started", "order_created", "payment_completed"]
-    per_session = ev.groupBy("event_date", "session_id").agg(
-        *[F.max(F.when(F.col("event_type") == s, 1).otherwise(0)).alias(s) for s in stages]
+    per_session = (
+        ev.filter(F.col("session_id").isNotNull())
+        .groupBy("event_date", "session_id")
+        .agg(*[F.max(F.when(F.col("event_type") == s, 1).otherwise(0)).alias(s) for s in stages])
     )
     out = per_session.groupBy("event_date").agg(
         F.count("*").alias("sessions"), *[F.sum(s).alias(f"sessions_{s}") for s in stages]
@@ -158,7 +168,7 @@ def labels(spark: SparkSession) -> DataFrame | None:
 def fraud_statistics(ev: DataFrame, lbl: DataFrame | None) -> DataFrame | None:
     if lbl is None:
         return None
-    payments = ev.filter(F.col("event_type") == "payment_completed").select(
+    payments = ev.filter(F.col("event_type").isin("payment_completed", "card_transaction")).select(
         "event_date", "order_id", "country", "device_type", "amount_usd"
     )
     joined = payments.join(lbl, "order_id", "inner")
@@ -176,7 +186,11 @@ def fraud_statistics(ev: DataFrame, lbl: DataFrame | None) -> DataFrame | None:
 
 def customer_purchase_behaviour(all_events: DataFrame, as_of: date) -> DataFrame:
     """Snapshot per customer from all Silver history up to ``as_of`` (inclusive)."""
-    pay = all_events.filter((F.col("event_type") == "payment_completed") & (F.col("event_date") <= F.lit(as_of)))
+    pay = all_events.filter(
+        (F.col("event_type") == "payment_completed")
+        & F.col("customer_id").isNotNull()
+        & (F.col("event_date") <= F.lit(as_of))
+    )
     return (
         pay.groupBy("customer_id")
         .agg(
@@ -222,6 +236,7 @@ def main() -> None:
     spark.conf.set("spark.sql.sources.partitionOverwriteMode", "dynamic")
 
     silver = spark.read.parquet(lake_path("silver", "events"))  # honours Silver's commit log
+    silver = silver.drop("attributes", "device_os", "search_query")  # wide, unused here: keeps the cache small
     dates = sorted(r.event_date for r in silver.select("event_date").distinct().collect())
     if args.date:
         dates = [args.date]

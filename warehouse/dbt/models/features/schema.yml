@@ -39,4 +39,14 @@ models:
       - name: feature_ts
         tests: [not_null]
       - name: home_country
-        tests: [not_null]
+        description: Null when the source did not record a country for any of the customer's events.
+  - name: feat_card_transactions
+    description: Card-fraud model inputs (amount and the publisher's PCA components) with the delayed label.
+    columns:
+      - name: transaction_id
+        tests: [unique, not_null]
+      - name: label_is_fraud
+        tests:
+          - accepted_values:
+              values: [0, 1]
+              quote: false

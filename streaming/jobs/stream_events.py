@@ -232,6 +232,7 @@ def gold_metrics_query(spark: SparkSession):
             F.sum(_is("payment_completed")).alias("payments_completed"),
             F.sum(_is("payment_failed")).alias("payments_failed"),
             F.sum(_is("refund_issued")).alias("refunds"),
+            F.sum(_is("card_transaction")).alias("card_transactions"),
             F.round(F.sum(F.when(paid, F.col("amount_usd")).otherwise(0.0)), 2).alias("revenue_usd"),
             F.round(F.sum(F.when(F.col("event_type") == "refund_issued", F.col("amount_usd")).otherwise(0.0)), 2).alias(
                 "refunds_usd"
@@ -283,6 +284,7 @@ def gold_product_query(spark: SparkSession):
             F.sum(_is("product_view")).alias("views"),
             F.sum(_is("add_to_cart")).alias("cart_additions"),
             F.sum(_is("remove_from_cart")).alias("cart_removals"),
+            F.sum(F.when(F.col("event_type") == "order_item", F.col("quantity")).otherwise(0)).alias("units_sold"),
             F.sum(F.when(F.col("event_type") == "add_to_cart", F.col("quantity")).otherwise(0)).alias("units_added"),
             F.approx_count_distinct("customer_id").alias("unique_customers"),
         )
@@ -307,6 +309,7 @@ def gold_customer_query(spark: SparkSession):
     paid = F.col("event_type") == "payment_completed"
     df = (
         silver_stream(spark)
+        .filter(F.col("customer_id").isNotNull())  # guest orders and card transactions have no customer
         .groupBy(F.window("event_ts", "5 minutes"), "customer_id")
         .agg(
             F.count("*").alias("events"),
