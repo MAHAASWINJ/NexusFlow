@@ -70,6 +70,10 @@ class Settings(BaseSettings):
     aws_region: str | None = Field(default=None, validation_alias=AliasChoices("AWS_REGION", "AWS_DEFAULT_REGION"))
     # An existing bucket/prefix the lake can be synced to and from (s3://bucket/prefix). Never created here.
     lake_s3_uri: str | None = Field(default=None, validation_alias="NEXUSFLOW_LAKE_S3_URI")
+    # Spark writes the lake straight to this existing bucket (s3://bucket/prefix) instead of data/lake. Checkpoints
+    # stay on a local or network disk. Needs the S3A jars: python -m nexusflow.stack fetch --aws
+    lake_uri: str | None = Field(default=None, validation_alias="NEXUSFLOW_LAKE_URI")
+    s3_endpoint_url: str | None = Field(default=None, validation_alias="NEXUSFLOW_S3_ENDPOINT_URL")  # S3-compatible
     msk_cluster_arn: str | None = Field(default=None, validation_alias="NEXUSFLOW_MSK_CLUSTER_ARN")
 
     # Spark streaming (streaming/jobs/stream_events.py)
@@ -122,11 +126,11 @@ class Settings(BaseSettings):
             raise ValueError("secret is unset or still the CHANGE_ME placeholder; run scripts/init_env.py")
         return v
 
-    @field_validator("lake_s3_uri")
+    @field_validator("lake_s3_uri", "lake_uri")
     @classmethod
     def _s3_uri(cls, v: str | None) -> str | None:
         if v and not (v.startswith("s3://") and len(v) > 5 and not v[5:].startswith("/")):
-            raise ValueError("NEXUSFLOW_LAKE_S3_URI must look like s3://bucket or s3://bucket/prefix")
+            raise ValueError("a lake address must look like s3://bucket or s3://bucket/prefix")
         return v.rstrip("/") if v else v
 
     @model_validator(mode="after")

@@ -12,7 +12,7 @@
   are written to ``monitoring.audit_log``.
 
 User management:
-    python -m nexusflow.api.security create-user alice --role analyst      (password prompted or ADMIN_PASSWORD)
+    python -m nexusflow.api.security create-user alice --role analyst      (password prompted)
     python -m nexusflow.api.security service-token                         (prints a service token)
 """
 
@@ -374,7 +374,10 @@ def main() -> None:
     if args.cmd == "service-token":
         print(service_token(args.minutes))
         return
-    password = os.environ.get("NEXUSFLOW_NEW_PASSWORD") or getpass.getpass(f"Password for {args.username}: ")
+    password = os.environ.get("NEXUSFLOW_NEW_PASSWORD")
+    if not password and args.username == "admin":  # how the AWS task definition passes it
+        password = os.environ.get("ADMIN_PASSWORD")
+    password = password or getpass.getpass(f"Password for {args.username}: ")
     with psycopg.connect(get_settings().warehouse_dsn, autocommit=True) as conn:
         ensure_schema(conn)
         create_user(conn, args.username, password, args.role)

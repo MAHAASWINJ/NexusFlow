@@ -24,6 +24,7 @@ from dataclasses import dataclass, field
 import psycopg
 import pyarrow.dataset as ds
 
+from nexusflow import lake
 from nexusflow.config import Settings, get_settings
 from nexusflow.lake import committed_files, table_path
 
@@ -136,8 +137,12 @@ def _pending(conn: psycopg.Connection, source: str, files: Iterable[str]) -> lis
     return [f for f in files if f not in done]
 
 
+def _dataset(path: str) -> ds.Dataset:
+    return ds.dataset(path, format="parquet", filesystem=lake.filesystem(table_path()))
+
+
 def _rows(path: str, columns: list[str]) -> list[tuple]:
-    table = ds.dataset(path, format="parquet").to_table()
+    table = _dataset(path).to_table()
     present = [c for c in columns if c in table.column_names]
     data = table.select(present).to_pylist()
     return [tuple(r.get(c) for c in columns) for r in data]
@@ -179,7 +184,7 @@ def load_events(conn: psycopg.Connection, s: Settings, result: LoadResult) -> No
 
 def load_labels(conn: psycopg.Connection, s: Settings, result: LoadResult) -> None:
     for path in _pending(conn, "bronze_labels", committed_files(table_path("bronze", "events", settings=s))):
-        table = ds.dataset(path, format="parquet").to_table(columns=["topic", "value"])
+        table = _dataset(path).to_table(columns=["topic", "value"])
         rows, outcomes = [], []
         for topic, value in zip(table.column("topic").to_pylist(), table.column("value").to_pylist(), strict=True):
             if topic != "ecommerce.labels":
@@ -230,10 +235,7 @@ def load_labels(conn: psycopg.Connection, s: Settings, result: LoadResult) -> No
 def load_quarantine(conn: psycopg.Connection, s: Settings, result: LoadResult) -> None:
     base = table_path("quarantine", "events", settings=s)
     # Layout: quarantine/events/query_id=<streaming query>/batch_id=<n>/part-*.parquet
-    found = base.rglob("*.parquet") if base.exists() else []
-    files = sorted(
-        p.as_posix() for p in found if not any(part.startswith((".", "_")) for part in p.relative_to(base).parts)
-    )
+    files = lake.parquet_files(base)
     for path in _pending(conn, "quarantine", files):
         rows = _rows(path, QUARANTINE_COLUMNS)  # errors is already a JSON string (written by Spark)
         with conn.transaction():

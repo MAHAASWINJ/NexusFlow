@@ -186,5 +186,5 @@ COUNTRY_CURRENCY = {"US": "USD", "CA": "USD", "GB": "GBP", "DE": "EUR", "FR": "E
 PAYMENT_METHODS = ("card", "paypal", "upi", "bank_transfer")
 SOURCES = ("web-frontend", "mobile-app", "order-service", "payment-service", "retail-invoicing", "card-processor")
 MAX_QUANTITY = {1: 100, 2: 100, 3: 100_000}  # v3 includes wholesale order lines
-# Wholesale invoices reach 215,000 USD (docs/real-data.md), so the limit only stops corrupt values.
+# Wholesale invoices reach 215,000 USD (docs/DATA_PIPELINES.md), so the limit only stops corrupt values.
 MAX_AMOUNT = 500_000.0  # amounts above this (in the event's currency, USD-equivalent) are rejected as invalid

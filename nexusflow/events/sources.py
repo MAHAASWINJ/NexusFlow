@@ -1,4 +1,4 @@
-"""Real public datasets, replayed as v3 events (docs/real-data.md).
+"""Real public datasets, replayed as v3 events (docs/DATA_PIPELINES.md).
 
 * **Online Retail II** (UCI, CC BY 4.0): every invoice line of a UK online retailer, Dec 2009 to Dec 2011.
 * **Credit Card Fraud** (Worldline / ULB, via OpenML 1597): two days of European card transactions with

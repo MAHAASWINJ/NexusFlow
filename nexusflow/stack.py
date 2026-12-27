@@ -686,22 +686,25 @@ def fetch_spark_jars(aws: bool = False) -> None:
     import hashlib
     import urllib.request
 
-    from streaming.session import MSK_IAM_JAR, SPARK_JARS, SPARK_JARS_DIR
+    from streaming.session import MSK_IAM_JAR, S3A_JARS, SPARK_JARS, SPARK_JARS_DIR
 
     SPARK_JARS_DIR.mkdir(parents=True, exist_ok=True)
-    for rel in (*SPARK_JARS, *((MSK_IAM_JAR,) if aws else ())):
+    for rel in (*SPARK_JARS, *((MSK_IAM_JAR, *S3A_JARS) if aws else ())):
         target = SPARK_JARS_DIR / Path(rel).name
         if target.exists():
             continue
         url = "https://repo1.maven.org/maven2/" + rel
         with urllib.request.urlopen(url + ".sha1", timeout=60) as r:
             expected = r.read().decode().split()[0].lower()
-        with urllib.request.urlopen(url, timeout=300) as r:
-            data = r.read()
-        actual = hashlib.sha1(data).hexdigest()
-        if actual != expected:
-            raise SystemExit(f"checksum mismatch for {url}: expected {expected}, got {actual}")
-        target.write_bytes(data)
+        digest, part = hashlib.sha1(), target.with_suffix(".part")
+        with urllib.request.urlopen(url, timeout=300) as r, part.open("wb") as out:
+            while chunk := r.read(1 << 20):  # the AWS SDK bundle does not belong in memory
+                digest.update(chunk)
+                out.write(chunk)
+        if digest.hexdigest() != expected:
+            part.unlink()
+            raise SystemExit(f"checksum mismatch for {url}: expected {expected}, got {digest.hexdigest()}")
+        part.replace(target)
         print(f"spark: fetched {target.name} (sha1 verified)")
 
 
@@ -949,7 +952,7 @@ def main() -> None:
     sub.add_parser("init")
     fe = sub.add_parser("fetch", help="download Kafka (and with --observability Prometheus, Grafana), verified")
     fe.add_argument("--observability", action="store_true", help="also Prometheus and Grafana")
-    fe.add_argument("--aws", action="store_true", help="also AWS's MSK IAM login jar for Spark")
+    fe.add_argument("--aws", action="store_true", help="also the jars for MSK IAM and for a lake on S3")
     up = sub.add_parser("up")
     up.add_argument("targets", nargs="*", default=["core"])
     down = sub.add_parser("down")

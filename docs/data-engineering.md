@@ -12,6 +12,8 @@ recovery tests were re-run; none is a production-scale claim.
 |---|---|---|---|---|
 | `ecommerce.activity` | 6 | `customer_id` | 7 days | views, searches, cart and checkout events |
 | `ecommerce.transactions` | 6 | `customer_id` | 7 days | orders, payments, cancellations, refunds |
+| `wiki.edits` | 6 | page | 7 days | live and historical Wikipedia edits |
+| `shopify.raw` | 3 | shop | 7 days | Shopify payloads without personal data |
 | `ecommerce.dlq` | 3 | `event_id` | 30 days | rejected records with reasons and source coordinates |
 | `ecommerce.labels` | 3 | `order_id` | 30 days | delayed fraud ground truth (for monitoring and training) |
 
@@ -59,7 +61,7 @@ checkpoint under the `spark-checkpoints` volume:
 | Query | Source | Logic | Sink |
 |---|---|---|---|
 | `bronze` | Kafka (3 topics) | raw value and key, Kafka topic/partition/offset/timestamp | Parquet file sink, `ingest_date` partitions |
-| `silver` | Kafka (ingest topics) | shared validator via `mapInPandas`; `dropDuplicatesWithinWatermark(event_id)` over 15 min of arrival time; lateness flags | Parquet file sink, `event_date` partitions |
+| `silver` | Kafka (ingest topics) | shared validator via `mapInPandas`; `dropDuplicatesWithinWatermark(event_id)` over 15 min of processing time; lateness flags | Parquet file sink, `event_date` partitions |
 | `quarantine` | Kafka (ingest topics) | records failing validation, with reasons | per-batch Parquet directory + DLQ topic |
 | `gold_metrics_1min` | Silver file stream | 1-minute event-time windows, 10-minute watermark | Parquet, append mode |
 | `gold_product_5min` | Silver file stream | 5-minute windows per product | Parquet, append mode |
@@ -74,8 +76,10 @@ image ships Python 3.10.
 - **Event time** (`event_timestamp`, set by the source) drives the Gold windows. A window is written
   once the watermark (max event time − 10 minutes) passes its end, so Gold rows are final but lag
   real time by at least 10 minutes.
-- **Arrival time** (Kafka timestamp) drives Silver de-duplication, so late events are never dropped
-  from Silver. Silver records `lateness_seconds` and `is_late` (arrived > 10 minutes after the event).
+- **Processing time** (when Spark reads a record) drives Silver de-duplication, so nothing is ever too late for
+  Silver. Until December 2026 it was Kafka's arrival time. When a backlog was read next to newer records, the
+  watermark had already passed it, and 8,152 card transactions were dropped without a trace. They were found by
+  comparing Kafka with the warehouse and recovered; `nexusflow.kafka.reconcile` now makes that comparison hourly. Silver records `lateness_seconds` and `is_late` (arrived > 10 minutes after the event).
 - **Processing time** metrics (rows per second, batch duration, state size, rows dropped by the
   watermark) are written per micro-batch to `monitoring.stream_progress`.
 
@@ -188,6 +192,9 @@ the batch Gold datasets, which are written as one file per partition, and Silver
 
 **Traceability.** Every Silver and quarantine row carries `source_topic`, `source_partition` and
 `source_offset`, which identify the exact Bronze record (and Kafka message) it came from.
+
+**On S3.** With `NEXUSFLOW_LAKE_URI=s3://bucket/prefix` Spark writes the same layout to an existing bucket and
+every reader uses it ([AWS_SETUP.md](AWS_SETUP.md)). Checkpoints stay on a disk, because they need atomic renames.
 
 ## 4. Batch Gold datasets
 

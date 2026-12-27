@@ -116,4 +116,31 @@ The hourly warehouse pipeline runs a reconciliation when a store is configured. 
 | Replay and reconciliation | yes, with a real PostgreSQL | n/a | **untested** |
 | Rate limits (`THROTTLED`, 429, query cost) | yes | n/a | **untested** |
 | Protected customer data approval, `read_all_orders` | no | no | **untested** |
-<!-- E2E -->
+
+### End-to-end run
+
+`scripts/verify_shopify.py` on 27 December 2026: 19 of 19 checks passed. Real Kafka, Spark, PostgreSQL
+and dbt; the store was a local stand-in, and the webhooks were signed locally and sent through a real Cloudflare
+tunnel. The records were kept apart from the platform's own data.
+
+| Check | Detail |
+|---|---|
+| an outage interrupts the backfill | Shopify answered HTTP 503 |
+| it resumes at the failed page | pages of orders read again: p2 only |
+| signed webhooks are accepted through the public tunnel | 200, 200, 200, 200 |
+| repeated deliveries are answered 200 | median 114 ms, slowest 164 ms; Shopify allows 5000 |
+| a forged signature is refused |  |
+| another shop is refused |  |
+| nothing else is reachable at the public address | /docs: 404, /openapi.json: 404, /api/v1/sources: 404, /metrics: 404, /: 404 |
+| Kafka down: refused in time, accepted on retry | 503 after 3.1 s, then 200 |
+| Spark wrote every order to Silver | 17 events |
+| each event is in Silver once | 17 events, 17 ids |
+| Bronze holds the payloads, without personal data | 24 |
+| reconciliation finds the order whose webhook was lost | orders_checked: 3, events_expected: 13, events_missing_and_published: 4 |
+| a stored delivery can be replayed | selected: 1, published: 1, ignored: 0, events: 3 |
+| dbt has every order once | 5 orders |
+| payment and refund of the webhook order | shopify:1798361248, 1, 300.00, 100.00, True |
+| orders of the test gateway are marked as tests |  |
+| repeats were counted, not stored twice | 40 |
+| stock is the newest level | 4 |
+| the retail marts contain no Shopify order |  |

@@ -5,8 +5,10 @@ serves the built dashboard (`frontend/dist`) from `/`; interactive API docs are 
 
 ## Authentication
 
-Every `/api` endpoint and the `/ws/live` WebSocket require a bearer token from
-`POST /api/v1/auth/login` (`{"username", "password"}` → `access_token`, 30 minutes). Required
+Every `/api` endpoint requires a bearer token from
+`POST /api/v1/auth/login` (`{"username", "password"}` → `access_token`, 30 minutes). `POST /auth/refresh`
+renews it, `POST /auth/logout` ends the session. The WebSocket takes a one-time ticket from
+`POST /auth/ws-ticket` as `/ws/live?ticket=...`. Required
 permission per endpoint: **read** for analytics, monitoring, models, realtime and services;
 **predict** for `/predict/*`; **operate** for running data-quality and drift checks and acknowledging
 alerts; **admin** for promoting models, user management (`/auth/users`) and the audit log
@@ -28,8 +30,14 @@ alerts; **admin** for promoting models, user management (`/auth/users`) and the 
 | | `GET /api/v1/analytics/customers/{id}` | profile, daily activity, orders, latest features |
 | | `GET /api/v1/analytics/fraud?days=` | `marts.mart_fraud_daily`, `marts.fct_orders` |
 | | `GET /api/v1/analytics/realtime-windows?limit=` | Spark Gold `metrics_1min` (event time) |
+| | `GET /api/v1/analytics/edits` | live edit activity, revert risk and confirmed outcomes |
+| Sources | `GET /api/v1/sources` | the current source and every connector: LIVE, BATCH, SYNTHETIC or DISCONNECTED, last success, last error, counts |
+| | `POST /api/v1/ingest/{provider}` | signed webhooks: `shopify`, `woocommerce`, `stripe`, `generic`. Port 18010 serves only this and `/healthz` |
+| | `GET /api/v1/shopify/status`, `/deliveries`, `/analytics` | connection, webhook deliveries, orders, refunds, stock, revenue |
 | Live | `GET /api/v1/realtime`, `WS /ws/live` (push every 2 s) | in-process Kafka consumer (processing time) |
 | Predictions | `POST /api/v1/predict/fraud` | Feast online `customer_profile` + request facts → fraud champion |
+| | `POST /api/v1/predict/edit`, `POST /api/v1/predict/card` | edit-revert and card-fraud champions |
+| | `POST /api/v1/outcomes`, `GET /api/v1/outcomes/summary` | confirmed outcomes from authorized users, and how predictions compare with them |
 | | `GET /api/v1/predict/purchase/{customer_id}` | Feast online `customer_activity` → purchase champion |
 | | `GET /api/v1/predict/purchase?limit=` | batch-scores the newest feature snapshot |
 | | `GET /api/v1/predictions/recent`, `/predictions/stats` | `monitoring.predictions` (with labels when they arrive) |
@@ -38,6 +46,8 @@ alerts; **admin** for promoting models, user management (`/auth/users`) and the 
 | | `GET /api/v1/monitoring/drift`, `POST …/drift/run` | `monitoring.drift_reports` |
 | | `GET /api/v1/monitoring/alerts`, `POST …/alerts/{id}/ack` | `monitoring.alerts` |
 | | `GET /api/v1/monitoring/streaming` | `monitoring.stream_progress` (Spark listener) |
+| | `GET /api/v1/monitoring/ingestion` | received, processed, rejected, duplicate and late records, lag and freshness |
+| | `GET /api/v1/monitoring/components` | Kafka, Spark, PostgreSQL, dbt, Feast, MLflow and API: state and last activity |
 | | `GET /api/v1/monitoring/kafka` | topic offsets |
 | | `GET /api/v1/monitoring/kafka/history?minutes=` | Kafka records/s per topic and Spark's lag per query over time (Prometheus range queries) |
 | | `GET /api/v1/monitoring/timeline?hours=` | failures and recoveries: alerts, failed flow runs and the next successful run, Spark query restarts (new run ids) |

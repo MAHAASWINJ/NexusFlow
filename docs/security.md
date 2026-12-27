@@ -5,7 +5,7 @@
 ```mermaid
 flowchart LR
   B[Browser dashboard] -->|POST /auth/login| API
-  B -->|Bearer JWT on every request<br/>?token= on the WebSocket| API
+  B -->|Bearer JWT on every request<br/>one-time ticket on the WebSocket| API
   S[Scripts, tests, benchmarks] -->|service JWT minted from JWT_SECRET| API
   API[FastAPI] --> G{guard middleware}
   G -->|rate limit| RL[(sliding window per user / IP)]
@@ -19,11 +19,15 @@ flowchart LR
 
 | Control | Implementation | Verified by |
 |---|---|---|
-| Authentication | JWT (HS256, PyJWT), 30-minute access tokens, issuer and required claims checked; `alg: none`, wrong secret, wrong issuer, unknown role and tampered payloads rejected | `tests/unit/test_security.py` |
+| Authentication | JWT (HS256, PyJWT), 30-minute access tokens renewed for at most 12 hours after sign-in, issuer and required claims checked; `alg: none`, wrong secret, wrong issuer, unknown role and tampered payloads rejected | `tests/unit/test_security.py` |
+| Ending a session | signing out revokes the session and every token renewed from it; disabling an account or changing its role or password ends its sessions; `POST /auth/users/{name}/disable` and `/enable` | integration tests |
+| WebSocket | a single-use ticket valid for 30 seconds (`POST /auth/ws-ticket`), so no token appears in a URL or access log | integration test |
+| Database logins | the API, the public webhook receiver and BI tools have their own roles with only the rights they need, when `POSTGRES_API_PASSWORD`, `POSTGRES_RECEIVER_PASSWORD` and `POSTGRES_READONLY_PASSWORD` are set | `tests/integration/test_db_roles.py` |
+| Webhooks | signature over the raw body, checked in constant time; a separate process on its own port offers nothing else; personal data removed before storage | `tests/unit/test_shopify.py`, `scripts/verify_shopify.py` |
 | Password storage | scrypt (n=2¹⁴, r=8, p=1, 16-byte random salt), constant-time comparison; minimum 12 characters; unknown users cost the same as wrong passwords (no user enumeration by timing) | unit tests |
 | Authorization (RBAC) | permissions `read`, `predict`, `operate`, `admin`; roles viewer (read), analyst (read, predict, operate), admin (all), service (read, predict, operate — never admin) | `tests/integration/test_api_security.py` |
 | Internal communication | scripts and tests use short-lived `service` tokens minted from `JWT_SECRET` (`nexusflow.api.client.api_client`); Prefect flows and Spark call Python modules directly and never go through the API, so nothing internal broke | integration tests, e2e script |
-| Rate limiting | sliding window: 10 logins/min per client address, 300 requests/min per user, 6,000/min for service tokens; `429` with `Retry-After` | integration test |
+| Rate limiting | sliding window: 10 logins/min per client address, 300 requests/min per user, 6,000/min for service tokens; per process, or shared by all API processes through PostgreSQL with `RATE_LIMIT_STORE=postgres`; `429` with `Retry-After` | integration test |
 | Input validation | Pydantic models with bounds; path parameters validated against patterns (`C\d{6}`); SQL only through parameters (the one dynamic `ORDER BY` uses a whitelisted regex) | integration test |
 | CORS | origins from `CORS_ORIGINS` (default: the local dev server only), no credentials, only `GET`/`POST` and two headers | integration test |
 | Security headers | `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, Content-Security-Policy (`default-src 'self'`; Swagger UI pages excluded because they load from a CDN) | integration test |
@@ -41,16 +45,12 @@ python -m nexusflow.api.security service-token --minutes 30         # for curl /
 The local admin account created during setup is `admin`; its password is `ADMIN_PASSWORD` in `.env`.
 Rotating `JWT_SECRET` invalidates every issued token.
 
-## Known limitations (deliberate, documented)
+## Known limitations
 
-- **Single API process**: the rate limiter and the WebSocket feed live in process memory. Several
-  replicas would need a shared store (Redis) for limits.
-- **Tokens are not revocable before expiry** (no deny-list); the 30-minute lifetime bounds the risk, and
-  disabling a user blocks new logins.
-- **The WebSocket token travels in the query string** (browsers cannot set headers on WebSockets); it
-  can appear in local access logs. Acceptable on 127.0.0.1; behind a proxy, use a short-lived ticket.
-- **Services listen on 127.0.0.1 without TLS.** Everything runs on one machine, so traffic never leaves
-  the loopback interface. TLS termination is part of the cloud design (load balancer certificate,
-  RDS/MSK encryption in transit) in the AWS plan.
-- **PostgreSQL uses one role** for all databases; least-privilege roles per service are planned with
-  the AWS deployment, where they map to IAM and Secrets Manager.
+- **No TLS between local services.** Everything listens on 127.0.0.1, so traffic stays on the machine. Put a
+  reverse proxy with a certificate in front before serving the dashboard to others.
+- **The live feed is per process.** Several API processes can share request limits and revoked sessions through
+  PostgreSQL, but each reads Kafka for itself. This was not run with several machines.
+- **No second factor and no single sign-on.**
+- **Personal data in webhooks** is removed by field name, from a list of the names Shopify uses. Personal data that
+  Shopify or an app sends under another name (a new field, a product title) would be stored in Bronze.

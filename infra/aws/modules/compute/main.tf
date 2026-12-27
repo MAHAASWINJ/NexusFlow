@@ -17,8 +17,13 @@ locals {
     { name = "POSTGRES_HOST", value = var.db_endpoint },
     { name = "POSTGRES_PORT", value = tostring(var.db_port) },
     { name = "POSTGRES_USER", value = "nexusflow" },
-    { name = "NEXUSFLOW_DATA_DIR", value = "/tmp/nexusflow" },
-    { name = "LAKE_BUCKET", value = var.lake_bucket },
+    { name = "KAFKA_AUTH", value = "aws-msk-iam" },
+    { name = "AWS_REGION", value = local.region },
+    # Checkpoints and model artifacts must outlive a task: a streaming job that lost its checkpoints would
+    # start again at the first offset, next to a lake that already holds those records.
+    { name = "NEXUSFLOW_DATA_DIR", value = "/data" },
+    { name = "NEXUSFLOW_LAKE_URI", value = "s3://${var.lake_bucket}" },
+    { name = "TMPDIR", value = "/tmp" },
   ]
   common_secrets = [
     { name = "POSTGRES_PASSWORD", valueFrom = "${var.db_secret_arn}:password::" },
@@ -192,6 +197,11 @@ data "aws_iam_policy_document" "task" {
     }
   }
   statement {
+    sid       = "DataVolume"
+    actions   = ["elasticfilesystem:ClientMount", "elasticfilesystem:ClientWrite"]
+    resources = [aws_efs_file_system.data.arn]
+  }
+  statement {
     sid       = "LakeKey"
     actions   = ["kms:Decrypt", "kms:GenerateDataKey"]
     resources = [var.kms_key_arn]
@@ -219,6 +229,54 @@ resource "aws_iam_role_policy" "task" {
   policy   = data.aws_iam_policy_document.task[each.key].json
 }
 
+# ---------------------------------------------------------------- shared data volume
+
+resource "aws_efs_file_system" "data" {
+  creation_token = "${var.name}-data"
+  encrypted      = true
+  kms_key_id     = var.kms_key_arn
+  tags           = { Name = "${var.name}-data" }
+}
+
+resource "aws_efs_access_point" "data" {
+  file_system_id = aws_efs_file_system.data.id
+  posix_user {
+    uid = 10001
+    gid = 10001
+  }
+  root_directory {
+    path = "/nexusflow"
+    creation_info {
+      owner_uid   = 10001
+      owner_gid   = 10001
+      permissions = "750"
+    }
+  }
+}
+
+resource "aws_security_group" "efs" {
+  name        = "${var.name}-efs"
+  description = "Data volume: NFS from the platform's tasks only"
+  vpc_id      = var.vpc_id
+  tags        = { Name = "${var.name}-efs" }
+}
+
+resource "aws_vpc_security_group_ingress_rule" "efs" {
+  security_group_id            = aws_security_group.efs.id
+  referenced_security_group_id = var.task_security_group_id
+  ip_protocol                  = "tcp"
+  from_port                    = 2049
+  to_port                      = 2049
+  description                  = "NFS from ECS tasks"
+}
+
+resource "aws_efs_mount_target" "data" {
+  count           = length(var.private_subnet_ids)
+  file_system_id  = aws_efs_file_system.data.id
+  subnet_id       = var.private_subnet_ids[count.index]
+  security_groups = [aws_security_group.efs.id]
+}
+
 # ---------------------------------------------------------------- tasks and services
 
 resource "aws_ecs_task_definition" "this" {
@@ -237,6 +295,17 @@ resource "aws_ecs_task_definition" "this" {
   volume {
     name = "tmp"
   }
+  volume {
+    name = "data"
+    efs_volume_configuration {
+      file_system_id     = aws_efs_file_system.data.id
+      transit_encryption = "ENABLED"
+      authorization_config {
+        access_point_id = aws_efs_access_point.data.id
+        iam             = "ENABLED"
+      }
+    }
+  }
   container_definitions = jsonencode([{
     name                   = each.key
     image                  = each.value.image
@@ -247,7 +316,7 @@ resource "aws_ecs_task_definition" "this" {
     environment            = concat(local.common_env, each.value.env)
     secrets                = concat(local.common_secrets, each.value.secrets)
     portMappings           = each.value.port == null ? [] : [{ containerPort = each.value.port, protocol = "tcp" }]
-    mountPoints            = [{ sourceVolume = "tmp", containerPath = "/tmp" }]
+    mountPoints            = [{ sourceVolume = "tmp", containerPath = "/tmp" }, { sourceVolume = "data", containerPath = "/data" }]
     linuxParameters        = { initProcessEnabled = true }
     healthCheck = each.value.port == null ? null : {
       command     = ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:${each.value.port}/health', timeout=4)\""]
@@ -300,7 +369,7 @@ resource "aws_ecs_service" "this" {
     }
   }
 
-  depends_on = [aws_lb_listener.https]
+  depends_on = [aws_lb_listener.https, aws_efs_mount_target.data]
 }
 
 resource "aws_appautoscaling_target" "api" {

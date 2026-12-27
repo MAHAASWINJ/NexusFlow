@@ -8,7 +8,7 @@ Examples:
   python -m nexusflow.events.publish --source generator --mode burst --events 100000 --no-faults
 
 Sources:
-  replay     public retail and card-transaction datasets (nexusflow.events.sources, docs/real-data.md)
+  replay     public retail and card-transaction datasets (nexusflow.events.sources, docs/DATA_PIPELINES.md)
   generator  the synthetic load generator, with fault injection (nexusflow.events.generator)
 
 Modes:

@@ -88,7 +88,7 @@ resource "aws_vpc_security_group_egress_rule" "tasks_https" {
 }
 
 resource "aws_vpc_security_group_egress_rule" "tasks_in_vpc" {
-  for_each          = { postgres = 5432, kafka = 9098 }
+  for_each          = { postgres = 5432, kafka = 9098, efs = 2049 }
   security_group_id = aws_security_group.tasks.id
   cidr_ipv4         = module.network.vpc_cidr
   ip_protocol       = "tcp"

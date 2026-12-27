@@ -84,6 +84,48 @@ jobs:
           pip install "pip-audit==2.9.*"
           pip-audit --ignore-vuln GHSA-rr9w-vmjp-9cg9
 
+  macos:
+    name: Unit tests and native services on macOS
+    runs-on: macos-latest
+    needs: [unit]
+    timeout-minutes: 45
+    env:
+      POSTGRES_PASSWORD: ""   # init_env.py writes .env with random secrets, as on a user's machine
+      JWT_SECRET: ""
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "${{ env.PYTHON_VERSION }}"
+          cache: pip
+          cache-dependency-path: requirements/platform.lock.txt
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - run: pip install -r requirements/platform.lock.txt
+      - name: PostgreSQL server binaries
+        run: brew install postgresql@16 && echo "PG_BIN=$(brew --prefix postgresql@16)/bin" >> "$GITHUB_ENV"
+      - name: Unit tests
+        env: {POSTGRES_PASSWORD: ci-password, JWT_SECRET: ci-jwt-secret-not-for-production}
+        run: pytest tests/unit -q
+      - name: Start PostgreSQL, Kafka and Spark as native processes, and send records through them
+        run: |
+          unset POSTGRES_PASSWORD JWT_SECRET
+          python scripts/init_env.py
+          python -m nexusflow.stack fetch
+          python -m nexusflow.stack init
+          python -m nexusflow.stack up core streaming
+          python -m nexusflow.bootstrap
+          python -m pytest tests/integration/test_kafka_pipeline.py -m integration -q -ra
+          python -m nexusflow.stack status
+      - name: Logs
+        if: failure()
+        run: tail -n 60 data/run/*.log || true
+      - name: Stop
+        if: always()
+        run: python -m nexusflow.stack down || true
+
   frontend:
     name: Dashboard type check, build and audit
     runs-on: ubuntu-latest
@@ -326,7 +368,7 @@ jobs:
           checkov -d infra/aws --config-file infra/aws/.checkov.yml
 
   docker:
-    name: Docker image build and smoke test
+    name: Docker image builds and smoke tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -343,3 +385,13 @@ jobs:
         run: |
           docker run --rm -e POSTGRES_PASSWORD=x -e JWT_SECRET=x nexusflow-api:ci \
             python -c "from nexusflow.api.main import app; paths = app.openapi()['paths']; assert '/health' in paths and len(paths) > 25; print(len(paths), 'API paths')"
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/platform.Dockerfile
+          tags: nexusflow-platform:ci
+          load: true
+      - name: Smoke test (Spark starts with every jar, and the flows import)
+        run: |
+          docker run --rm -e POSTGRES_PASSWORD=x -e JWT_SECRET=x -e NEXUSFLOW_LAKE_URI=s3://unused nexusflow-platform:ci \
+            python -c "import orchestration.serve; from streaming.session import build_spark; print(build_spark('smoke').range(5).count(), 'rows')"

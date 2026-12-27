@@ -5,9 +5,9 @@
 #
 # Needs: AWS credentials for the target account, terraform >= 1.9, docker, and
 #   infra/aws/envs/<env>/backend.hcl   (from backend.hcl.example: encrypted, versioned state bucket)
-#   infra/aws/envs/<env>/<env>.tfvars  (certificate_arn, alarm_email, streaming_image, flows_image)
-# The API image is built from docker/api.Dockerfile and pushed to the environment's ECR repository.
-# Images for the streaming job and the flows worker are not built here (see docs/aws.md, "Gaps").
+#   infra/aws/envs/<env>/<env>.tfvars  (certificate_arn, alarm_email)
+# docker/api.Dockerfile (api) and docker/platform.Dockerfile (streaming and flows) are built and pushed to the
+# environment's ECR repositories.
 set -euo pipefail
 
 ENV="${1:?usage: deploy.sh dev|prod}"
@@ -24,19 +24,21 @@ echo "Target: account $ACCOUNT, region $REGION, environment $ENV"
 
 terraform -chdir="$DIR" init -input=false -backend-config=backend.hcl
 
-# First apply creates the ECR repositories; the API image needs them before its service can start.
+# First apply creates the ECR repositories; the images need them before the services can start.
 TAG="$(git -C "$ROOT" rev-parse --short=12 HEAD)"
-REPO="$ACCOUNT.dkr.ecr.$REGION.amazonaws.com/nexusflow-$ENV/api"
+REPO="$ACCOUNT.dkr.ecr.$REGION.amazonaws.com/nexusflow-$ENV"
 if aws ecr describe-repositories --repository-names "nexusflow-$ENV/api" >/dev/null 2>&1; then
   aws ecr get-login-password | docker login --username AWS --password-stdin "${REPO%%/*}"
-  docker build -f "$ROOT/docker/api.Dockerfile" -t "$REPO:$TAG" "$ROOT"
-  docker push "$REPO:$TAG"
+  docker build -f "$ROOT/docker/api.Dockerfile" -t "$REPO/api:$TAG" "$ROOT"
+  docker build -f "$ROOT/docker/platform.Dockerfile" -t "$REPO/streaming:$TAG" -t "$REPO/flows:$TAG" "$ROOT"
+  for image in api streaming flows; do docker push "$REPO/$image:$TAG"; done
 else
-  echo "ECR repository does not exist yet: the first apply creates it; run this script again to push the API image."
+  echo "ECR repository does not exist yet: the first apply creates it; run this script again to push the images."
 fi
 
 PLAN="$DIR/$ENV-$TAG.tfplan"
-terraform -chdir="$DIR" plan -input=false -var-file="$TFVARS" -var "api_image=$REPO:$TAG" -out="$PLAN"
+terraform -chdir="$DIR" plan -input=false -var-file="$TFVARS" -var "api_image=$REPO/api:$TAG" \
+  -var "streaming_image=$REPO/streaming:$TAG" -var "flows_image=$REPO/flows:$TAG" -out="$PLAN"
 
 read -r -p "Apply this plan to $ENV in account $ACCOUNT? Type the environment name to continue: " answer
 [[ "$answer" == "$ENV" ]] || { echo "not confirmed; nothing applied"; rm -f "$PLAN"; exit 1; }

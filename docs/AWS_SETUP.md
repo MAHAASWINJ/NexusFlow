@@ -10,6 +10,7 @@ exist**. They use the AWS SDK (boto3 and botocore), not mocks.
 |---|---|---|
 | Credentials and permission check | Implemented. Reaching AWS was verified from the development machine: AWS answered and rejected an invalid key, and the error was reported correctly | `python -m nexusflow.aws check`: STS identity; reachability of the configured bucket and MSK cluster (read-only) |
 | Amazon S3 lake sync | Implemented and unit-tested against a fake S3 client; **not yet run against a real bucket** | `python -m nexusflow.aws s3-sync push\|pull --layers gold silver [--dry-run]` |
+| Lake written directly to S3 | Implemented. Spark, the commit log, batch Gold and the readers were run against an S3-compatible server on this machine (13 of 13 checks); **not yet run against AWS** | `NEXUSFLOW_LAKE_URI=s3://bucket/prefix` |
 | Amazon MSK with IAM authentication | Implemented: every Kafka client (producer, consumers, admin, API live feed, Spark source and sink). Token signing is unit-tested; **not yet run against a real cluster** | `KAFKA_AUTH=aws-msk-iam` |
 | Infrastructure (Terraform) | Written and statically checked (fmt, validate, tflint, checkov in CI). **Never applied** | [aws.md](aws.md) |
 
@@ -65,7 +66,27 @@ How the sync behaves:
 - **Permissions needed:** `s3:ListBucket` on the bucket, `s3:PutObject` for push, `s3:GetObject` for
   pull, and `kms:GenerateDataKey`/`kms:Decrypt` if the bucket uses SSE-KMS.
 
-## 3. MSK: use Amazon MSK with IAM instead of local Kafka
+## 3. S3: write the lake there directly
+
+```bash
+python -m nexusflow.stack fetch --aws                              # S3A jars for Spark, about 700 MB
+export NEXUSFLOW_LAKE_URI=s3://my-existing-bucket/nexusflow        # in .env
+export AWS_REGION=eu-north-1
+python -m nexusflow.stack up core streaming
+```
+
+Bronze, Silver, quarantine and Gold then go to the bucket, and the warehouse load, dashboard and reconciliation read
+them from there. Decide this before the first run: an existing `data/lake` is not moved. Start with empty
+checkpoints, and do not point two installations at one prefix.
+
+- **Checkpoints stay in `data/checkpoints`.** Losing them while keeping the bucket makes Spark start over next
+  to data that is already there. Keep that directory on a disk that survives, for example EFS.
+- **Permissions:** `s3:ListBucket`, `s3:GetObject`, `s3:PutObject`, `s3:DeleteObject`, `s3:AbortMultipartUpload`, and the
+  KMS actions if the bucket uses SSE-KMS.
+- **Check it without AWS:** `scripts/verify_s3_lake.py` runs the real streaming queries against a local server.
+- `NEXUSFLOW_S3_ENDPOINT_URL` selects other S3-compatible storage.
+
+## 4. MSK: use Amazon MSK with IAM instead of local Kafka
 
 ```bash
 export KAFKA_AUTH=aws-msk-iam
@@ -90,20 +111,18 @@ How it connects:
 To try MSK IAM without a cluster, `python -m nexusflow.aws msk-token` signs a token locally with your
 credentials. It makes no network call, so it shows only that signing works.
 
-## 4. Infrastructure
+## 5. Infrastructure
 
 `infra/aws` holds Terraform for a complete deployment: VPC, S3 and Glue, MSK, RDS, ECS Fargate with
 ALB and WAF, IAM, Secrets Manager, KMS and CloudWatch. It also has a cost estimate. It has **never
 been applied**. Do not run `terraform apply` unless you intend to pay for the resources.
-[aws.md](aws.md) describes it, including what the application would still need to run there:
-- the streaming job writing straight to S3 (today the lake is local and synced with `s3-sync`);
-- images for the streaming and flows services.
+[aws.md](aws.md) describes it and what is still open.
 
 ## Local vs AWS at a glance
 
 | Capability | Default (local) | With AWS configured |
 |---|---|---|
 | Event stream | Kafka on 127.0.0.1:19092 | Amazon MSK with IAM (`KAFKA_AUTH=aws-msk-iam`) |
-| Lake storage | `data/lake` (Parquet) | the same, plus a copy in S3 via `s3-sync` |
+| Lake storage | `data/lake` (Parquet) | written directly to S3 (`NEXUSFLOW_LAKE_URI`), or a copy via `s3-sync` |
 | Credentials | none | the AWS credential chain |
 | Infrastructure | `python -m nexusflow.stack` | yours. NexusFlow never creates any; Terraform is provided but not applied |
