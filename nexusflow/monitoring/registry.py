@@ -73,7 +73,10 @@ def feature_table_sample(name: str, limit: int = 3000) -> tuple[pd.DataFrame, np
     """Newest rows of the model's feature table, scored by the champion (fallback drift sample)."""
     import psycopg
 
-    from nexusflow.ml.features import fraud_frame, purchase_frame
+    from nexusflow.ml.features import CARD_COLUMNS, card_frame, fraud_frame, purchase_frame
+
+    if name == "edit-revert-risk":  # judged only on what it actually scored
+        return pd.DataFrame(), np.array([])
 
     s = get_settings()
     model = load_champion(name)
@@ -88,6 +91,14 @@ def feature_table_sample(name: str, limit: int = 3000) -> tuple[pd.DataFrame, np
                 params=(limit,),
             )
             X = purchase_frame(df)
+        elif name == "card-fraud-detector":
+            cols = ", ".join(CARD_COLUMNS)
+            df = pd.read_sql(
+                f"SELECT {cols} FROM features.feat_card_transactions ORDER BY transaction_ts DESC LIMIT %s",
+                conn,
+                params=(limit,),
+            )
+            X = card_frame(df)
         else:
             df = pd.read_sql(
                 "SELECT t.*, p.home_country, p.usual_device, p.usual_payment_method, p.events_to_date, "

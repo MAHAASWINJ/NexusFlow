@@ -29,7 +29,7 @@ DOC = ROOT / "docs" / "lineage.md"
 _STREAM = "streaming/jobs/stream_events.py"
 _BATCH = "streaming/jobs/gold_batch.py"
 _LOAD = "nexusflow/warehouse/load.py"
-_MODELS = ("fraud-detector", "purchase-propensity")
+_MODELS = ("fraud-detector", "purchase-propensity", "edit-revert-risk", "card-fraud-detector")
 _GOLD_STREAM = ("metrics_1min", "product_activity_5min", "customer_activity_5min")
 _GOLD_BATCH = (
     "daily_revenue",
@@ -39,11 +39,29 @@ _GOLD_BATCH = (
     "payment_analytics",
     "fraud_statistics",
     "customer_purchase_behaviour",
+    "shopify_daily",
 )
 
 # (source, target, implemented by). Node ids: kafka:<topic>, lake:<layer>/<table>, pg:<schema>.<table>,
-# feast:<view>, model:<registered model>, api:<route>.
+# source:<connector>, feast:<view>, model:<registered model>, api:<route>.
 PIPELINE: list[tuple[str, str, str]] = [
+    ("source:wikimedia", f"kafka:{Topics.EDITS}", "nexusflow/connectors/wikimedia.py"),
+    ("source:wikimedia", f"kafka:{Topics.LABELS}", "nexusflow/connectors/wikimedia.py"),  # reverts
+    *[
+        ("source:shopify", f"kafka:{t}", "nexusflow/connectors/shopify/")
+        for t in (Topics.ACTIVITY, Topics.TRANSACTIONS)
+    ],
+    ("source:shopify", f"kafka:{Topics.SHOPIFY_RAW}", "nexusflow/connectors/shopify/"),
+    *[
+        ("source:webhooks", f"kafka:{t}", "nexusflow/connectors/webhooks.py")
+        for t in (Topics.ACTIVITY, Topics.TRANSACTIONS)
+    ],
+    *[("source:files", f"kafka:{t}", "nexusflow/connectors/files.py") for t in (Topics.ACTIVITY, Topics.TRANSACTIONS)],
+    *[
+        ("source:replay", f"kafka:{t}", "nexusflow/events/sources.py")
+        for t in (Topics.ACTIVITY, Topics.TRANSACTIONS, Topics.LABELS)
+    ],
+    (f"kafka:{Topics.SHOPIFY_RAW}", "lake:bronze/events", _STREAM),
     *[(f"kafka:{t}", "lake:bronze/events", _STREAM) for t in (*Topics.INGEST, Topics.LABELS)],
     *[(f"kafka:{t}", "lake:silver/events", _STREAM) for t in Topics.INGEST],
     *[(f"kafka:{t}", "lake:quarantine/events", _STREAM) for t in Topics.INGEST],
@@ -53,12 +71,27 @@ PIPELINE: list[tuple[str, str, str]] = [
     ("lake:bronze/events", "lake:gold/fraud_statistics", _BATCH),  # labels
     ("lake:silver/events", "pg:raw.events", _LOAD),
     ("lake:bronze/events", "pg:raw.fraud_labels", _LOAD),
+    ("lake:bronze/events", "pg:raw.outcomes", _LOAD),
     ("lake:quarantine/events", "pg:raw.quarantine", _LOAD),
     *[(f"lake:{t}/events", "pg:raw.load_manifest", _LOAD) for t in ("silver", "bronze", "quarantine")],
     ("pg:features.feat_transactions", "model:fraud-detector", "nexusflow/ml/train_fraud.py"),
     ("feast:customer_profile", "model:fraud-detector", "nexusflow/ml/train_fraud.py"),
     ("pg:features.feat_customer_daily", "model:purchase-propensity", "nexusflow/ml/train_purchase.py"),
     ("feast:customer_activity", "model:purchase-propensity", "nexusflow/ml/train_purchase.py"),
+    ("pg:features.feat_edits", "model:edit-revert-risk", "nexusflow/ml/train_edits.py"),
+    *[
+        (f"feast:{v}", n, via)
+        for v in ("edit_user_activity", "edit_page_activity")
+        for n, via in (
+            ("model:edit-revert-risk", "nexusflow/ml/train_edits.py"),
+            ("api:/api/v1/predict/edit", "nexusflow/api/scoring.py"),  # online store
+        )
+    ],
+    ("pg:features.feat_card_transactions", "model:card-fraud-detector", "nexusflow/ml/train_cards.py"),
+    ("model:edit-revert-risk", "api:/api/v1/predict/edit", "nexusflow/api/scoring.py"),
+    ("model:card-fraud-detector", "api:/api/v1/predict/card", "nexusflow/api/scoring.py"),
+    ("api:/api/v1/predict/edit", "pg:monitoring.predictions", "nexusflow/monitoring/drift.py"),
+    ("api:/api/v1/predict/card", "pg:monitoring.predictions", "nexusflow/monitoring/drift.py"),
     ("model:fraud-detector", "api:/api/v1/predict/fraud", "nexusflow/api/scoring.py"),
     ("feast:customer_profile", "api:/api/v1/predict/fraud", "nexusflow/api/scoring.py"),  # online store
     ("model:purchase-propensity", "api:/api/v1/predict/purchase", "nexusflow/api/scoring.py"),
@@ -72,14 +105,15 @@ PIPELINE: list[tuple[str, str, str]] = [
     ("pg:raw.quarantine", "pg:monitoring.dq_results", "nexusflow/quality.py"),
 ]
 # Read-only API endpoints are found by scanning the route modules for the relations each handler queries.
-ROUTE_MODULES = ("analytics", "ml", "monitoring")
+ROUTE_MODULES = ("analytics", "ml", "monitoring", "shopify")
 DATA_TABLES = {"monitoring": {"predictions", "dq_results", "drift_reports"}}  # operational tables are left out
 _ROUTE = re.compile(r'@router\.(?:get|post|put|delete)\("([^"]*)"')
 _PG_REF = re.compile(r"\b(marts|features|raw|monitoring)\.([a-z_][a-z0-9_]*)\b")
 _LAKE_REF = re.compile(r'read_table\("(\w+)", "(\w+)"\)')
 
-_LAYER_ORDER = ("kafka", "lake", "pg", "feast", "model", "api")
+_LAYER_ORDER = ("source", "kafka", "lake", "pg", "feast", "model", "api")
 _LAYER_TITLE = {
+    "source": "Sources",
     "kafka": "Kafka topics",
     "lake": "Lakehouse (Parquet)",
     "pg": "PostgreSQL (raw, dbt models)",
@@ -140,7 +174,8 @@ def feast_sources() -> dict[str, str]:
     """Feast view name -> the PostgreSQL relation its source query reads (parsed, so Feast need not be installed)."""
     text = (ROOT / "nexusflow" / "features" / "definitions.py").read_text(encoding="utf-8")
     views = re.findall(r'FeatureView\(\s*name="(\w+)".*?query="[^"]*?\bFROM\s+([\w.]+)', text, re.DOTALL)
-    return {name: f"pg:{relation}" for name, relation in views}
+    edit_views = re.findall(r'_edit_view\(\s*"(\w+)", \w+, "(\w+)"', text)
+    return {name: f"pg:{relation}" for name, relation in [*views, *((n, f"features.{t}") for n, t in edit_views)]}
 
 
 def api_edges() -> list[tuple[str, str, str]]:

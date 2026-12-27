@@ -4,14 +4,14 @@ from __future__ import annotations
 
 import time
 from datetime import UTC, date, datetime
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query
 
 from nexusflow.api import db
 from nexusflow.api.security import require
 
-CUSTOMER_ID = r"^C\d{6}$"
+CUSTOMER_ID = r"^C\d{6}$"  # customers of the retail dataset; Shopify's are only hashes and have no page
 
 router = APIRouter(prefix="/api/v1/analytics", tags=["analytics"], dependencies=[Depends(require("read"))])
 _gold_cache: dict[str, tuple[float, Any]] = {}
@@ -232,8 +232,22 @@ def _iso(v: Any) -> Any:
     return v.isoformat() if hasattr(v, "isoformat") else v
 
 
+@router.get("/edits")
+def edits(hours: int = Query(48, ge=1, le=24 * 60)) -> list[dict[str, Any]]:
+    """Live wiki edits per wiki."""
+    _require("marts.mart_edit_activity_hourly")
+    return db.rows(
+        "SELECT wiki, sum(edits) AS edits, sum(bot_edits) AS bot_edits, sum(new_pages) AS new_pages, "
+        "sum(confirmed_reverted) AS confirmed_reverted FROM marts.mart_edit_activity_hourly "
+        "WHERE data_mode = 'live' AND hour_ts > now() - make_interval(hours => %s) GROUP BY wiki ORDER BY 2 DESC",
+        (hours,),
+    )
+
+
 @router.get("/realtime-windows")
-def realtime_windows(limit: int = Query(120, ge=1, le=1440)) -> dict[str, Any]:
+def realtime_windows(
+    limit: int = Query(120, ge=1, le=1440), mode: Literal["live", "batch", "synthetic"] | None = None
+) -> dict[str, Any]:
     """Gold 1-minute windows from Spark (event time; a window appears once the 10-minute watermark passes)."""
     cached = _gold_cache.get("metrics_1min")
     if cached and time.monotonic() - cached[0] < 15:
@@ -245,6 +259,8 @@ def realtime_windows(limit: int = Query(120, ge=1, le=1440)) -> dict[str, Any]:
         rows = table.to_pylist() if table.num_rows else []
         rows.sort(key=lambda r: r["window_start"])
         _gold_cache["metrics_1min"] = (time.monotonic(), rows)
+    if mode:
+        rows = [r for r in rows if r.get("data_mode") == mode]
     # Copies: the cached rows must stay untouched. Partition values (window_date) arrive as strings.
     out = [{k: _iso(v) for k, v in r.items()} for r in rows[-limit:]]
     return {"windows": out, "time_basis": "event time, 1-minute windows, 10-minute watermark"}

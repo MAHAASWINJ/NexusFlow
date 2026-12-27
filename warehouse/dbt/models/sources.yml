@@ -19,6 +19,11 @@ sources:
         columns:
           - name: order_id
             tests: [unique, not_null]
+      - name: outcomes
+        description: Confirmed outcomes other than payment fraud, from the source or an authorized reviewer.
+        tests:
+          - unique_combination:
+              columns: [entity_id, label_type]
       - name: quarantine
         description: Records rejected by validation, with reasons.
       - name: load_manifest

@@ -15,7 +15,7 @@ export function LiveStream() {
   const windows = useApi<{ windows: Row[]; time_basis: string }>("/api/v1/analytics/realtime-windows?limit=60", 30000);
   return (
     <>
-      <PageHeader title="Live stream" subtitle="Records as they arrive in Kafka (processing time, pushed over a WebSocket every 2 s), next to Spark's event-time windows.">
+      <PageHeader title="Event stream" subtitle="All records as they arrive in Kafka, live and replayed (processing time, pushed over a WebSocket every 2 s), next to Spark's event-time windows.">
         <StatusBadge status={status === "open" && snapshot?.connected ? "ok" : status === "connecting" ? "warn" : "fail"}
           label={status === "open" ? (snapshot?.connected ? "live" : "API connected, Kafka down") : status} />
         <span className="text-xs text-text-faint">last update {fmt.ago(lastMessage)}</span>
@@ -26,29 +26,30 @@ export function LiveStream() {
           <Stat label="Throughput" value={`${fmt.num(snapshot.records_per_second_1m, 1)}/s`} hint="records/s, last minute" />
           <Stat label="Events seen" value={fmt.int(snapshot.totals.events)} hint={`since ${fmt.time(snapshot.since)} UTC`} />
           <Stat label="Rejected on arrival" value={fmt.int(snapshot.totals.invalid ?? 0)} hint="fail validation" />
-          <Stat label="Payments scored" value={fmt.int(snapshot.totals.payments_scored ?? 0)} hint={`${fmt.int(snapshot.totals.payments_flagged ?? 0)} flagged`} />
+          <Stat label="Live / replayed / synthetic" value={["live", "batch", "synthetic"].map((m) => fmt.compact(snapshot.totals[`mode_${m}`] ?? 0)).join(" / ")} hint="valid records by origin" />
           <Card title="Records per second" subtitle="Processing time (arrival at the API), last 5 minutes" className="lg:col-span-2">
             <LineSeriesChart data={snapshot.throughput} x="t" label="Records per second" area
               xFormat={(v) => fmt.time(new Date(Number(v) * 1000).toISOString())}
               series={[{ key: "records", label: "Records", format: fmt.int }]} />
           </Card>
-          <Card title="Revenue per minute (USD)" subtitle="Processing time, completed payments" className="lg:col-span-2">
-            <BarSeriesChart data={snapshot.minutes} x="minute" label="Revenue per minute" xFormat={fmt.time}
-              series={[{ key: "revenue_usd", label: "Revenue", format: (v) => fmt.usd(v) }]} />
+          <Card title="Records per minute by type" subtitle="Processing time" className="lg:col-span-2">
+            <BarSeriesChart data={snapshot.minutes} x="minute" label="Records per minute by type" xFormat={fmt.time} stacked
+              series={[{ key: "page_edit", label: "Edits", format: fmt.int }, { key: "order_created", label: "Orders", format: fmt.int }, { key: "payment_completed", label: "Payments", format: fmt.int }, { key: "invalid", label: "Rejected", color: "#d03b3b", format: fmt.int }]} />
           </Card>
           <Card title="Event-time windows (Spark Gold)" subtitle={windows.data?.time_basis} className="lg:col-span-4">
             <Async state={windows} isEmpty={(d) => !d.windows.length} emptyHint="Windows appear once the 10-minute watermark passes them.">
               {(d) => <LineSeriesChart data={d.windows} x="window_start" label="Events per minute by event time" xFormat={fmt.time}
-                series={[{ key: "events", label: "Events", format: fmt.int }, { key: "payments_completed", label: "Payments", format: fmt.int }]} />}
+                series={[{ key: "events", label: "Events", format: fmt.int }, { key: "page_edits", label: "Edits", format: fmt.int }]} />}
             </Async>
           </Card>
           <Card title="Latest events" className="lg:col-span-4">
             <DataTable rows={snapshot.recent_events as unknown as Row[]} max={25} empty="Waiting for events…" columns={[
               { key: "event_timestamp", label: "Event time", render: (r) => fmt.datetime(r.event_timestamp) },
-              { key: "event_type", label: "Type" }, { key: "customer_id", label: "Customer" },
+              { key: "event_type", label: "Type" }, { key: "data_mode", label: "Origin", render: (r) => String(r.data_mode ?? "—") },
+              { key: "order_id", label: "Record", render: (r) => String(r.order_id ?? "—") },
               { key: "product_id", label: "Product", render: (r) => String(r.product_id ?? "—") },
               { key: "amount_usd", label: "Amount", align: "right", render: (r) => fmt.usd(r.amount_usd, true) },
-              { key: "country", label: "Country" }, { key: "device_type", label: "Device" },
+              { key: "country", label: "Country", render: (r) => String(r.country ?? "—") },
             ]} />
           </Card>
         </div>

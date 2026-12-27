@@ -299,3 +299,4 @@ class History:
             )
             if cont is None:
                 return
+            time.sleep(self.s.wikimedia_history_interval_s)

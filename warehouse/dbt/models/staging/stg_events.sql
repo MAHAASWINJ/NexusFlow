@@ -34,3 +34,4 @@ select
     loaded_at
 from {{ source('raw', 'events') }}
 where event_type not in ('card_transaction', 'page_edit')
+    and source <> 'shopify'  -- a connected store has its own models (stg_shopify_events)

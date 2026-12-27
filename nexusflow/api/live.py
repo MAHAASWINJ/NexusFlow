@@ -30,6 +30,32 @@ from nexusflow.kafka.clients import Consumer
 log = logging.getLogger("nexusflow.api.live")
 
 
+def is_scored(attrs: dict[str, Any]) -> bool:
+    """The revert model covers articles of the English Wikipedia, which is what it was trained on."""
+    return attrs.get("wiki") == "enwiki" and attrs.get("namespace") == 0 and bool(attrs.get("title"))
+
+
+def edit_in(ev: dict[str, Any]) -> dict[str, Any]:
+    """A page_edit event as model request, with the same meaning per field as dbt's stg_page_edits."""
+    a = ev["attributes"]
+    return {
+        "edit_id": ev["order_id"],
+        "user_id": f"{a['wiki']}:{a['user_key']}" if a.get("user_key") else None,
+        "page_id": f"{a['wiki']}:{a['title']}",
+        "user_kind": a.get("user_kind") or "hidden",
+        "is_minor": bool(a.get("minor")),
+        "is_new_page": bool(a.get("is_new")),
+        "old_len": a.get("old_len") or 0,
+        "new_len": a.get("new_len") or 0,
+        "comment_len": a.get("comment_len") or 0,
+        "is_section_edit": bool(a.get("section_edit")),
+    }
+
+
+def quantile(ordered: list[float], q: float) -> float | None:
+    return round(ordered[min(int(q * len(ordered)), len(ordered) - 1)], 2) if ordered else None
+
+
 class SessionContext:
     __slots__ = ("cart_additions", "failed", "started", "views")
 
@@ -42,7 +68,11 @@ class LiveFeed:
     def __init__(self, max_events: int = 200, max_sessions: int = 20000, score_payments: bool = True) -> None:
         self.events: deque[dict[str, Any]] = deque(maxlen=max_events)
         self.alerts: deque[dict[str, Any]] = deque(maxlen=100)
-        self.per_second: deque[tuple[int, int]] = deque(maxlen=600)  # (epoch second, records)
+        self.risky_edits: deque[dict[str, Any]] = deque(maxlen=100)
+        self.per_second: deque[tuple[int, int, int]] = deque(maxlen=600)  # (epoch second, records, of them live)
+        self.delays: deque[float] = deque(maxlen=1000)  # seconds from a live event's own time to its arrival here
+        self.edits: list[dict[str, Any]] = []  # collected per poll, scored together
+        self.scoring_error: str | None = None
         self.per_minute: OrderedDict[int, defaultdict[str, float]] = OrderedDict()  # counts and revenue
         self.totals: Counter[str] = Counter()
         self.sessions: OrderedDict[str, SessionContext] = OrderedDict()
@@ -95,6 +125,7 @@ class LiveFeed:
                         if m.error():
                             continue
                         self._handle(m.topic(), m.value())
+                    self._score_edits()
             except (KafkaException, OSError) as exc:
                 self.connected, self.last_error = False, str(exc)
                 log.warning("live feed disconnected: %s; retrying in 5 s", exc)
@@ -118,10 +149,11 @@ class LiveFeed:
             record = None
         result = validate(record) if isinstance(record, dict) else None
         with self._lock:
+            live = int(isinstance(record, dict) and record.get("data_mode") == "live")
             if self.per_second and self.per_second[-1][0] == now:
-                self.per_second[-1] = (now, self.per_second[-1][1] + 1)
+                self.per_second[-1] = (now, self.per_second[-1][1] + 1, self.per_second[-1][2] + live)
             else:
-                self.per_second.append((now, 1))
+                self.per_second.append((now, 1, live))
             minute = now // 60 * 60
             bucket = self.per_minute.setdefault(minute, defaultdict(float))
             while len(self.per_minute) > 120:
@@ -135,6 +167,12 @@ class LiveFeed:
             bucket["events"] += 1
             self.totals[ev["event_type"]] += 1
             self.totals["events"] += 1
+            self.totals[f"mode_{ev.get('data_mode') or 'unknown'}"] += 1
+            attrs = ev.get("attributes") or {}
+            if live and (at := parse_timestamp(ev["event_timestamp"])):
+                self.delays.append(max((datetime.now(UTC) - at).total_seconds(), 0.0))
+            if live and ev["event_type"] == "page_edit" and is_scored(attrs):
+                self.edits.append(ev)
             if ev["event_type"] == "payment_completed":
                 bucket["revenue_usd"] += float(ev.get("amount_usd") or 0)
             self.events.append(
@@ -151,13 +189,50 @@ class LiveFeed:
                         "country",
                         "device_type",
                         "payment_method",
+                        "data_mode",
                     )
                 }
+                | {k: attrs.get(k) for k in ("wiki", "title", "user_kind", "old_len", "new_len")}
                 | {"topic": topic}
             )
+            if ev.get("data_mode") in ("live", "batch"):
+                return  # the scenario-trained payment model does not apply to real payments
             ctx = self._session(ev)
         if ev["event_type"] == "payment_completed" and self.score_payments:
             self._score_payment(ev, ctx)
+
+    def _score_edits(self) -> None:
+        from nexusflow.api.scoring import EditIn, score_edits
+
+        with self._lock:
+            batch, self.edits = self.edits, []
+        if not batch:
+            return
+        edits = [edit_in(ev) for ev in batch]
+        times = [parse_timestamp(ev["event_timestamp"]) or datetime.now(UTC) for ev in batch]
+        try:
+            results = score_edits([EditIn(**e) for e in edits], times, source="live")
+        except LookupError as exc:  # no champion yet
+            self.scoring_error = str(exc)
+            return
+        except Exception as exc:  # scoring must never stop the feed
+            self.scoring_error = f"{type(exc).__name__}: {exc}"
+            log.warning("live scoring failed: %s", exc)
+            return
+        self.scoring_error = None
+        with self._lock:
+            self.totals["edits_scored"] += len(results)
+            for ev, r in zip(batch, results, strict=True):
+                if r["flagged"]:
+                    self.totals["edits_flagged"] += 1
+                    self.risky_edits.append(
+                        {
+                            "edit_id": r["edit_id"], "title": ev["attributes"].get("title"),
+                            "user_kind": ev["attributes"].get("user_kind"), "score": r["probability_reverted"],
+                            "delta": (ev["attributes"].get("new_len") or 0) - (ev["attributes"].get("old_len") or 0),
+                            "at": ev["event_timestamp"], "model_version": r["model_version"],
+                        }
+                    )  # fmt: skip
 
     def _session(self, ev: dict[str, Any]) -> SessionContext:
         sid = ev.get("session_id") or ""
@@ -220,8 +295,9 @@ class LiveFeed:
     def snapshot(self) -> dict[str, Any]:
         now = int(time.time())
         with self._lock:
-            last60 = [c for s, c in self.per_second if s > now - 60]
-            series = [{"t": s, "records": c} for s, c in self.per_second if s > now - 300]
+            last60 = [(c, n_live) for s, c, n_live in self.per_second if s > now - 60]
+            series = [{"t": s, "records": c, "live": n_live} for s, c, n_live in self.per_second if s > now - 300]
+            delays = sorted(self.delays)
             minutes = [
                 {"minute": datetime.fromtimestamp(m, UTC).isoformat(), **{k: round(v, 2) for k, v in c.items()}}
                 for m, c in list(self.per_minute.items())[-30:]
@@ -229,7 +305,11 @@ class LiveFeed:
             return {
                 "connected": self.connected,
                 "last_error": self.last_error,
-                "records_per_second_1m": round(sum(last60) / 60, 2),
+                "records_per_second_1m": round(sum(c for c, _ in last60) / 60, 2),
+                "live_records_per_second_1m": round(sum(n for _, n in last60) / 60, 2),
+                "live_delay_s": {"p50": quantile(delays, 0.5), "p95": quantile(delays, 0.95), "events": len(delays)},
+                "recent_risky_edits": list(self.risky_edits)[-20:][::-1],
+                "scoring_error": self.scoring_error,
                 "throughput": series,
                 "minutes": minutes,
                 "recent_events": list(self.events)[-50:][::-1],

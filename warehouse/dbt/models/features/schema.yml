@@ -50,3 +50,30 @@ models:
           - accepted_values:
               values: [0, 1]
               quote: false
+  - name: feat_edits
+    description: Wiki article edits with request-time facts and the matured revert label.
+    columns:
+      - name: edit_id
+        tests: [unique, not_null]
+      - name: label_reverted
+        description: Null until the edit is reverted or old enough to count as kept.
+        tests:
+          - accepted_values:
+              values: [0, 1]
+              quote: false
+  - name: feat_edit_user_hourly
+    description: Point-in-time author activity. Source of the Feast `edit_user_activity` feature view.
+    tests:
+      - unique_combination:
+          columns: [user_id, hour_ts]
+    columns:
+      - name: feature_ts
+        tests: [not_null]
+  - name: feat_edit_page_hourly
+    description: Point-in-time page activity. Source of the Feast `edit_page_activity` feature view.
+    tests:
+      - unique_combination:
+          columns: [page_id, hour_ts]
+    columns:
+      - name: feature_ts
+        tests: [not_null]

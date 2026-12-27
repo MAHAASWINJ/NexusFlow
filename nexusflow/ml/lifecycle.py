@@ -54,6 +54,10 @@ def decide(
         failed.append(f"brier {challenger['brier']:.4f} > {policy.max_brier}")
     if challenger.get("ece", 0.0) > policy.max_ece:
         failed.append(f"ece {challenger['ece']:.4f} > {policy.max_ece}")
+    if policy.min_lift and not challenger.get("pr_auc_lift", 0.0) >= policy.min_lift:
+        failed.append(f"PR-AUC is {challenger.get('pr_auc_lift', 0.0):.2f}x the positive rate < {policy.min_lift}x")
+    if policy.beat_baselines and not challenger["pr_auc"] > challenger["best_baseline_pr_auc"]:
+        failed.append(f"pr_auc {challenger['pr_auc']:.4f} <= best baseline {challenger['best_baseline_pr_auc']:.4f}")
     if champion_score is not None and not score > champion_score + policy.min_improvement:
         failed.append(f"{metric} {score:.4f} does not beat champion {champion_score:.4f} by > {policy.min_improvement}")
     return not failed, failed

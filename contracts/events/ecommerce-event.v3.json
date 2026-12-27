@@ -28,20 +28,14 @@
         "string",
         "null"
       ],
-      "enum": [
-        "USD",
-        "EUR",
-        "GBP",
-        "INR",
-        null
-      ]
+      "pattern": "^[A-Z]{3}$"
     },
     "customer_id": {
       "type": [
         "string",
         "null"
       ],
-      "pattern": "^C\\d{6}$"
+      "pattern": "^(C\\d{6}|S[0-9a-f]{12})$"
     },
     "data_mode": {
       "type": [
@@ -82,13 +76,16 @@
         "add_to_cart",
         "card_transaction",
         "checkout_started",
+        "inventory_updated",
         "order_cancelled",
         "order_created",
         "order_item",
+        "order_updated",
         "page_edit",
         "payment_completed",
         "payment_failed",
         "product_search",
+        "product_updated",
         "product_view",
         "refund_issued",
         "remove_from_cart"
@@ -239,6 +236,30 @@
       "if": {
         "properties": {
           "event_type": {
+            "const": "inventory_updated"
+          }
+        },
+        "required": [
+          "event_type"
+        ]
+      },
+      "then": {
+        "required": [
+          "attributes"
+        ],
+        "properties": {
+          "attributes": {
+            "not": {
+              "type": "null"
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
             "const": "order_cancelled"
           }
         },
@@ -285,8 +306,7 @@
           "amount": {
             "not": {
               "type": "null"
-            },
-            "exclusiveMinimum": 0
+            }
           },
           "currency": {
             "not": {
@@ -334,10 +354,39 @@
           "amount": {
             "not": {
               "type": "null"
-            },
-            "exclusiveMinimum": 0
+            }
           },
           "currency": {
+            "not": {
+              "type": "null"
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "const": "order_updated"
+          }
+        },
+        "required": [
+          "event_type"
+        ]
+      },
+      "then": {
+        "required": [
+          "order_id",
+          "attributes"
+        ],
+        "properties": {
+          "order_id": {
+            "not": {
+              "type": "null"
+            }
+          },
+          "attributes": {
             "not": {
               "type": "null"
             }
@@ -484,6 +533,36 @@
         ],
         "properties": {
           "search_query": {
+            "not": {
+              "type": "null"
+            }
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "event_type": {
+            "const": "product_updated"
+          }
+        },
+        "required": [
+          "event_type"
+        ]
+      },
+      "then": {
+        "required": [
+          "product_id",
+          "attributes"
+        ],
+        "properties": {
+          "product_id": {
+            "not": {
+              "type": "null"
+            }
+          },
+          "attributes": {
             "not": {
               "type": "null"
             }

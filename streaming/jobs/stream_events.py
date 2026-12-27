@@ -91,7 +91,7 @@ def parsed(spark: SparkSession) -> DataFrame:
 
 def bronze_query(spark: SparkSession):
     df = (
-        kafka_source(spark, f"{INGEST_TOPICS},{LABEL_TOPIC}")
+        kafka_source(spark, f"{INGEST_TOPICS},{LABEL_TOPIC},{Topics.SHOPIFY_RAW}")
         .withColumn("bronze_ingested_at", F.current_timestamp())
         .withColumn("ingest_date", F.to_date("kafka_ts"))
     )
@@ -222,7 +222,7 @@ def gold_metrics_query(spark: SparkSession):
     paid = F.col("event_type") == "payment_completed"
     df = (
         silver_stream(spark)
-        .groupBy(F.window("event_ts", "1 minute"))
+        .groupBy(F.window("event_ts", "1 minute"), "data_mode")  # live and replayed records never share a row
         .agg(
             F.count("*").alias("events"),
             F.sum(_is("product_view")).alias("product_views"),

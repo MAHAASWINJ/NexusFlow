@@ -208,6 +208,32 @@ def customer_purchase_behaviour(all_events: DataFrame, as_of: date) -> DataFrame
     )
 
 
+def shopify_daily(silver: DataFrame, dates: list[date]) -> DataFrame:
+    """Orders, payments and refunds of the connected Shopify store per day, in the shop's currency. Test orders are
+    kept apart: a development store has no others, and they are not revenue."""
+    ev = (
+        silver.filter((F.col("source") == "shopify") & F.col("event_date").isin(dates))
+        .dropDuplicates(["event_id"])  # a replay or backfill can reach Silver again later
+        .withColumn("is_test", F.coalesce(F.get_json_object("attributes", "$.test") == "true", F.lit(False)))
+    )
+    money = {"payment_completed": "gross_revenue", "refund_issued": "refunds"}
+    return (
+        ev.filter(F.col("currency").isNotNull())
+        .groupBy("event_date", "currency", "is_test")
+        .agg(
+            _count("order_created").alias("orders"),
+            _count("payment_completed").alias("payments"),
+            _count("payment_failed").alias("payments_failed"),
+            F.sum(F.when(F.col("event_type") == "order_item", F.col("quantity")).otherwise(0)).alias("units"),
+            *[
+                F.round(F.sum(F.when(F.col("event_type") == t, F.col("amount")).otherwise(0.0)), 2).alias(name)
+                for t, name in money.items()
+            ],
+        )
+        .withColumn("net_revenue", F.round(F.col("gross_revenue") - F.col("refunds"), 2))
+    )
+
+
 def write(df: DataFrame | None, name: str, partition: str) -> int:
     if df is None:
         log.info("%s: skipped (no input)", name)
@@ -236,8 +262,11 @@ def main() -> None:
     spark.conf.set("spark.sql.sources.partitionOverwriteMode", "dynamic")
 
     silver = spark.read.parquet(lake_path("silver", "events"))  # honours Silver's commit log
+    everything = silver
+    # Shopify has its own dataset; mixing a live store into the replayed retail history would falsify both.
+    silver = silver.filter(F.col("source") != "shopify")
     silver = silver.drop("attributes", "device_os", "search_query")  # wide, unused here: keeps the cache small
-    dates = sorted(r.event_date for r in silver.select("event_date").distinct().collect())
+    dates = sorted(r.event_date for r in everything.select("event_date").distinct().collect())
     if args.date:
         dates = [args.date]
     elif args.days:
@@ -254,6 +283,7 @@ def main() -> None:
         "conversion_funnel": write(conversion_funnel(ev), "conversion_funnel", "event_date"),
         "payment_analytics": write(payment_analytics(ev), "payment_analytics", "event_date"),
         "fraud_statistics": write(fraud_statistics(ev, labels(spark)), "fraud_statistics", "event_date"),
+        "shopify_daily": write(shopify_daily(everything, dates), "shopify_daily", "event_date"),
         "customer_purchase_behaviour": write(
             customer_purchase_behaviour(silver, max(dates)), "customer_purchase_behaviour", "snapshot_date"
         ),

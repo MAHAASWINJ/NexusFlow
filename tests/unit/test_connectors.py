@@ -183,11 +183,6 @@ def test_backoff_grows_and_is_capped():
 
 
 # ---------------------------------------------------------------- webhooks
-SHOPIFY = {"id": 1, "created_at": "2026-12-20T10:00:00+01:00", "currency": "EUR", "total_price": "30.00",
-           "financial_status": "paid", "payment_gateway_names": ["paypal"], "shipping_address": {"country_code": "DE"},
-           "line_items": [{"id": 9, "sku": "AB-1", "name": "Mug", "quantity": 2, "price": "15.00"}]}  # fmt: skip
-
-
 def sign(provider, secret, body, stamp="1000"):
     if provider == "stripe":
         mac = hmac.new(secret.encode(), f"{stamp}.".encode() + body, hashlib.sha256).hexdigest()
@@ -214,16 +209,6 @@ def test_signatures(provider):
     if provider in ("stripe", "generic"):  # a captured request cannot be replayed later
         with pytest.raises(webhooks.Rejected):
             webhooks.verify(provider, "s3cret", good, body, now=5000)
-
-
-def test_shopify_order_becomes_valid_events_with_stable_ids():
-    evs = webhooks.to_events("shopify", {"X-Shopify-Topic": "orders/paid"}, SHOPIFY)
-    assert [e["event_type"] for e in evs] == ["order_created", "order_item", "payment_completed"]
-    assert all(validate(e).ok for e in evs), [validate(e).errors for e in evs]
-    assert evs[1]["amount"] == 30.0 and evs[0]["event_timestamp"] == "2026-12-20T09:00:00.000Z"
-    again = webhooks.to_events("shopify", {"X-Shopify-Topic": "orders/create"}, SHOPIFY)
-    assert [e["event_id"] for e in evs] == [e["event_id"] for e in again]
-    assert webhooks.to_events("shopify", {"X-Shopify-Topic": "products/update"}, {}) == []
 
 
 def test_woocommerce_and_stripe_mapping():

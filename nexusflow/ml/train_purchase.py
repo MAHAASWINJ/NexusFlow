@@ -1,10 +1,8 @@
-"""Purchase-propensity model: will a customer buy within the next 7 days?
+"""Purchase propensity: will a customer buy within the next 7 days?
 
-Training rows come from dbt `feat_customer_daily` labels; features are fetched through Feast's
-point-in-time join (``purchase_model_v1``). The candidates in ``configs/ml/purchase.toml`` (logistic
-regression, random forest, gradient boosting) are compared on a time-based holdout (the latest snapshot
-days), all logged to MLflow with the dataset fingerprint and calibration; the best by the primary metric is
-registered as ``purchase-propensity`` and promoted if it passes the config's promotion gates.
+Rows are weekly snapshots of `feat_customer_daily`; features come from Feast's point-in-time join
+(``purchase_model_v1``). A row's label covers the 7 days after its snapshot, so parts next to each other would
+share outcomes: a week is left out between train, validation and test.
 
     python -m nexusflow.ml.train_purchase [--config configs/ml/purchase.toml]
 """
@@ -13,180 +11,72 @@ from __future__ import annotations
 
 import argparse
 import logging
-from dataclasses import dataclass
-from typing import Any
+from datetime import timedelta
 
-import mlflow
-import numpy as np
 import pandas as pd
-from mlflow.models import infer_signature
 
 from nexusflow.features.store import get_store
 from nexusflow.ml import config as ml_config
-from nexusflow.ml import dataset
-from nexusflow.ml.common import (
-    SKOPS_TRUSTED_TYPES,
-    best_f1_threshold,
-    build_model,
-    calibration,
-    classification_metrics,
-    query_df,
-    reference_stats,
-    setup_mlflow,
-    utc,
-)
-from nexusflow.ml.features import PURCHASE_MODEL_COLUMNS, purchase_frame
-from nexusflow.ml.lifecycle import Promotion, register_and_promote
+from nexusflow.ml import experiment
+from nexusflow.ml.common import query_df, utc
+from nexusflow.ml.features import purchase_frame
+from nexusflow.ml.lifecycle import Promotion
 
-log = logging.getLogger("nexusflow.ml.purchase")
 MODEL_NAME = "purchase-propensity"
-EXPERIMENT = "purchase-propensity"
+LABEL_DAYS = 7
 
 
-@dataclass
-class TrainingData:
-    X_train: pd.DataFrame
-    y_train: np.ndarray
-    X_test: pd.DataFrame
-    y_test: np.ndarray
-    split_date: str
-    n_days: int
-    ts_train: pd.Series | None = None
-    ts_test: pd.Series | None = None
-
-    def fingerprint(self) -> dict[str, Any]:
-        def ts(s: pd.Series | None, n: int) -> pd.Series:
-            return s if s is not None else pd.Series(pd.NaT, index=range(n))
-
-        return dataset.fingerprint(
-            {
-                "train": (self.X_train, self.y_train, ts(self.ts_train, len(self.y_train))),
-                "test": (self.X_test, self.y_test, ts(self.ts_test, len(self.y_test))),
-            }
-        )
+def split_weeks(days: list, val_weeks: int, test_weeks: int, step_days: int) -> tuple[list, list, list]:
+    """(train, validation, test) snapshot days, with every label window closed before the next part begins."""
+    gap = timedelta(days=LABEL_DAYS)
+    test = days[-test_weeks:]
+    earlier = [d for d in days if d + gap < test[0]]
+    val = earlier[-val_weeks:]
+    train = [d for d in earlier if val and d + gap < val[0]]
+    if len(train) < 3 or len(val) < val_weeks or len(test) < test_weeks:
+        raise ValueError(f"{len(days)} labelled snapshots, {step_days} days apart, are too few to train and test on")
+    return train, val, test
 
 
-def load_training_data(cfg: ml_config.TrainingConfig) -> TrainingData:
-    holdout_fraction = cfg.split.get("holdout_fraction", 0.2)
-    min_days = int(cfg.split.get("min_days", 5))
-    entities = query_df(
+def load_training_data(cfg: ml_config.TrainingConfig) -> tuple[experiment.Splits, dict[str, object]]:
+    step = int(cfg.split.get("snapshot_step_days", 7))
+    rows = query_df(
         "SELECT customer_id, feature_ts AS event_timestamp, snapshot_date, label_purchase_next_7d AS label "
-        "FROM features.feat_customer_daily WHERE label_purchase_next_7d IS NOT NULL "
-        "ORDER BY snapshot_date, customer_id"
+        "FROM features.feat_customer_daily WHERE label_purchase_next_7d IS NOT NULL AND "
+        "(SELECT max(snapshot_date) FROM features.feat_customer_daily WHERE label_purchase_next_7d IS NOT NULL) "
+        "- snapshot_date IN (SELECT generate_series(0, 5000, %s)) ORDER BY snapshot_date, customer_id",
+        (step,),
     )
-    entities["event_timestamp"] = utc(entities["event_timestamp"])
-    days = sorted(entities["snapshot_date"].unique())
-    if len(days) < min_days:
-        raise ValueError(
-            f"need at least {min_days} labelled snapshot days, have {len(days)}; "
-            "backfill more history (python -m nexusflow.events.publish --mode backfill)"
-        )
-    split = days[int(len(days) * (1 - holdout_fraction))]
+    if rows.empty:
+        raise ValueError("no labelled customer snapshots; load history first")
+    rows["event_timestamp"] = utc(rows["event_timestamp"])
+    days = sorted(rows["snapshot_date"].unique())
+    parts = split_weeks(days, int(cfg.split["val_snapshots"]), int(cfg.split["test_snapshots"]), step)
     store = get_store()
     hist = store.get_historical_features(
-        entity_df=entities[["customer_id", "event_timestamp"]], features=store.get_feature_service("purchase_model_v1")
+        entity_df=rows[["customer_id", "event_timestamp"]], features=store.get_feature_service("purchase_model_v1")
     ).to_df()
     hist["event_timestamp"] = utc(hist["event_timestamp"])
-    data = entities.merge(hist, on=["customer_id", "event_timestamp"], how="left").sort_values(
-        ["snapshot_date", "customer_id"], kind="stable"
-    )
-    train, test = data[data["snapshot_date"] < split], data[data["snapshot_date"] >= split]
-    return TrainingData(
-        purchase_frame(train),
-        train["label"].to_numpy(int),
-        purchase_frame(test),
-        test["label"].to_numpy(int),
-        str(split),
-        len(days),
-        train["event_timestamp"],
-        test["event_timestamp"],
-    )
+    data = rows.merge(hist, on=["customer_id", "event_timestamp"], how="left")
+
+    def part(selected: list) -> experiment.Part:
+        d: pd.DataFrame = data[data["snapshot_date"].isin(selected)]
+        return experiment.Part(purchase_frame(d), d["label"].to_numpy(int), d["event_timestamp"])
+
+    return experiment.Splits(*map(part, parts)), {
+        "feature_service": "purchase_model_v1", "snapshots": len(days), "snapshot_step_days": step,
+        "gap_days": LABEL_DAYS, "source": "warehouse customer snapshots",
+    }  # fmt: skip
 
 
-@dataclass
-class Candidate:
-    name: str
-    model: Any
-    threshold: float
-    test: dict[str, float]
-    train_score: np.ndarray
-    test_score: np.ndarray
-
-
-def evaluate_candidates(data: TrainingData, cfg: ml_config.TrainingConfig) -> dict[str, Candidate]:
-    """Fit every configured candidate; deterministic for a given config and dataset."""
-    out = {}
-    for name, params in cfg.models.items():
-        model = build_model(name, params, cfg.seed)
-        model.fit(data.X_train, data.y_train)
-        train_score = model.predict_proba(data.X_train)[:, 1]
-        threshold = best_f1_threshold(data.y_train, train_score)  # chosen on training data only
-        score = model.predict_proba(data.X_test)[:, 1]
-        out[name] = Candidate(
-            name, model, threshold, classification_metrics(data.y_test, score, threshold), train_score, score
-        )
-    return out
-
-
-def train(data: TrainingData | None = None, cfg: ml_config.TrainingConfig | None = None) -> Promotion:
+def train(cfg: ml_config.TrainingConfig | None = None) -> Promotion:
     cfg = cfg or ml_config.load("purchase")
-    data = data or load_training_data(cfg)
-    metric = cfg.primary_metric
-    fp = data.fingerprint()
-    setup_mlflow(EXPERIMENT)
-    with mlflow.start_run(run_name="purchase-training") as parent:
-        mlflow.log_params(
-            {
-                "seed": cfg.seed,
-                "config_sha256": cfg.sha256[:16],
-                "primary_metric": metric,
-                "train_rows": len(data.y_train),
-                "test_rows": len(data.y_test),
-                "split_date": data.split_date,
-                "snapshot_days": data.n_days,
-                "train_positive_rate": round(float(data.y_train.mean()), 4),
-                "features": ",".join(PURCHASE_MODEL_COLUMNS),
-                "feature_service": "purchase_model_v1",
-                **dataset.mlflow_params(fp),
-            }
-        )
-        mlflow.log_dict(fp, "dataset.json")
-        mlflow.log_dict(cfg.raw, "training_config.json")
-        candidates = evaluate_candidates(data, cfg)
-        best = max(candidates.values(), key=lambda c: (np.nan_to_num(c.test[metric], nan=-1.0), c.name))
-        best_run_id = ""
-        for c in candidates.values():
-            with mlflow.start_run(run_name=c.name, nested=True) as run:
-                mlflow.log_params({"model_type": c.name, **cfg.models[c.name]})
-                mlflow.log_metrics({f"test_{k}": v for k, v in c.test.items()})
-                mlflow.log_dict(calibration(data.y_test, c.test_score), "calibration.json")
-                mlflow.log_dict(reference_stats(data.X_train, c.train_score), "reference.json")
-                mlflow.sklearn.log_model(
-                    c.model,
-                    name="model",
-                    signature=infer_signature(data.X_test, c.test_score),
-                    input_example=data.X_test.head(3),
-                    skops_trusted_types=SKOPS_TRUSTED_TYPES,
-                )
-                mlflow.set_tags(
-                    {"model_name": MODEL_NAME, "decision_threshold": f"{c.threshold:.6f}", "selected": str(c is best)}
-                )
-                if c is best:
-                    best_run_id = run.info.run_id
-                log.info(
-                    "%-20s pr_auc=%.4f roc_auc=%.4f f1=%.4f brier=%.4f ece=%.4f",
-                    c.name, c.test["pr_auc"], c.test["roc_auc"], c.test["f1"], c.test["brier"], c.test["ece"],
-                )  # fmt: skip
-        mlflow.set_tags({"best_model": best.name, "best_run_id": best_run_id, "dataset_sha256": fp["sha256"]})
-
-        def score_champion(uri: str) -> float:
-            model = mlflow.sklearn.load_model(uri)
-            return classification_metrics(data.y_test, model.predict_proba(data.X_test)[:, 1], 0.5)[metric]
-
-        promo = register_and_promote(MODEL_NAME, best_run_id, "model", metric, best.test, score_champion, cfg.promotion)
-        mlflow.log_dict(promo.__dict__, "promotion.json")
-        log.info("parent run %s: best %s (%.4f)", parent.info.run_id, best.name, best.test[metric])
-    return promo
+    data, params = load_training_data(cfg)
+    return experiment.run(
+        MODEL_NAME, data, cfg, params=params,
+        baselines={"most_recent_buyer": lambda X: -X["days_since_last_purchase"].to_numpy(float),
+                   "most_frequent_buyer": lambda X: X["purchases_to_date"].to_numpy(float)},
+    )  # fmt: skip
 
 
 if __name__ == "__main__":

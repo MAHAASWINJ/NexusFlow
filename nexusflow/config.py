@@ -33,6 +33,7 @@ class Settings(BaseSettings):
     wikimedia_stream_url: str = "https://stream.wikimedia.org/v2/stream"
     wikimedia_wikis: list[str] = ["enwiki", "dewiki", "frwiki", "eswiki", "itwiki", "jawiki"]
     wikimedia_contact: str | None = None  # e-mail or URL for the User-Agent, as Wikimedia's policy asks
+    wikimedia_history_interval_s: float = Field(default=5, ge=0)  # pause between Action API requests
     wikimedia_idle_timeout_s: float = Field(default=30, gt=0)  # the stream is never silent this long
     # Webhook secrets; an endpoint without its secret is disabled.
     shopify_webhook_secret: SecretStr | None = None
@@ -97,6 +98,15 @@ class Settings(BaseSettings):
     drift_psi_warn: float = Field(default=0.1, gt=0)
     drift_psi_alert: float = Field(default=0.25, gt=0)
     dq_invalid_rate_alert: float = Field(default=0.05, ge=0, le=1)
+
+    # Shopify (docs/shopify.md). Off until the store address and the app's credentials are set.
+    shopify_store_domain: str | None = None
+    shopify_client_id: str | None = None
+    shopify_client_secret: SecretStr | None = None  # also signs the app's webhooks
+    shopify_access_token: SecretStr | None = None  # only for older custom apps with a static Admin API token
+    shopify_api_version: str = Field(default="2026-10", pattern=r"^\d{4}-(01|04|07|10)$")
+    shopify_webhook_url: str | None = None  # public https address that forwards to the webhook receiver
+    receiver_port: int = 18010  # the only port a tunnel should expose
 
     @field_validator("postgres_password", "jwt_secret")
     @classmethod

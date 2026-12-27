@@ -26,6 +26,8 @@ class PromotionPolicy:
     min_improvement: float = 0.0
     max_brier: float = 1.0
     max_ece: float = 1.0
+    min_lift: float = 0.0  # PR-AUC divided by the positive rate, which is what a no-skill model scores
+    beat_baselines: bool = False
 
 
 @dataclass(frozen=True)

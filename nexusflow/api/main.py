@@ -25,9 +25,10 @@ from psycopg_pool import PoolTimeout
 from nexusflow.api import db
 from nexusflow.api.live import feed
 from nexusflow.api.metrics import HTTP_LATENCY, HTTP_REQUESTS, REGISTRY, route_template
-from nexusflow.api.routes import analytics, auth, ingest, ml, monitoring
+from nexusflow.api.routes import analytics, auth, ingest, ml, monitoring, shopify
 from nexusflow.api.security import audit, decode_token, limiter, rate_limit_key, require
 from nexusflow.config import ROOT, get_settings
+from nexusflow.monitoring.drift import models as served_models
 
 log = logging.getLogger("nexusflow.api")
 DIST = ROOT / "frontend" / "dist"
@@ -120,6 +121,8 @@ app.include_router(analytics.router)
 app.include_router(ml.router)
 app.include_router(monitoring.router)
 app.include_router(ingest.router)
+app.include_router(ingest.webhook_router)
+app.include_router(shopify.router)
 
 
 @app.get("/health", tags=["system"])
@@ -131,7 +134,7 @@ def health() -> dict[str, Any]:
     except Exception as exc:
         checks["postgres"] = f"error: {exc}"
     checks["kafka_live_feed"] = "ok" if feed.connected else f"disconnected: {feed.last_error}"
-    for name in ("purchase-propensity", "fraud-detector"):
+    for name in served_models(get_settings()):
         if checks["postgres"] != "ok":  # the registry lives on the same server; do not wait on its retries
             checks[name] = "unavailable: database down"
             continue
@@ -141,8 +144,22 @@ def health() -> dict[str, Any]:
             checks[name] = f"champion v{champion_version(name).version}"
         except Exception as exc:
             checks[name] = f"unavailable: {exc}"
+    checks["source"] = source_health(checks["postgres"] == "ok")
     status = "ok" if checks["postgres"] == "ok" else "degraded"
     return {"status": status, "checks": checks}
+
+
+def source_health(database_up: bool) -> str:
+    if not database_up:
+        return "unknown: database down"
+    current = ingest.sources()
+    if current["mode"] != "live":
+        return f"DATA_MODE={current['mode']}: no live source"
+    row = current["current"]
+    if row is None:
+        return f"{current['configured_source']}: never connected"
+    state = str(row["indicator"]).lower()
+    return state if state == "live" else f"{state}: {row['last_error'] or row['status']}"
 
 
 @app.get("/metrics", include_in_schema=False)

@@ -31,3 +31,8 @@ models:
     columns:
       - name: arrival_date
         tests: [unique, not_null]
+  - name: mart_edit_activity_hourly
+    description: Wiki edits per hour, wiki and data mode, with reverts confirmed so far.
+    tests:
+      - unique_combination:
+          columns: [hour_ts, wiki, data_mode]

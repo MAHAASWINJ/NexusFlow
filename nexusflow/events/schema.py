@@ -26,6 +26,9 @@ class EventType(StrEnum):
     REFUND_ISSUED = "refund_issued"
     ORDER_ITEM = "order_item"  # v3: one invoice line
     CARD_TRANSACTION = "card_transaction"  # v3: a card payment seen by the processor, not linked to an order
+    ORDER_UPDATED = "order_updated"  # v3: an order's status at a point in time
+    PRODUCT_UPDATED = "product_updated"  # v3: a catalogue entry at a point in time
+    INVENTORY_UPDATED = "inventory_updated"  # v3: stock of one item at one location
     PAGE_EDIT = "page_edit"  # v3: one edit of a wiki page (live source)
 
 
@@ -47,6 +50,7 @@ TRANSACTION_TYPES = frozenset(
         EventType.REFUND_ISSUED,
         EventType.ORDER_ITEM,
         EventType.CARD_TRANSACTION,
+        EventType.ORDER_UPDATED,
     }
 )
 # Event types that carry money and must have a valid positive amount.
@@ -62,11 +66,26 @@ MONETARY_TYPES = frozenset(
 )
 # Card processors report zero-amount transactions (card verifications); everything else must be positive.
 ZERO_AMOUNT_TYPES = frozenset({EventType.CARD_TRANSACTION})
+# A shop's own orders and lines can be free (full discount, gift); in the retail dataset a zero price is a defect.
+ZERO_AMOUNT_SOURCES = ("shopify",)
+MAYBE_FREE_TYPES = frozenset({EventType.ORDER_CREATED, EventType.ORDER_ITEM})
 # Event types introduced with v3; older versions never carried them.
-V3_TYPES = frozenset({EventType.ORDER_ITEM, EventType.CARD_TRANSACTION, EventType.PAGE_EDIT})
+V3_TYPES = frozenset(
+    {
+        EventType.ORDER_ITEM,
+        EventType.CARD_TRANSACTION,
+        EventType.PAGE_EDIT,
+        EventType.ORDER_UPDATED,
+        EventType.PRODUCT_UPDATED,
+        EventType.INVENTORY_UPDATED,
+    }
+)
 # Attributes an event type cannot do without.
 REQUIRED_ATTRIBUTES: dict[str, tuple[str, ...]] = {
     EventType.PAGE_EDIT: ("wiki", "rev_id", "title", "namespace", "user_key", "user_kind", "new_len"),
+    EventType.ORDER_UPDATED: ("financial_status",),
+    EventType.PRODUCT_UPDATED: ("status",),
+    EventType.INVENTORY_UPDATED: ("inventory_item_id", "location_id"),
 }
 DATA_MODES = ("live", "batch", "synthetic")  # provenance: how the record entered the platform
 
@@ -77,6 +96,8 @@ class Topics:
     DLQ = "ecommerce.dlq"
     EDITS = "wiki.edits"  # live public edits (nexusflow.connectors.wikimedia)
     LABELS = "ecommerce.labels"  # delayed ground-truth labels (fraud outcomes), for model monitoring
+
+    SHOPIFY_RAW = "shopify.raw"  # original payloads without personal data; stored in Bronze only
 
     INGEST = (ACTIVITY, TRANSACTIONS, EDITS)
 
@@ -123,6 +144,9 @@ TYPE_REQUIRED: dict[str, tuple[str, ...]] = {
     EventType.ORDER_ITEM: ("order_id", "product_id", "quantity", "amount", "currency"),
     EventType.CARD_TRANSACTION: ("order_id", "amount", "currency", "attributes"),
     EventType.PAGE_EDIT: ("order_id", "attributes"),
+    EventType.ORDER_UPDATED: ("order_id", "attributes"),
+    EventType.PRODUCT_UPDATED: ("product_id", "attributes"),
+    EventType.INVENTORY_UPDATED: ("attributes",),
 }
 
 # Canonical column order used by Spark, the lakehouse and the warehouse.
@@ -152,6 +176,7 @@ CANONICAL_FIELDS = (
 )
 
 SUPPORTED_SCHEMA_VERSIONS = (1, 2, 3)
+# Versions 1 and 2 know four currencies; v3 accepts any ISO 4217 code, and leaves amount_usd empty without a rate.
 CURRENCIES = ("USD", "EUR", "GBP", "INR")
 # Fixed demonstration exchange rates (to USD); real systems would use a dated rates table.
 FX_TO_USD = {"USD": 1.0, "EUR": 1.08, "GBP": 1.27, "INR": 0.012}

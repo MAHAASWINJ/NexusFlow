@@ -42,3 +42,17 @@ models:
     columns:
       - name: error_category
         tests: [not_null]
+  - name: stg_page_edits
+    description: Validated wiki edits (live from EventStreams, or history from the Action API).
+    columns:
+      - name: edit_id
+        tests: [unique, not_null]
+      - name: data_mode
+        tests:
+          - accepted_values:
+              values: [live, batch]
+  - name: stg_edit_outcomes
+    description: Confirmed reverts.
+    columns:
+      - name: edit_id
+        tests: [unique, not_null]

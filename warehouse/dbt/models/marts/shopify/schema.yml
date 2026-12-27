@@ -1,0 +1,23 @@
+version: 2
+
+models:
+  - name: mart_shopify_orders
+    description: One row per order of the connected Shopify store.
+    columns:
+      - name: order_id
+        tests: [unique, not_null]
+  - name: mart_shopify_daily
+    description: Orders, payments and refunds per day, currency and test flag, in the shop's currency.
+    tests:
+      - unique_combination:
+          columns: [date_day, currency, is_test]
+  - name: mart_shopify_products
+    description: Catalogue entries as last reported, with units sold.
+    columns:
+      - name: product_id
+        tests: [unique, not_null]
+  - name: mart_shopify_inventory
+    description: Stock per item and location as last reported.
+    tests:
+      - unique_combination:
+          columns: [inventory_item_id, location_id]

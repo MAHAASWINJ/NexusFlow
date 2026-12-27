@@ -25,11 +25,13 @@ from nexusflow.events.schema import (
     FX_TO_USD,
     MAX_AMOUNT,
     MAX_QUANTITY,
+    MAYBE_FREE_TYPES,
     MONETARY_TYPES,
     REQUIRED_ATTRIBUTES,
     SUPPORTED_SCHEMA_VERSIONS,
     TYPE_REQUIRED,
     V3_TYPES,
+    ZERO_AMOUNT_SOURCES,
     ZERO_AMOUNT_TYPES,
     required_fields,
 )
@@ -37,6 +39,8 @@ from nexusflow.events.schema import (
 FUTURE_TOLERANCE = timedelta(minutes=5)  # allowed producer clock skew
 EARLIEST_VALID = datetime(2020, 1, 1, tzinfo=UTC)
 _CUSTOMER_ID = re.compile(r"^C\d{6}$")
+_CUSTOMER_KEY = re.compile(r"^(C\d{6}|S[0-9a-f]{12})$")  # v3: also a hashed customer of a connected shop
+_CURRENCY = re.compile(r"^[A-Z]{3}$")
 _PRODUCT_ID = re.compile(r"^P\d{5}$")
 _STOCK_CODE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 _.-]{0,19}$")  # v3: the source system's own product codes
 _FRACTION = re.compile(r"\.(\d+)(?=[+-]\d{2}:\d{2}$|$)")
@@ -116,7 +120,9 @@ def validate(record: Any, now: datetime | None = None) -> ValidationResult:
 
     if not _blank(rec.get("event_id")) and not _EVENT_ID.match(str(rec["event_id"])):
         errors.append("event_id is not a UUID")
-    if not _blank(rec.get("customer_id")) and not _CUSTOMER_ID.match(str(rec["customer_id"])):
+    if not _blank(rec.get("customer_id")) and not (_CUSTOMER_KEY if version >= 3 else _CUSTOMER_ID).match(
+        str(rec["customer_id"])
+    ):
         errors.append(f"malformed customer_id {rec['customer_id']!r}")
     product_pattern = _STOCK_CODE if version >= 3 else _PRODUCT_ID
     if not _blank(rec.get("product_id")) and not product_pattern.match(str(rec["product_id"])):
@@ -131,6 +137,9 @@ def validate(record: Any, now: datetime | None = None) -> ValidationResult:
         elif ts < EARLIEST_VALID:
             errors.append("event_timestamp is implausibly old")
 
+    zero_ok = event_type in ZERO_AMOUNT_TYPES or (
+        event_type in MAYBE_FREE_TYPES and str(rec.get("source")) in ZERO_AMOUNT_SOURCES
+    )
     amount = None
     if event_type in MONETARY_TYPES and not _blank(rec.get("amount")):
         try:
@@ -138,11 +147,12 @@ def validate(record: Any, now: datetime | None = None) -> ValidationResult:
         except (TypeError, ValueError):
             errors.append(f"amount is not numeric: {rec['amount']!r}")
         else:
-            if not math.isfinite(amount) or amount < 0 or (amount == 0 and event_type not in ZERO_AMOUNT_TYPES):
+            if not math.isfinite(amount) or amount < 0 or (amount == 0 and not zero_ok):
                 errors.append(f"amount must be positive, got {rec['amount']!r}")
                 amount = None
     currency = rec.get("currency")
-    if not _blank(currency) and currency not in CURRENCIES:
+    known = _CURRENCY.match(str(currency)) if version >= 3 else currency in CURRENCIES
+    if not _blank(currency) and not known:
         errors.append(f"unsupported currency {currency!r}")
     if amount is not None and currency in FX_TO_USD and amount * FX_TO_USD[currency] > MAX_AMOUNT:
         errors.append(f"amount exceeds the {MAX_AMOUNT:,.0f} USD-equivalent limit")
@@ -176,7 +186,9 @@ def validate(record: Any, now: datetime | None = None) -> ValidationResult:
     canonical["ingestion_timestamp"] = format_timestamp(ingest_ts) if ingest_ts else None
     canonical["amount"] = amount
     assert currency is not None or amount is None  # required for monetary events, checked above
-    canonical["amount_usd"] = round(amount * FX_TO_USD[str(currency)], 2) if amount is not None else None
+    canonical["amount_usd"] = (
+        round(amount * FX_TO_USD[str(currency)], 2) if amount is not None and currency in FX_TO_USD else None
+    )
     canonical["quantity"] = int(quantity) if quantity is not None and not _blank(quantity) else None
     canonical["attributes"] = json.dumps(attributes, separators=(",", ":")) if attributes else None
     canonical["schema_version"] = int(str(version))  # validated as 1 or 2 above

@@ -1,4 +1,5 @@
-"""Webhook sources: Shopify, WooCommerce, Stripe and a generic signed endpoint.
+"""Webhook sources: WooCommerce, Stripe and a generic signed endpoint; signatures also for Shopify, whose
+payloads are mapped in ``nexusflow.connectors.shopify``.
 
 Each is off until its secret is configured, and a request is accepted only if its signature matches: no secret,
 no ingestion. Payloads are mapped to v3 events; what the sender did not send stays absent.
@@ -112,29 +113,6 @@ def to_events(provider: str, headers: Mapping[str, str], payload: Any) -> list[d
         return [{**i, "source": f"webhook:{str(i.get('source') or 'generic')[:40]}"} for i in items]
     if not isinstance(payload, dict):
         raise Rejected("expected a JSON object")
-    if provider == "shopify":
-        topic = h.get("x-shopify-topic", "")
-        if topic in ("orders/create", "orders/paid"):
-            ship = payload.get("shipping_address") or payload.get("billing_address") or {}
-            gateways = payload.get("payment_gateway_names") or []
-            return _shop_order(
-                provider, payload, created=payload.get("created_at"), currency=payload.get("currency"),
-                total=payload.get("total_price"), country=ship.get("country_code"), lines=payload.get("line_items") or [],  # noqa: E501
-                paid=payload.get("financial_status") == "paid", paid_at=payload.get("processed_at"),
-                method=gateways[0] if gateways else None,
-            )  # fmt: skip
-        if topic == "orders/cancelled":
-            oid = payload.get("id")
-            return [
-                _event(provider, EventType.ORDER_CANCELLED, ("cancel", oid), _utc(payload.get("cancelled_at")), oid)
-            ]
-        if topic == "refunds/create":
-            paid_back = [t for t in payload.get("transactions") or [] if t.get("kind") == "refund"]
-            total = sum(_num(t.get("amount")) or 0 for t in paid_back)
-            return [_event(provider, EventType.REFUND_ISSUED, ("refund", payload.get("id")), _utc(payload.get("created_at")),  # noqa: E501
-                           payload.get("order_id"), amount=round(total, 2),
-                           currency=paid_back[0].get("currency") if paid_back else None)]  # fmt: skip
-        return []
     if provider == "woocommerce":
         if h.get("x-wc-webhook-topic", "") not in ("order.created", "order.updated"):
             return []

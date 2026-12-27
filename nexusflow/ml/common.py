@@ -32,7 +32,12 @@ from nexusflow.config import get_settings
 log = logging.getLogger("nexusflow.ml")
 # Models are saved in skops format (no arbitrary code on load). These are scikit-learn's own tree
 # classes, which skops does not trust by default; nothing else is allowed.
-SKOPS_TRUSTED_TYPES = ["sklearn.tree._tree.Tree", "sklearn.ensemble._hist_gradient_boosting.predictor.TreePredictor"]
+SKOPS_TRUSTED_TYPES = [
+    "sklearn.tree._tree.Tree",
+    "sklearn.ensemble._hist_gradient_boosting.predictor.TreePredictor",
+    "sklearn.calibration._CalibratedClassifier",
+    "sklearn.calibration._SigmoidCalibration",
+]
 
 
 def query_df(sql: str, params: tuple = ()) -> pd.DataFrame:
@@ -73,6 +78,11 @@ def classification_metrics(y: np.ndarray, score: np.ndarray, threshold: float) -
         "precision": precision_score(y, pred, zero_division=0),
         "recall": recall_score(y, pred, zero_division=0),
         "f1": f1_score(y, pred, zero_division=0),
+        "false_positive_rate": float(np.mean(pred[y == 0])) if (y == 0).any() else float("nan"),
+        "true_positives": int(((pred == 1) & (y == 1)).sum()),
+        "false_positives": int(((pred == 1) & (y == 0)).sum()),
+        "false_negatives": int(((pred == 0) & (y == 1)).sum()),
+        "true_negatives": int(((pred == 0) & (y == 0)).sum()),
         "positive_rate": float(np.mean(y)),
         "threshold": threshold,
     }

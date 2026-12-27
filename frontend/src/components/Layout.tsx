@@ -2,28 +2,36 @@ import { useState, type ReactNode } from "react";
 import { NavLink } from "react-router-dom";
 import {
   Activity, AlertTriangle, LogOut, BadgeDollarSign, Boxes, Brain, CreditCard, Database, FileWarning, Filter, Gauge, LayoutDashboard,
-  Menu, Radio, ShieldAlert, ShieldCheck, Target, TrendingUp, Users, Workflow, X,
+  Menu, Radio, ShieldAlert, ShieldCheck, Store, Target, TrendingUp, Users, Workflow, X,
 } from "lucide-react";
 import { useApi } from "../lib/api";
 import { useAuth } from "../lib/auth";
+import { SourceBar, useSources } from "./source";
 
-export const NAV: { group: string; items: { to: string; label: string; icon: typeof Activity }[] }[] = [
-  { group: "Business", items: [
-    { to: "/", label: "Overview", icon: LayoutDashboard },
-    { to: "/live", label: "Live stream", icon: Radio },
+type NavItem = { to: string; label: string; icon: typeof Activity; synthetic?: boolean };
+/** `synthetic` pages belong to the test generator and are listed only while it is the data source. */
+export const NAV: { group: string; items: NavItem[] }[] = [
+  { group: "Live", items: [
+    { to: "/", label: "Live operations", icon: Radio },
+    { to: "/edits", label: "Edit risk", icon: ShieldAlert },
+    { to: "/shopify", label: "Shopify store", icon: Store },
+    { to: "/live", label: "Event stream", icon: Activity },
+  ] },
+  { group: "Historical retail (batch)", items: [
+    { to: "/overview", label: "Overview", icon: LayoutDashboard },
     { to: "/revenue", label: "Revenue", icon: BadgeDollarSign },
-    { to: "/funnel", label: "Conversion funnel", icon: Filter },
+    { to: "/funnel", label: "Conversion funnel", icon: Filter, synthetic: true },
     { to: "/products", label: "Products", icon: Boxes },
     { to: "/customers", label: "Customers", icon: Users },
     { to: "/payments", label: "Payments", icon: CreditCard },
-  ] },
-  { group: "Risk & ML", items: [
-    { to: "/fraud", label: "Fraud monitoring", icon: ShieldAlert },
-    { to: "/fraud/score", label: "Fraud scoring", icon: ShieldCheck },
     { to: "/propensity", label: "Purchase propensity", icon: Target },
+  ] },
+  { group: "Models", items: [
     { to: "/models", label: "Model registry", icon: Brain },
     { to: "/models/performance", label: "Model performance", icon: TrendingUp },
     { to: "/drift", label: "Drift", icon: Gauge },
+    { to: "/fraud", label: "Fraud monitoring", icon: ShieldAlert, synthetic: true },
+    { to: "/fraud/score", label: "Fraud scoring", icon: ShieldCheck, synthetic: true },
   ] },
   { group: "Platform", items: [
     { to: "/pipeline", label: "Pipeline health", icon: Workflow },
@@ -41,12 +49,13 @@ function AlertCount() {
 
 export default function Layout({ children }: { children: ReactNode }) {
   const [open, setOpen] = useState(false);
+  const synthetic = useSources().data?.mode === "synthetic";
   const nav = (
     <nav className="flex flex-col gap-5 px-3 py-4" aria-label="Main">
       {NAV.map((g) => (
         <div key={g.group}>
           <div className="px-2 pb-1 text-[11px] font-semibold uppercase tracking-wider text-text-faint">{g.group}</div>
-          {g.items.map(({ to, label, icon: Icon }) => (
+          {g.items.filter((i) => synthetic || !i.synthetic).map(({ to, label, icon: Icon }) => (
             <NavLink key={to} to={to} end onClick={() => setOpen(false)}
               className={({ isActive }) => `flex items-center gap-2 rounded-md px-2 py-1.5 text-sm ${isActive
                 ? "bg-brand-soft text-brand" : "text-text-muted hover:bg-ink-2 hover:text-text"}`}>
@@ -78,6 +87,7 @@ export default function Layout({ children }: { children: ReactNode }) {
           <button onClick={() => setOpen(true)} aria-label="Open navigation"><Menu size={20} /></button>
           <span className="font-semibold">NexusFlow</span>
         </div>
+        <SourceBar />
         <main className="mx-auto max-w-7xl px-4 py-6 lg:px-8">{children}</main>
       </div>
     </div>

@@ -5,7 +5,12 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from nexusflow.features.definitions import PROFILE_FEATURES, PURCHASE_FEATURES
+from nexusflow.features.definitions import (
+    EDIT_PAGE_FEATURES,
+    EDIT_USER_FEATURES,
+    PROFILE_FEATURES,
+    PURCHASE_FEATURES,
+)
 
 PURCHASE_MODEL_COLUMNS = list(PURCHASE_FEATURES)
 
@@ -66,3 +71,38 @@ def fraud_frame(df: pd.DataFrame) -> pd.DataFrame:
     out[FRAUD_MODEL_NUMERIC] = out[FRAUD_MODEL_NUMERIC].fillna(0.0).astype(float)
     out[FRAUD_MODEL_CATEGORICAL] = out[FRAUD_MODEL_CATEGORICAL].fillna("unknown").astype(str)
     return out
+
+
+# ---------------------------------------------------------------- edit-revert-risk
+# Facts of the edit itself, known when it is saved.
+EDIT_REQUEST = ["user_kind", "is_minor", "is_new_page", "old_len", "new_len", "comment_len", "is_section_edit"]
+EDIT_CATEGORICAL = ["user_kind"]
+EDIT_NUMERIC = [
+    "is_minor", "is_new_page", "is_section_edit", "old_len", "delta_bytes", "abs_delta_log", "size_ratio",
+    "comment_len", "has_comment", "user_known", "page_known", *EDIT_USER_FEATURES, *EDIT_PAGE_FEATURES,
+]  # fmt: skip
+EDIT_COLUMNS = EDIT_NUMERIC + EDIT_CATEGORICAL
+
+
+def edit_frame(df: pd.DataFrame) -> pd.DataFrame:
+    """Edit facts + Feast activity of author and page -> model inputs. Used verbatim by training and the API."""
+    d = df.reindex(columns=[*EDIT_REQUEST, *EDIT_USER_FEATURES, *EDIT_PAGE_FEATURES]).copy()
+    numeric = [c for c in d.columns if c != "user_kind"]
+    d[numeric] = d[numeric].apply(pd.to_numeric, errors="coerce").astype(float)
+    d["user_known"] = d["user_edits_24h"].notna().astype(float)
+    d["page_known"] = d["page_edits_24h"].notna().astype(float)
+    d[numeric] = d[numeric].fillna(0.0)
+    d["delta_bytes"] = d["new_len"] - d["old_len"]
+    d["abs_delta_log"] = np.log1p(d["delta_bytes"].abs())
+    d["size_ratio"] = (d["new_len"] / d["old_len"].where(d["old_len"] > 0)).fillna(1.0).clip(0, 10)
+    d["has_comment"] = (d["comment_len"] > 0).astype(float)
+    d["user_kind"] = d["user_kind"].fillna("hidden").astype(str)
+    return d[EDIT_COLUMNS]
+
+
+# ---------------------------------------------------------------- card-fraud-detector
+CARD_COLUMNS = ["amount", *(f"v{i}" for i in range(1, 29))]
+
+
+def card_frame(df: pd.DataFrame) -> pd.DataFrame:
+    return df.reindex(columns=CARD_COLUMNS).apply(pd.to_numeric, errors="raise").astype(float)

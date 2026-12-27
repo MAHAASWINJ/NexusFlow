@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+from itertools import pairwise
 
 import numpy as np
 import pandas as pd
@@ -84,10 +85,10 @@ def small(cfg: ml_config.TrainingConfig) -> ml_config.TrainingConfig:
 
 
 def test_shipped_configs_load_with_a_content_hash():
-    for name in ("fraud", "purchase"):
+    for name in ("fraud", "purchase", "edits", "cards"):
         cfg = ml_config.load(name)
         assert len(cfg.sha256) == 64 and cfg.seed == 42 and cfg.primary_metric == "pr_auc"
-        assert cfg.models and cfg.promotion.min_primary_metric > 0
+        assert cfg.models and (cfg.promotion.min_primary_metric > 0 or cfg.promotion.min_lift > 1)
     assert "isolation_forest" in ml_config.load("fraud").models
 
 
@@ -173,20 +174,84 @@ def test_fraud_training_is_reproducible_and_selects_on_validation():
     assert scen["foreign_country"]["rows"] > 0 and scen["foreign_country"]["frauds"] > 0
 
 
-def test_purchase_training_is_reproducible():
-    from nexusflow.ml.train_purchase import TrainingData, evaluate_candidates
-
-    rng = np.random.default_rng(3)
+def real_splits(n: int = 1800, seed: int = 3):
+    from nexusflow.ml.experiment import Part, Splits
     from nexusflow.ml.features import PURCHASE_MODEL_COLUMNS
 
-    X = purchase_frame(pd.DataFrame(rng.poisson(3, (900, len(PURCHASE_MODEL_COLUMNS))), columns=PURCHASE_MODEL_COLUMNS))
-    y = (X.iloc[:, 0] + rng.normal(0, 1, 900) > 3).to_numpy(int)
-    data = TrainingData(X.iloc[:700], y[:700], X.iloc[700:], y[700:], "2026-01-08", 10)
-    cfg = small(ml_config.load("purchase"))
-    a, b = evaluate_candidates(data, cfg), evaluate_candidates(data, cfg)
-    for name in a:  # equal up to float summation order in the threaded forest
-        assert a[name].test == pytest.approx(b[name].test, rel=1e-12, abs=1e-15), name
-    assert data.fingerprint() == data.fingerprint()
+    rng = np.random.default_rng(seed)
+    X = purchase_frame(pd.DataFrame(rng.poisson(3, (n, len(PURCHASE_MODEL_COLUMNS))), columns=PURCHASE_MODEL_COLUMNS))
+    y = (X.iloc[:, 0] + rng.normal(0, 1, n) > 5).to_numpy(int)
+    ts = pd.Series(pd.date_range("2026-01-01", periods=n, freq="min", tz="UTC"))
+    cut = [0, n // 2, 3 * n // 4, n]
+    return Splits(*(Part(X[a:b], y[a:b], ts[a:b]) for a, b in pairwise(cut)))
+
+
+def test_experiment_is_reproducible_and_reports_the_full_evaluation():
+    from nexusflow.ml import experiment
+
+    data, cfg = real_splits(), small(ml_config.load("purchase"))
+    data.check()
+    a, b = experiment.fit_candidates(data, cfg), experiment.fit_candidates(data, cfg)
+    for x, y in zip(a, b, strict=True):
+        assert (x.name, x.calibration) == (y.name, y.calibration)
+        assert x.val == pytest.approx(y.val, rel=1e-9, abs=1e-12)
+    best = experiment.select(a, "pr_auc")
+    out = experiment.test_metrics(data, best.model, best.threshold, {"noise": lambda X: X.iloc[:, 5].to_numpy(float)})
+    m = out["metrics"]
+    confusion = [m[k] for k in ("true_positives", "false_positives", "false_negatives", "true_negatives")]
+    assert sum(confusion) == len(data.test.y)
+    assert m["false_positive_rate"] == pytest.approx(confusion[1] / (confusion[1] + confusion[3]))
+    assert m["pr_auc_ci_low"] <= m["pr_auc"] <= m["pr_auc_ci_high"]
+    assert m["pr_auc"] > m["best_baseline_pr_auc"] and out["baselines"]["no_skill"] == data.test.y.mean()
+
+
+def test_experiment_refuses_overlapping_or_unlabelled_parts():
+    data = real_splits()
+    with pytest.raises(ValueError, match="overlap"):
+        dataclasses.replace(data, val=data.train).check()
+    with pytest.raises(ValueError, match="not enough"):
+        dataclasses.replace(data, test=dataclasses.replace(data.test, y=np.zeros_like(data.test.y))).check()
+
+
+def test_weekly_split_never_shares_a_label_window():
+    from datetime import date, timedelta
+
+    from nexusflow.ml.train_purchase import split_weeks
+
+    days = [date(2026, 1, 5) + timedelta(weeks=i) for i in range(30)]
+    train, val, test = split_weeks(days, 4, 4, 7)
+    for earlier, later in ((train, val), (val, test)):
+        assert max(earlier) + timedelta(days=7) < min(later)
+    with pytest.raises(ValueError, match="too few"):
+        split_weeks(days[:8], 4, 4, 7)
+
+
+def test_gates_on_lift_and_baselines():
+    policy = PromotionPolicy(min_lift=2.0, beat_baselines=True)
+    good = {"pr_auc": 0.4, "pr_auc_lift": 4.0, "best_baseline_pr_auc": 0.3}
+    assert lifecycle.decide(policy, "pr_auc", good, None) == (True, [])
+    ok, failed = lifecycle.decide(policy, "pr_auc", {**good, "pr_auc_lift": 1.5, "best_baseline_pr_auc": 0.5}, None)
+    assert not ok and len(failed) == 2
+
+
+def test_edit_features_are_identical_for_training_rows_and_api_requests():
+    from nexusflow.api.live import edit_in
+    from nexusflow.api.scoring import EditIn
+    from nexusflow.ml.features import EDIT_COLUMNS, EDIT_REQUEST, edit_frame
+
+    attributes = {"wiki": "enwiki", "title": "Kafka", "namespace": 0, "user_key": "ab", "user_kind": "temporary",
+                  "minor": False, "is_new": False, "old_len": 200, "new_len": 50, "comment_len": 0,
+                  "section_edit": False}  # fmt: skip
+    request = EditIn(**edit_in({"order_id": "enwiki:1", "attributes": attributes}))
+    assert (request.user_id, request.page_id) == ("enwiki:ab", "enwiki:Kafka")  # keys as in dbt's stg_page_edits
+    warehouse = {"user_kind": "temporary", "is_minor": False, "is_new_page": False, "old_len": 200, "new_len": 50,
+                 "comment_len": 0, "is_section_edit": False}  # fmt: skip
+    online = pd.DataFrame([request.model_dump()])[EDIT_REQUEST].assign(user_edits_24h=[3], page_edits_24h=[None])
+    offline = pd.DataFrame([{**warehouse, "user_edits_24h": 3.0}])
+    pd.testing.assert_frame_equal(edit_frame(online), edit_frame(offline))
+    row = edit_frame(online).iloc[0]
+    assert list(row.index) == EDIT_COLUMNS
+    assert (row["delta_bytes"], row["size_ratio"], row["user_known"], row["page_known"]) == (-150, 0.25, 1, 0)
 
 
 # --- rollback ----------------------------------------------------------------------------------------------

@@ -5,7 +5,11 @@ import json
 from nexusflow import lineage
 
 
-def manifest(tmp_path, models: dict[str, list[str]], sources=("events", "fraud_labels", "quarantine", "load_manifest")):
+def manifest(
+    tmp_path,
+    models: dict[str, list[str]],
+    sources=("events", "fraud_labels", "outcomes", "quarantine", "load_manifest"),
+):
     """A minimal dbt manifest: ``models`` maps schema.name -> upstream unique ids."""
     src = {
         f"source.nexusflow.raw.{s}": {"schema": "raw", "identifier": s, "name": s, "resource_type": "source"}
@@ -31,6 +35,10 @@ def manifest(tmp_path, models: dict[str, list[str]], sources=("events", "fraud_l
 FEATURES = {
     "features.feat_customer_daily": ["source.nexusflow.raw.events"],
     "features.feat_customer_profile": ["model.nexusflow.feat_customer_daily"],
+    "features.feat_edit_user_hourly": ["source.nexusflow.raw.events"],
+    "features.feat_edit_page_hourly": ["source.nexusflow.raw.events"],
+    "features.feat_edits": ["source.nexusflow.raw.events", "source.nexusflow.raw.outcomes"],
+    "features.feat_card_transactions": ["source.nexusflow.raw.events", "source.nexusflow.raw.fraud_labels"],
     "features.feat_transactions": ["source.nexusflow.raw.events", "source.nexusflow.raw.fraud_labels"],
 }
 
@@ -43,6 +51,8 @@ def test_consistent_graph_traces_models_back_to_kafka(tmp_path):
     up = g.upstream("model:fraud-detector")
     assert {"kafka:ecommerce.transactions", "kafka:ecommerce.labels", "pg:raw.events", "feast:customer_profile"} <= up
     assert "kafka:ecommerce.dlq" not in up
+    up = g.upstream("model:edit-revert-risk")
+    assert {"source:wikimedia", "kafka:wiki.edits", "pg:raw.outcomes", "feast:edit_user_activity"} <= up
 
 
 def test_source_without_writer_is_reported(tmp_path):

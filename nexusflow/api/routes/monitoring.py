@@ -67,6 +67,26 @@ def quarantine(limit: int = Query(50, ge=1, le=500)) -> dict[str, Any]:
     return {"reasons": reasons, "recent": recent, "total": total["n"] if total else 0}
 
 
+@router.get("/ingestion")
+def ingestion(hours: int = Query(24, ge=1, le=720)) -> dict[str, Any]:
+    """What became of the records that arrived: stored, rejected, late, duplicate. By origin, from the warehouse."""
+    if not db.table_exists("raw.events"):
+        return {"hours": hours, "totals": {}, "by_mode": []}
+    by_mode = db.rows(
+        "SELECT coalesce(data_mode, 'unknown') AS data_mode, count(*) AS stored, "
+        "count(*) FILTER (WHERE is_late) AS late, max(event_ts) AS newest_event "
+        "FROM raw.events WHERE kafka_ts > now() - make_interval(hours => %s) GROUP BY 1 ORDER BY 1", (hours,)
+    )  # fmt: skip
+    other = db.one(
+        "SELECT (SELECT count(*) FROM raw.quarantine WHERE kafka_ts > now() - make_interval(hours => %s)) AS rejected, "
+        "(SELECT coalesce(sum(rows_read - rows_inserted), 0) FROM raw.load_manifest WHERE source = 'silver' "
+        "AND loaded_at > now() - make_interval(hours => %s)) AS duplicates", (hours, hours),
+    ) or {}  # fmt: skip
+    live = next((r["late"] for r in by_mode if r["data_mode"] == "live"), 0)
+    return {"hours": hours, "by_mode": by_mode, "totals": {"stored": sum(r["stored"] for r in by_mode), "late": live,
+                                                         **other}}  # fmt: skip
+
+
 @router.get("/drift")
 def drift(limit: int = Query(30, ge=1, le=500)) -> dict[str, Any]:
     if not db.table_exists("monitoring.drift_reports"):

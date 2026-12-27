@@ -8,6 +8,9 @@ import { Funnel, Overview, Payments, Products, Revenue } from "./pages/business"
 import { CustomerDetail, Customers, Propensity } from "./pages/customers";
 import { FraudMonitor, FraudScoring } from "./pages/fraud";
 import { Drift, ModelPerformance, Models } from "./pages/ml";
+import { EditRisk, LiveOperations } from "./pages/live";
+import { Shopify } from "./pages/shopify";
+import { BatchNotice } from "./components/source";
 import { Alerts, DataQuality, LiveStream, Pipeline, Quarantine } from "./pages/platform";
 
 export default function App() {
@@ -34,17 +37,20 @@ export default function App() {
     <AuthContext.Provider value={{ session, logout }}>
     <Layout>
       <Routes>
-        <Route path="/" element={<Overview />} />
+        <Route path="/" element={<LiveOperations />} />
+        <Route path="/edits" element={<EditRisk />} />
+        <Route path="/shopify" element={<Shopify />} />
         <Route path="/live" element={<LiveStream />} />
-        <Route path="/revenue" element={<Revenue />} />
-        <Route path="/funnel" element={<Funnel />} />
-        <Route path="/products" element={<Products />} />
-        <Route path="/customers" element={<Customers />} />
-        <Route path="/customers/:id" element={<CustomerDetail />} />
-        <Route path="/payments" element={<Payments />} />
+        <Route path="/overview" element={<><BatchNotice /><Overview /></>} />
+        <Route path="/revenue" element={<><BatchNotice /><Revenue /></>} />
+        <Route path="/funnel" element={<><BatchNotice /><Funnel /></>} />
+        <Route path="/products" element={<><BatchNotice /><Products /></>} />
+        <Route path="/customers" element={<><BatchNotice /><Customers /></>} />
+        <Route path="/customers/:id" element={<><BatchNotice /><CustomerDetail /></>} />
+        <Route path="/payments" element={<><BatchNotice /><Payments /></>} />
         <Route path="/fraud" element={<FraudMonitor />} />
         <Route path="/fraud/score" element={<FraudScoring />} />
-        <Route path="/propensity" element={<Propensity />} />
+        <Route path="/propensity" element={<><BatchNotice /><Propensity /></>} />
         <Route path="/models" element={<Models />} />
         <Route path="/models/performance" element={<ModelPerformance />} />
         <Route path="/drift" element={<Drift />} />

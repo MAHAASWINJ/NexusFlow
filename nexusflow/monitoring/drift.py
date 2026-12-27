@@ -20,12 +20,16 @@ from typing import Any
 import numpy as np
 import pandas as pd
 import psycopg
+from psycopg.rows import tuple_row
 from scipy.stats import ks_2samp
 
 from nexusflow.config import Settings, get_settings
 
 log = logging.getLogger("nexusflow.monitoring.drift")
 EPS = 1e-4
+REAL_MODELS = ("edit-revert-risk", "purchase-propensity", "card-fraud-detector")
+SYNTHETIC_MODEL = "fraud-detector"  # trained on generated payments; exists for tests of the synthetic mode only
+REVERT_MATURITY_HOURS = 48  # as dbt's edit_label_maturity_hours: an edit not reverted by then counts as kept
 # Cumulative "to date" features grow with the age of the data by construction (every account gets older),
 # so their drift is reported for information but never graded into warnings or alerts.
 CUMULATIVE_FEATURES = {
@@ -42,6 +46,10 @@ CREATE TABLE IF NOT EXISTS monitoring.predictions (
     id BIGSERIAL PRIMARY KEY, model_name TEXT NOT NULL, model_version TEXT NOT NULL, entity_id TEXT,
     score DOUBLE PRECISION NOT NULL, decision BOOLEAN, features JSONB NOT NULL, latency_ms DOUBLE PRECISION,
     predicted_at TIMESTAMPTZ NOT NULL DEFAULT now());
+ALTER TABLE monitoring.predictions ADD COLUMN IF NOT EXISTS source TEXT NOT NULL DEFAULT 'api';
+ALTER TABLE monitoring.predictions ADD COLUMN IF NOT EXISTS event_ts TIMESTAMPTZ;
+ALTER TABLE monitoring.predictions ADD COLUMN IF NOT EXISTS lookup JSONB;
+CREATE INDEX IF NOT EXISTS predictions_entity ON monitoring.predictions (entity_id);
 CREATE INDEX IF NOT EXISTS predictions_model_time ON monitoring.predictions (model_name, predicted_at);
 CREATE TABLE IF NOT EXISTS monitoring.drift_reports (
     id BIGSERIAL PRIMARY KEY, model_name TEXT NOT NULL, model_version TEXT NOT NULL, kind TEXT NOT NULL,
@@ -49,6 +57,11 @@ CREATE TABLE IF NOT EXISTS monitoring.drift_reports (
     sample_rows INT, created_at TIMESTAMPTZ NOT NULL DEFAULT now());
 CREATE INDEX IF NOT EXISTS drift_reports_time ON monitoring.drift_reports (model_name, created_at);
 """
+
+
+def models(s: Settings) -> tuple[str, ...]:
+    """The models this installation serves: the one trained on generated data only in synthetic mode."""
+    return (*REAL_MODELS, SYNTHETIC_MODEL) if s.data_mode == "synthetic" else REAL_MODELS
 
 
 def psi_numeric(edges: list[float], ref_props: list[float], values: np.ndarray) -> float:
@@ -291,6 +304,61 @@ def fraud_performance(conn: psycopg.Connection, s: Settings, days: int = 7) -> D
     return report
 
 
+def revert_outcomes(conn: psycopg.Connection, days: int = 14) -> dict[str, Any]:
+    """Live edit predictions against what then happened. Precision and recall are reported only over predictions
+    whose outcome is final; earlier numbers would count edits that may still be reverted as kept."""
+    counts = (
+        conn.cursor(row_factory=tuple_row)
+        .execute(
+            "SELECT count(*), count(*) FILTER (WHERE o.outcome), "
+            "count(*) FILTER (WHERE p.decision AND o.outcome), count(*) FILTER (WHERE p.decision), "
+            "count(*) FILTER (WHERE p.event_ts < now() - make_interval(hours => %s)) "
+            "FROM monitoring.predictions p LEFT JOIN raw.outcomes o ON o.entity_id = p.entity_id "
+            "AND o.label_type = 'revert' WHERE p.model_name = 'edit-revert-risk' AND p.source = 'live' "
+            "AND p.predicted_at > now() - make_interval(days => %s)",
+            (REVERT_MATURITY_HOURS, days),
+        )
+        .fetchone()
+    )
+    assert counts is not None
+    return {
+        "predictions": counts[0], "confirmed_reverted": counts[1], "confirmed_and_flagged": counts[2],
+        "flagged": counts[3], "matured": counts[4], "awaiting_outcome": counts[0] - counts[4],
+        "maturity_hours": REVERT_MATURITY_HOURS,
+    }  # fmt: skip
+
+
+def revert_performance(conn: psycopg.Connection, s: Settings, days: int = 14) -> DriftReport | None:
+    rows = conn.execute(
+        "SELECT p.score, p.decision, coalesce(o.outcome, false), p.model_version FROM monitoring.predictions p "
+        "LEFT JOIN raw.outcomes o ON o.entity_id = p.entity_id AND o.label_type = 'revert' "
+        "WHERE p.model_name = 'edit-revert-risk' AND p.source = 'live' "
+        "AND p.event_ts < now() - make_interval(hours => %s) AND p.predicted_at > now() - make_interval(days => %s) "
+        "AND p.model_version = (SELECT model_version FROM monitoring.predictions "
+        "WHERE model_name = 'edit-revert-risk' ORDER BY id DESC LIMIT 1)",
+        (REVERT_MATURITY_HOURS, days),
+    ).fetchall()
+    y = np.array([int(r[2]) for r in rows])
+    if len(rows) < 500 or not 20 <= y.sum() < len(y):
+        return None  # too few final outcomes to judge
+    from nexusflow.ml.common import classification_metrics
+
+    decision = np.array([float(r[1]) for r in rows])
+    m = classification_metrics(y, np.array([r[0] for r in rows]), 0.5)
+    d = classification_metrics(y, decision, 0.5)
+    lift = m["pr_auc"] / float(y.mean())
+    report = DriftReport(
+        "edit-revert-risk", str(rows[-1][3]), "performance", "alert" if lift < 1.5 else "ok",
+        "matured_live_predictions",
+        len(rows),
+        {"labelled": len(rows), "reverted": int(y.sum()), "pr_auc": round(m["pr_auc"], 4), "lift": round(lift, 2),
+         "roc_auc": round(m["roc_auc"], 4), "brier": round(m["brier"], 4), "precision": round(d["precision"], 4),
+         "recall": round(d["recall"], 4), "false_positive_rate": round(d["false_positive_rate"], 4)},
+    )  # fmt: skip
+    save(conn, report)
+    return report
+
+
 def run(settings: Settings | None = None) -> list[DriftReport]:
     s = settings or get_settings()
     from nexusflow.monitoring.registry import feature_table_sample
@@ -298,15 +366,13 @@ def run(settings: Settings | None = None) -> list[DriftReport]:
     reports: list[DriftReport] = []
     with psycopg.connect(s.warehouse_dsn, autocommit=True) as conn:
         ensure_schema(conn)
-        for model in ("purchase-propensity", "fraud-detector"):
+        for model in models(s):
             try:
                 frame, scores = feature_table_sample(model)
                 reports += run_for_model(conn, model, s, frame, scores)
             except LookupError as exc:  # no champion registered yet
                 log.info("skipping %s: %s", model, exc)
-        perf = fraud_performance(conn, s)
-        if perf:
-            reports.append(perf)
+        reports += [r for r in (fraud_performance(conn, s), revert_performance(conn, s)) if r]
     for r in reports:
         log.info("%s %s drift: %s %s", r.model_name, r.kind, r.status, r.summary)
     return reports

@@ -41,6 +41,22 @@ def load_warehouse() -> dict:
     return {"files": result.files, "rows_inserted": result.rows_inserted, "per_source": result.per_source}
 
 
+@task(retries=2, retry_delay_seconds=30)
+def reconcile_shopify(hours: int = 48) -> dict:
+    """Webhooks can be missed; the store itself is the reference. Does nothing until a store is configured."""
+    _fail_once("reconcile_shopify")
+    s = get_settings()
+    if not s.shopify_store_domain:
+        return {"skipped": "no Shopify store configured"}
+    from argparse import Namespace
+
+    from nexusflow.connectors.shopify.__main__ import execute
+
+    result = execute(Namespace(cmd="reconcile", hours=hours))
+    get_run_logger().info("shopify reconciliation: %s", result)
+    return dict(result)  # type: ignore[call-overload]
+
+
 class DataQualityError(Exception):
     """A data-quality check failed: a data problem, which retrying cannot fix."""
 
@@ -96,7 +112,16 @@ def warehouse_pipeline(run_gold: bool = True, fail_on_dq_error: bool = True) -> 
     dq = data_quality_gate(fail_on_dq_error)
     built = dbt_build()
     gold = gold_batch(days=2) if run_gold else "skipped"
-    return {"load": loaded, "data_quality": dq, "dbt": built, "gold": gold}
+    # Last, and not fatal: what it publishes is loaded by the next run, and a store outage must not stop the rest.
+    shopify = reconcile_shopify(return_state=True)
+    store = shopify.result(raise_on_failure=False)
+    return {
+        "shopify": store if isinstance(store, dict) else {"error": str(store)},
+        "load": loaded,
+        "data_quality": dq,
+        "dbt": built,
+        "gold": gold,
+    }
 
 
 @flow(name="backfill", log_prints=True)

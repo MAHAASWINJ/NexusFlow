@@ -9,6 +9,11 @@ macro-paths: ["macros"]
 target-path: target
 clean-targets: ["target", "dbt_packages"]
 
+vars:
+  edit_wiki: enwiki               # the wiki the revert model covers
+  edit_label_maturity_hours: 48   # an edit not reverted by then counts as kept
+  feature_lag_minutes: 20         # hourly pipeline: starts at :15, features are online a few minutes later
+
 models:
   nexusflow:
     staging:

@@ -28,7 +28,11 @@ export interface LiveSnapshot {
   connected: boolean;
   last_error: string | null;
   records_per_second_1m: number;
-  throughput: { t: number; records: number }[];
+  live_records_per_second_1m: number;
+  live_delay_s: { p50: number | null; p95: number | null; events: number };
+  recent_risky_edits: { edit_id: string; title: string; user_kind: string; score: number; delta: number; at: string; model_version: string }[];
+  scoring_error: string | null;
+  throughput: { t: number; records: number; live: number }[];
   minutes: ({ minute: string } & Record<string, number | string>)[];
   recent_events: LiveEvent[];
   recent_fraud_flags: FraudFlag[];

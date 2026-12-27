@@ -35,6 +35,8 @@ def live_connector() -> Connector:
         if not s.wikimedia_contact:
             log.warning("WIKIMEDIA_CONTACT is not set: Wikimedia's User-Agent policy asks for contact information")
         return Live(s)
+    if s.data_source == "shopify":
+        raise ConfigurationError("Shopify pushes its changes: start `webhook-receiver` instead (docs/shopify.md)")
     raise ConfigurationError(f"DATA_SOURCE={s.data_source!r} is not a live source; available: wikimedia")
 
 
@@ -57,6 +59,7 @@ def main() -> int:
     h.add_argument("--days", type=float, default=4, help="length of the window")
     h.add_argument("--min-age-days", type=float, default=3, help="newest edit age: younger ones may yet be reverted")
     h.add_argument("--wiki", default="enwiki")
+    h.add_argument("--resume", action="store_true", help="continue the last interrupted window")
     f = sub.add_parser("import")
     f.add_argument("file", type=Path)
     f.add_argument("--map", action="append", default=[], metavar="COLUMN=FIELD")
@@ -81,7 +84,13 @@ def main() -> int:
 
             # whole hours, so rerunning the command within the hour continues the same crawl
             end = datetime.now(UTC).replace(minute=0, second=0, microsecond=0) - timedelta(days=args.min_age_days)
-            execute(History(end - timedelta(days=args.days), end, args.wiki, s), max_failures=10)
+            start = end - timedelta(days=args.days)
+            if args.resume:
+                saved = json.loads(State(s.warehouse_dsn, History.name, History.mode).cursor() or "{}")
+                if not saved.get("continue"):
+                    raise ConfigurationError("there is no interrupted history crawl to resume")
+                args.wiki, start, end = saved["window"][0], *map(datetime.fromisoformat, saved["window"][1:])
+            execute(History(start, end, args.wiki, s), max_failures=10)
         else:
             from nexusflow.connectors.files import FileImport
 

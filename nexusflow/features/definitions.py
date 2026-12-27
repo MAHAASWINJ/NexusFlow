@@ -74,7 +74,54 @@ customer_profile = FeatureView(
     tags={"owner": "data-platform", "model": "fraud-detector"},
 )
 
+edit_user = Entity(
+    name="edit_user", join_keys=["user_id"], value_type=ValueType.STRING, description="Wiki author (hash)"
+)
+edit_page = Entity(name="edit_page", join_keys=["page_id"], value_type=ValueType.STRING, description="Wiki page")
+
+EDIT_USER_FEATURES = {
+    "user_edits_24h": Int64,
+    "user_new_pages_24h": Int64,
+    "user_page_hours_24h": Int64,
+    "user_active_hours_24h": Int64,
+    "user_avg_abs_bytes_24h": Float64,
+    "user_shrinking_share_24h": Float64,
+}
+EDIT_PAGE_FEATURES = {
+    "page_edits_24h": Int64,
+    "page_unregistered_edits_24h": Int64,
+    "page_editor_hours_24h": Int64,
+    "page_active_hours_24h": Int64,
+    "page_abs_bytes_24h": Int64,
+}
+
+
+def _edit_view(name: str, entity: Entity, table: str, features: dict, description: str) -> FeatureView:
+    return FeatureView(
+        name=name,
+        entities=[entity],
+        ttl=timedelta(hours=24),  # older activity is no recent activity
+        schema=[Field(name=f, dtype=t) for f, t in features.items()],
+        source=PostgreSQLSource(name=table, query=f"SELECT * FROM features.{table}", timestamp_field="feature_ts"),
+        online=True,
+        description=description,
+        tags={"owner": "data-platform", "model": "edit-revert-risk"},
+    )
+
+
+edit_user_activity = _edit_view(
+    "edit_user_activity", edit_user, "feat_edit_user_hourly", EDIT_USER_FEATURES, "An author's edits in the last 24 h."
+)
+edit_page_activity = _edit_view(
+    "edit_page_activity", edit_page, "feat_edit_page_hourly", EDIT_PAGE_FEATURES, "Edits to a page in the last 24 h."
+)
+
 purchase_model_v1 = FeatureService(name="purchase_model_v1", features=[customer_activity])
 fraud_model_v1 = FeatureService(name="fraud_model_v1", features=[customer_profile])
 
-OBJECTS = [customer, customer_activity, customer_profile, purchase_model_v1, fraud_model_v1]
+edit_model_v1 = FeatureService(name="edit_model_v1", features=[edit_user_activity, edit_page_activity])
+
+OBJECTS = [
+    customer, customer_activity, customer_profile, purchase_model_v1, fraud_model_v1,
+    edit_user, edit_page, edit_user_activity, edit_page_activity, edit_model_v1,
+]  # fmt: skip

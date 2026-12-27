@@ -30,6 +30,7 @@ def topic_specs(partitions: int = 6) -> list[TopicSpec]:
         TopicSpec(Topics.TRANSACTIONS, partitions, 7 * DAY_MS, "orders, payments, cancellations and refunds"),
         # Keyed by page, so one page's edits stay ordered.
         TopicSpec(Topics.EDITS, partitions, 7 * DAY_MS, "live wiki edits"),
+        TopicSpec(Topics.SHOPIFY_RAW, 3, 7 * DAY_MS, "original Shopify payloads without personal data"),
         TopicSpec(Topics.DLQ, 3, 30 * DAY_MS, "records that failed parsing, validation or processing"),
         TopicSpec(Topics.LABELS, 3, 30 * DAY_MS, "delayed ground-truth labels for model monitoring"),
     ]

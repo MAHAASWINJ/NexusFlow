@@ -32,6 +32,7 @@ from nexusflow.events.schema import (
     CURRENCIES,
     DATA_MODES,
     MAX_QUANTITY,
+    MAYBE_FREE_TYPES,
     SUPPORTED_SCHEMA_VERSIONS,
     TYPE_REQUIRED,
     V3_TYPES,
@@ -79,7 +80,8 @@ def _properties(version: int) -> dict[str, Any]:
     elif version == 3:  # fields the source does not record may be absent or null
         props["amount"] = {"type": ["number", "null"], "minimum": 0}
         props["attributes"] = {"type": ["object", "null"]}
-        props["customer_id"] = {"type": ["string", "null"], "pattern": r"^C\d{6}$"}
+        props["customer_id"] = {"type": ["string", "null"], "pattern": r"^(C\d{6}|S[0-9a-f]{12})$"}
+        props["currency"] = {"type": ["string", "null"], "pattern": "^[A-Z]{3}$"}
         props["product_id"] = {"type": ["string", "null"], "pattern": r"^[A-Za-z0-9][A-Za-z0-9 _.-]{0,19}$"}
         for name in ("session_id", "country", "device_type", "device_os"):
             props[name] = _NULLABLE
@@ -103,7 +105,7 @@ def contract(version: int) -> dict[str, Any]:
     def rule(t: str, fields: tuple[str, ...]) -> dict[str, Any]:
         # required for this type means present *and* not null
         props: dict[str, Any] = {f: {"not": {"type": "null"}} for f in fields}
-        if version >= 3 and "amount" in fields and t not in ZERO_AMOUNT_TYPES:
+        if version >= 3 and "amount" in fields and t not in ZERO_AMOUNT_TYPES | MAYBE_FREE_TYPES:
             props["amount"]["exclusiveMinimum"] = 0
         return {
             "if": {"properties": {"event_type": {"const": str(t)}}, "required": ["event_type"]},

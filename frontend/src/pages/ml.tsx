@@ -123,7 +123,7 @@ export function Models() {
         <Updated at={m.updatedAt} loading={m.loading} />
       </PageHeader>
       {msg && (msg.ok ? <div className="mb-3 text-sm text-brand">{msg.text}</div> : <ErrorState message={msg.text} />)}
-      <Async state={m} isEmpty={(d) => !d.length} emptyHint="Train the models: python -m nexusflow.ml.train_purchase and train_fraud.">
+      <Async state={m} isEmpty={(d) => !d.length} emptyHint="Train the models: python -m nexusflow.ml.train_edits, train_cards and train_purchase.">
         {(d) => (
           <div className="space-y-4">
             {d.map((rm) => (

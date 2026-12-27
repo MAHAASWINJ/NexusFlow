@@ -7,9 +7,10 @@
     python -m nexusflow.stack status
     python -m nexusflow.stack logs <service>
 
-Groups: core (postgres, kafka), streaming (spark-streaming), orchestration (prefect, flows), app (api),
-observability (prometheus, grafana), all; and the distributed profile: kafka-cluster (kafka-1..3,
-RF 3, min.insync.replicas 2), spark-cluster (spark-master, spark-worker-1..2), distributed (both).
+Groups: core (postgres, kafka), streaming (spark-streaming), sources (ingest), webhooks (webhook-receiver, the
+only one to expose through a tunnel), orchestration (prefect, flows), app (api), observability (prometheus,
+grafana), all; and the distributed profile: kafka-cluster (kafka-1..3, RF 3, min.insync.replicas 2),
+spark-cluster (spark-master, spark-worker-1..2), distributed (both).
 Services run as detached background processes; their logs and PID files live in data/run.
 Long-running Python services are wrapped in a supervisor that restarts them after a crash (the
 equivalent of a container restart policy).
@@ -426,6 +427,23 @@ SERVICES: dict[str, Service] = {
         supervised=True,
         depends=["postgres", "kafka"],
     ),
+    "webhook-receiver": Service(  # signed webhooks only; see nexusflow/api/receiver.py
+        "webhook-receiver",
+        18010,
+        lambda s: [
+            str(PYTHON),
+            "-m",
+            "uvicorn",
+            "nexusflow.api.receiver:app",
+            "--host",
+            "127.0.0.1",
+            "--port",
+            str(s.receiver_port),
+            "--no-access-log",
+        ],
+        supervised=True,
+        depends=["postgres", "kafka"],
+    ),
     "prefect": Service(
         "prefect",
         14200,
@@ -494,6 +512,7 @@ GROUPS = {
     "core": ["postgres", "kafka"],
     "streaming": ["spark-streaming"],
     "sources": ["ingest"],
+    "webhooks": ["webhook-receiver"],
     "orchestration": ["prefect", "flows"],
     "app": ["api"],
     "observability": ["prometheus", "grafana"],
