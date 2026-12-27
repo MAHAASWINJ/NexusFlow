@@ -1,7 +1,7 @@
 import { useApi } from "../lib/api";
 import { fmt } from "../lib/format";
 
-export type Indicator = "LIVE" | "BATCH" | "SYNTHETIC" | "DISCONNECTED" | "DEGRADED" | "NOT CONFIGURED";
+export type Indicator = "LIVE" | "BATCH" | "SYNTHETIC" | "DISCONNECTED" | "DEGRADED" | "NOT CONFIGURED" | "CONNECTING";
 
 export interface SourceRow {
   [k: string]: unknown;
@@ -17,6 +17,7 @@ const TONE: Record<Indicator, string> = {
   SYNTHETIC: "border-warn/50 bg-warn-soft text-warn",
   DISCONNECTED: "border-danger/50 bg-danger-soft text-danger",
   DEGRADED: "border-warn/50 bg-warn-soft text-warn",
+  CONNECTING: "border-ink-line bg-ink-3 text-text-muted",
   "NOT CONFIGURED": "border-ink-line bg-ink-3 text-text-muted",
 };
 
@@ -35,7 +36,8 @@ export function useSources() {
 
 /** State of the platform's own source. An unreachable API must not leave an old LIVE badge standing. */
 export function currentIndicator(d: Sources | undefined, failed: boolean): Indicator {
-  if (failed || !d) return "DISCONNECTED";
+  if (failed) return "DISCONNECTED";
+  if (!d) return "CONNECTING"; // the first answer is on its way
   if (d.mode === "synthetic") return "SYNTHETIC";
   if (d.mode === "batch") return "BATCH";
   return d.current?.indicator ?? "DISCONNECTED";

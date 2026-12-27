@@ -19,7 +19,23 @@ Cumulative "to date" features (tenure, events / purchases / countries to date, d
 purchase) grow with the age of the data by construction, so their PSI is reported as information
 and never graded into an alert.
 
-The examples below come from generated data (version 2).
+## First alert on live edits: a cold start (27 December 2026)
+
+Forty minutes after `edit-revert-risk` went into service the data-drift check raised an alert. The largest shift per
+20-minute slot of live predictions:
+
+| Slot (UTC) | Predictions | Largest feature PSI | Grade |
+|---|---|---|---|
+| 09:20 | 236 | 5.21 | alert |
+| 09:40 | 1,196 | 1.17 | alert |
+| 10:00 | 1,209 | 0.99 | alert |
+| 10:20 | 254 | 0.23 | warning |
+
+The features at the top count what an author did in the last 24 hours, and the feature store was still being filled
+with that day. Predictions made in the first hour after a new start therefore understate activity. The check reads the last 24
+hours of predictions, so the alert clears about a day later, not at once.
+
+## Examples from generated data (version 2)
 
 ## Verification: an injected shift (2026-12-26)
 
@@ -38,7 +54,7 @@ currency bug), then the drift check ran on the logged predictions:
 
 ## A true positive found on day one
 
-The first drift run on real data flagged the purchase model's 7- and 30-day activity features. The
+The first drift run flagged the purchase model's 7- and 30-day activity features. The
 cause is genuine: the history is a 14-day simulation, so the training snapshots (its first week)
 had not yet accumulated full 30-day windows, while today's snapshots have. The training data was
 unrepresentative of the steady state; the daily retraining flow fixes this as the history grows.

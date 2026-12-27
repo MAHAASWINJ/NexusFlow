@@ -78,7 +78,16 @@ Measured on a 4-core laptop with 7 GB of RAM. Every feature's state, including w
 
 | | Result |
 |---|---|
-@@RESULTS@@
+| Live check on real edits ([script](scripts/verify_live.py)) | 12 of 12 passed. After a forced disconnect 52 missed edits were fetched; none lost, none stored twice |
+| Edit made → in Kafka | median 1.2 s, p95 2.3 s, p99 2.7 s |
+| Edit made → prediction | median 2.0 s, p95 3.4 s, p99 5.6 s |
+| Edit made → validated in Silver | median 32 s, p95 46 s; Spark runs every 30 s |
+| Edit revert risk, on days after the training data | PR-AUC 0.283 (95 % interval 0.269 to 0.296), best baseline 0.172 |
+| Card fraud (2013 public dataset) | PR-AUC 0.802 (0.722 to 0.874), best baseline 0.700 |
+| Generated load, version 2 | 10 million events into Kafka at 10,490 per second, none undelivered |
+
+Whether the *live* predictions are right is not known yet: an edit's outcome is final after 72 hours.
+[Conditions and all numbers](docs/benchmarks.md)
 
 ## Commands
 

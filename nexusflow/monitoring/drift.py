@@ -30,7 +30,7 @@ log = logging.getLogger("nexusflow.monitoring.drift")
 EPS = 1e-4
 REAL_MODELS = ("edit-revert-risk", "purchase-propensity", "card-fraud-detector")
 SYNTHETIC_MODEL = "fraud-detector"  # trained on generated payments; exists for tests of the synthetic mode only
-REVERT_MATURITY_HOURS = 48  # as dbt's edit_label_maturity_hours: an edit not reverted by then counts as kept
+REVERT_MATURITY_HOURS = 72  # as dbt's edit_label_maturity_hours: an edit not reverted by then counts as kept
 # Cumulative "to date" features grow with the age of the data by construction (every account gets older),
 # so their drift is reported for information but never graded into warnings or alerts.
 CUMULATIVE_FEATURES = {

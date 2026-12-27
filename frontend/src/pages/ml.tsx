@@ -224,7 +224,7 @@ export function ModelPerformance() {
             { key: "pr_auc", label: "PR-AUC", align: "right", render: (r) => fmt.num((r.summary as Row).pr_auc, 3) },
             { key: "labelled", label: "Labelled", align: "right", render: (r) => fmt.int((r.summary as Row).labelled) },
             { key: "created_at", label: "Computed", render: (r) => fmt.datetime(r.created_at) },
-          ]} /> : <div className="py-4 text-sm text-text-muted">Not measured yet: it needs 500 live predictions whose outcome is final, and an edit's outcome is final after 48 hours.</div>}
+          ]} /> : <div className="py-4 text-sm text-text-muted">Not measured yet: it needs 500 live predictions whose outcome is final, and an edit's outcome is final after 72 hours.</div>}
         </Card>
       </div>
     </>

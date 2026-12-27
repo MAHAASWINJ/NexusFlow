@@ -258,7 +258,9 @@ def _feast_state() -> dict[str, Any]:
     )
     if not tables:
         return {"status": "unknown", "detail": "no feature view applied yet", "at": None}
-    newest = [db.one(f'SELECT max(created_ts) AS at FROM feast_online."{t["table_name"]}"') for t in tables]
+    # Feast leaves created_ts empty for rows it materializes
+    query = 'SELECT max(coalesce(created_ts, event_ts)) AS at FROM feast_online."{}"'
+    newest = [db.one(query.format(t["table_name"])) for t in tables]
     at = max((r["at"] for r in newest if r and r["at"]), default=None)
     if at is not None and at.tzinfo is None:
         at = at.replace(tzinfo=UTC)
@@ -276,7 +278,8 @@ def _mlflow_state() -> dict[str, Any]:
             ready.append(f"{name} v{champion_version(name).version}")
         except LookupError:
             absent.append(name)
-    detail = "; ".join(filter(None, [", ".join(ready), f"not trained: {', '.join(absent)}" if absent else ""]))
+    missing = f"no version in service: {', '.join(absent)}" if absent else ""
+    detail = "; ".join(filter(None, [", ".join(ready), missing]))
     return {"status": "warn" if absent else "ok", "at": datetime.now(UTC), "detail": detail}
 
 

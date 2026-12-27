@@ -2,7 +2,7 @@ import {
   Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Legend, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis,
 } from "recharts";
 import type { ReactNode } from "react";
-import { AXIS, GRID, SERIES } from "./ui";
+import { AXIS, Empty, GRID, SERIES } from "./ui";
 
 export interface Series {
   key: string;
@@ -63,6 +63,7 @@ export function LineSeriesChart({ data, x, series, height = 260, xFormat, yForma
   data: Row[]; x: string; series: Series[]; height?: number; xFormat?: (v: unknown) => string;
   yFormat?: (v: number) => string; area?: boolean; label: string; onPointClick?: (row: Row) => void;
 }) {
+  if (!data.length) return <Empty title="Nothing to show" hint="No values in the chosen period." />;
   const click = pointClick(data, onPointClick);
   const style = onPointClick ? { cursor: "pointer" } : undefined;
   const color = (s: Series, i: number) => s.color ?? SERIES[i % SERIES.length];
@@ -104,6 +105,7 @@ export function BarSeriesChart({ data, x, series, height = 260, horizontal = fal
   yFormat?: (v: number) => string; colorFor?: (row: Row) => string | undefined; label: string; stacked?: boolean;
   categoryWidth?: number; onBarClick?: (row: Row) => void;
 }) {
+  if (!data.length) return <Empty title="Nothing to show" hint="No values in the chosen period." />;
   return (
     <Frame height={height} label={label}>
       <BarChart data={data} layout={horizontal ? "vertical" : "horizontal"} barCategoryGap="20%"

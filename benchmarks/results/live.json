@@ -1,7 +1,7 @@
 {
-  "started_at": "2026-12-27 09:49:21.250198+00:00",
-  "finished_at": "2026-12-27 09:57:25.437565+00:00",
-  "passed": false,
+  "started_at": "2026-12-27 09:59:02.882080+00:00",
+  "finished_at": "2026-12-27 10:07:38.202974+00:00",
+  "passed": true,
   "source": "wikimedia-eventstreams",
   "checks": [
     {
@@ -11,95 +11,95 @@
         "mode": "live",
         "source": "wikimedia",
         "url": "https://stream.wikimedia.org/v2/stream/recentchange,mediawiki.revision-tags-change",
-        "first_event_after_s": 0.08,
-        "event_age_s": 0.4,
+        "first_event_after_s": 0.0,
+        "event_age_s": 0.26,
         "cursor": true
       },
-      "at": "2026-12-27T09:49:24.518924+00:00"
+      "at": "2026-12-27T09:59:05.738753+00:00"
     },
     {
       "check": "2 real records are received",
       "ok": true,
       "detail": {
-        "received": 123,
-        "published": 5
+        "received": 107,
+        "published": 7
       },
-      "at": "2026-12-27T09:49:26.830291+00:00"
+      "at": "2026-12-27T09:59:08.047404+00:00"
     },
     {
       "check": "3 they enter Kafka",
       "ok": true,
       "detail": {
         "wiki.edits": [
-          498576,
-          498585
+          535796,
+          535798
         ]
       },
-      "at": "2026-12-27T09:49:27.289077+00:00"
+      "at": "2026-12-27T09:59:11.224024+00:00"
     },
     {
       "check": "4 Spark processes them",
       "ok": true,
       "detail": {
-        "edits_since_start": 21,
-        "newest": "2026-12-27 09:49:28.513000+00:00"
+        "edits_since_start": 45,
+        "newest": "2026-12-27 09:59:28.249000+00:00"
       },
-      "at": "2026-12-27T09:49:56.730763+00:00"
+      "at": "2026-12-27T09:59:50.835992+00:00"
     },
     {
       "check": "5 the same edit is in Bronze and Silver",
       "ok": true,
       "detail": {
-        "event_id": "7ccd471b-3e56-5f05-a05c-6f615ccb3a5b",
-        "event_ts": "2026-12-27 09:49:21.276000+00:00",
-        "order_id": "enwiki:1393518020",
+        "event_id": "acbb7fcb-70ad-5f5c-8d64-ea4798e925dc",
+        "event_ts": "2026-12-27 09:59:04.029000+00:00",
+        "order_id": "jawiki:112310405",
         "times": 1
       },
-      "at": "2026-12-27T09:50:17.479062+00:00"
+      "at": "2026-12-27T10:00:05.219087+00:00"
     },
     {
       "check": "6 dbt builds models from them",
       "ok": true,
       "detail": {
-        "edit": "enwiki:1393518020",
+        "edit": "jawiki:112310405",
         "rows": 1
       },
-      "at": "2026-12-27T09:53:22.548796+00:00"
+      "at": "2026-12-27T10:03:00.584621+00:00"
     },
     {
       "check": "7 features are computed from recent edits",
       "ok": true,
       "detail": {
         "newest": "2026-12-27 10:20:00+00:00",
-        "rows": 1588
+        "rows": 3070
       },
-      "at": "2026-12-27T09:54:27.748073+00:00"
+      "at": "2026-12-27T10:04:18.286327+00:00"
     },
     {
       "check": "8 live edits are scored by the registered model",
       "ok": true,
       "detail": [
-        "enwiki:1393518551",
-        "0.0112",
+        "enwiki:1393519378",
+        "0.0325",
         "1",
-        "2026-12-27 09:54:23.407000+00:00",
-        "2026-12-27 09:54:26.330651+00:00"
+        "2026-12-27 10:04:16.756000+00:00",
+        "2026-12-27 10:04:17.210323+00:00"
       ],
-      "at": "2026-12-27T09:54:27.838876+00:00"
+      "at": "2026-12-27T10:04:18.490350+00:00"
     },
     {
       "check": "9 the dashboard's feed carries them",
-      "ok": false,
+      "ok": true,
       "detail": {
-        "per_second": 2.45,
+        "per_second": 2.98,
         "delay_s": {
-          "p50": 1.85,
-          "p95": 3.16,
-          "events": 1000
+          "p50": 1.68,
+          "p95": 3.17,
+          "events": 861
         },
         "indicator": "LIVE"
       },
-      "at": "2026-12-27T09:54:28.286970+00:00"
+      "at": "2026-12-27T10:04:19.589258+00:00"
     },
     {
       "check": "10 a lost connection is shown, with its error and last success",
@@ -107,28 +107,28 @@
       "detail": {
         "indicator": "DISCONNECTED",
         "last_error": "cannot reach 127.0.0.1:9: <urlopen error [WinError 10061] No connection could be made because the target machine actively refused it>",
-        "last_success_at": "2026-12-27T09:54:29.906487Z"
+        "last_success_at": "2026-12-27T10:04:19.164557Z"
       },
-      "at": "2026-12-27T09:55:07.789379+00:00"
+      "at": "2026-12-27T10:04:59.556472+00:00"
     },
     {
       "check": "11 it resumes and delivers what it missed",
       "ok": true,
       "detail": {
-        "edits_made_while_disconnected": 43
+        "edits_made_while_disconnected": 52
       },
-      "at": "2026-12-27T09:55:50.266171+00:00"
+      "at": "2026-12-27T10:05:50.503013+00:00"
     },
     {
       "check": "12 a restart loses and repeats nothing",
       "ok": true,
       "detail": {
-        "edits": 1148,
+        "edits": 1171,
         "twice": 0,
         "lost": 0,
-        "bronze_records": 1268096
+        "bronze_records": 1272350
       },
-      "at": "2026-12-27T09:57:25.419568+00:00"
+      "at": "2026-12-27T10:07:38.190974+00:00"
     }
   ]
 }

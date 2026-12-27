@@ -51,6 +51,8 @@ ALTER TABLE raw.events ALTER COLUMN customer_id DROP NOT NULL;
 CREATE INDEX IF NOT EXISTS events_event_ts ON raw.events (event_ts);
 CREATE INDEX IF NOT EXISTS events_customer_ts ON raw.events (customer_id, event_ts);
 CREATE INDEX IF NOT EXISTS events_loaded_at ON raw.events (loaded_at);
+-- answers the dashboard's ingestion totals from the index alone
+CREATE INDEX IF NOT EXISTS events_kafka_ts ON raw.events (kafka_ts) INCLUDE (data_mode, is_late, event_ts);
 CREATE TABLE IF NOT EXISTS raw.fraud_labels (
     order_id TEXT PRIMARY KEY, customer_id TEXT, is_fraud BOOLEAN NOT NULL,
     transaction_ts TIMESTAMPTZ, label_ts TIMESTAMPTZ NOT NULL, loaded_at TIMESTAMPTZ NOT NULL DEFAULT now());

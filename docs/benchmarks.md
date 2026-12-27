@@ -1,5 +1,25 @@
-# Benchmarks (Phase 9)
+# Benchmarks
 
+## Live stream (version 3)
+
+Real Wikimedia edits on 27 December 2026, 6.5 minutes, on the machine described below with 508 MB of RAM free and
+no backfill running. `python benchmarks/live_latency.py`, raw result `benchmarks/results/live_latency.json`.
+"Edit made" is Wikimedia's own timestamp, which has whole seconds, so the first row is accurate to about a second.
+
+| From → to | Edits | p50 | p95 | p99 |
+|---|---|---|---|---|
+| Edit made → Kafka | 1,049 | 1.24 s | 2.33 s | 2.68 s |
+| Edit made → prediction stored | 406 | 2.01 s | 3.45 s | 5.57 s |
+| Edit made → Silver | 1,049 | 32.0 s | 46.3 s | 47.9 s |
+| Scoring request alone | 406 | 173 ms | 256 ms | 1,372 ms |
+
+- Silver waits for Spark's 30-second trigger; that is a setting, not a limit.
+- While a history download and tests ran at the same time, edit → Silver rose to 40 / 81 / 102 s.
+- The stream brought about 3 edits per second. This measures delay, not maximum throughput.
+
+## Generated load (version 2)
+
+The sections below were measured with the generator before the live source existed, and were not repeated for version 3.
 Measured on 2026-12-26. Raw results: `benchmarks/results/benchmarks.json` (written by
 `benchmarks/run.py`), `benchmarks/results/e2e.json`, `benchmarks/results/reliability.json`.
 Nothing here is extrapolated: every number comes from a run on this machine.

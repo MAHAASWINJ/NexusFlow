@@ -49,7 +49,7 @@ RAM, Windows 10, everything native.
 | Same features in training and serving | Verified | `tests/integration/test_mlops.py` |
 | Outcome feedback | Verified | revert tags arrive by themselves; `POST /api/v1/outcomes` tested |
 | **Quality of live predictions** | **Not known yet** | needs edits at least 72 hours old, so from 30 December 2026 |
-| Drift monitoring | Verified on version 2 data | the edit model needs more live predictions for a meaningful report |
+| Drift monitoring | Verified on live predictions | raised an alert on 27 December. Cause: the 24-hour activity counters were still filling. The largest feature shift (PSI) fell from 5.2 to 0.23 within 45 minutes |
 | MLflow registry, gates, rollback | Verified | unit tests; @@ROLLBACK@@ |
 
 ## Serving, dashboard, security

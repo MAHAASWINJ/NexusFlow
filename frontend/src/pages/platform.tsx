@@ -106,16 +106,6 @@ export function Pipeline() {
             ]} />}
           </Async>
         </Card>
-        <Card title="Pipeline stages" subtitle="Measured each time this page asks" className="lg:col-span-2">
-          <Async state={components}>
-            {(d) => <DataTable rows={d} columns={[
-              { key: "component", label: "Stage" },
-              { key: "status", label: "State", render: (r) => <StatusBadge status={String(r.status)} label={String(r.status)} /> },
-              { key: "detail", label: "Detail" },
-              { key: "at", label: "Last activity", render: (r) => fmt.datetime(r.at) },
-            ]} />}
-          </Async>
-        </Card>
         <Card title="Services">
           <Async state={services}>
             {(d) => <DataTable rows={d} columns={[

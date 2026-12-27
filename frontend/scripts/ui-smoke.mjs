@@ -126,11 +126,16 @@ function connect(url) {
 const PROBE = `(() => {
   const h1 = document.querySelector("main h1, h1");
   const alerts = [...document.querySelectorAll('[role="alert"]')].map((e) => e.innerText.trim().slice(0, 160));
-  const loading = [...document.querySelectorAll('[role="status"]')].some((e) => /Loading/.test(e.innerText));
+  const loading = [...document.querySelectorAll('[role="status"]')].some((e) => /Loading/.test(e.innerText) || e.querySelector(".animate-spin") !== null);
   const empty = document.body.innerText.includes("No data yet") || document.body.innerText.includes("Nothing to show");
-  const charts = document.querySelectorAll(".recharts-surface").length;
+  const surfaces = [...document.querySelectorAll(".recharts-surface")];
+  const charts = surfaces.length;
+  // a chart with axes but no line, area or bar looks finished to a DOM check and blank to a person
+  const blank = [...document.querySelectorAll(".recharts-wrapper")].filter((w) =>
+    !w.querySelector(".recharts-line-curve, .recharts-area-curve, .recharts-bar-rectangle, .recharts-dot")).length
+    + [...document.querySelectorAll(".recharts-responsive-container")].filter((c) => !c.querySelector(".recharts-wrapper")).length;
   const rows = document.querySelectorAll("tbody tr").length;
-  return JSON.stringify({ h1: h1 ? h1.innerText.trim() : null, alerts, loading, empty, charts, rows, url: location.pathname });
+  return JSON.stringify({ h1: h1 ? h1.innerText.trim() : null, alerts, loading, empty, charts, blank, rows, url: location.pathname });
 })()`;
 
 async function main() {
@@ -158,7 +163,7 @@ async function main() {
       await sleep(500);
       const r = await cdp.send("Runtime.evaluate", { expression: PROBE, returnByValue: true });
       probe = JSON.parse(r.result.value);
-    } while ((probe.loading || probe.h1 === null) && Date.now() - started < TIMEOUT_MS);
+    } while ((probe.loading || probe.blank || probe.h1 === null) && Date.now() - started < TIMEOUT_MS);
     await sleep(800); // let charts finish their first layout
     const { cssContentSize: size } = await cdp.send("Page.getLayoutMetrics");
     const shot = await cdp.send("Page.captureScreenshot", {
@@ -170,6 +175,7 @@ async function main() {
     const problems = [];
     if (probe.h1 !== title) problems.push(`heading is ${JSON.stringify(probe.h1)}, expected ${JSON.stringify(title)}`);
     if (probe.loading) problems.push(`still loading after ${TIMEOUT_MS} ms`);
+    if (probe.blank) problems.push(`${probe.blank} chart(s) drew nothing`);
     if (exceptions.length) problems.push(`uncaught: ${exceptions.join(" | ").slice(0, 300)}`);
     if (STRICT && probe.alerts.length) problems.push(`error panel: ${probe.alerts.join(" | ")}`);
     results.push({ path, ok: problems.length === 0, ms: Date.now() - started, charts: probe.charts, rows: probe.rows,

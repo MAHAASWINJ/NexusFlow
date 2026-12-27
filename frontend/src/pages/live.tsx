@@ -112,7 +112,7 @@ export function EditRisk() {
   };
   return (
     <>
-      <PageHeader title="Edit risk" subtitle="Probability that an English Wikipedia article edit will be reverted, computed as the edit arrives. A prediction is not a finding: the outcome is known only when somebody reverts the edit, or nobody has after 48 hours.">
+      <PageHeader title="Edit risk" subtitle="Probability that an English Wikipedia article edit will be reverted, computed as the edit arrives. A prediction is not a finding: the outcome is known only when somebody reverts the edit, or nobody has after 72 hours.">
         <ModeBadge mode={currentIndicator(sources.data, Boolean(sources.error))} />
       </PageHeader>
       {status === "closed" && <Disconnected />}
@@ -122,7 +122,7 @@ export function EditRisk() {
           <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
             <Stat label="Live predictions" value={fmt.int(d.live?.predictions ?? 0)} hint={`${fmt.int(d.live?.flagged ?? 0)} flagged, 14 days`} />
             <Stat label="Confirmed reverted" value={fmt.int(d.live?.confirmed_reverted ?? 0)} hint={`${fmt.int(d.live?.confirmed_and_flagged ?? 0)} of them had been flagged`} />
-            <Stat label="Outcome still open" value={fmt.int(d.live?.awaiting_outcome ?? 0)} hint={`edits younger than ${d.live?.maturity_hours ?? 48} h`} />
+            <Stat label="Outcome still open" value={fmt.int(d.live?.awaiting_outcome ?? 0)} hint={`edits younger than ${d.live?.maturity_hours ?? 72} h`} />
             {d.performance
               ? <Stat label="Live PR-AUC" value={fmt.num(d.performance.summary.pr_auc, 3)} hint={`${fmt.num(d.performance.summary.lift, 1)}x the revert rate, ${fmt.int(d.performance.sample_rows)} final outcomes`} />
               : <Stat label="Live accuracy" value="Not measured yet" hint="needs 500 predictions with a final outcome" />}
