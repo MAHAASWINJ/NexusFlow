@@ -14,6 +14,7 @@ from datetime import UTC, datetime
 import psycopg
 
 from nexusflow.config import Settings, get_settings
+from nexusflow.warehouse.roles import run_ddl
 
 log = logging.getLogger("nexusflow.quality")
 
@@ -102,10 +103,10 @@ def run_checks(conn: psycopg.Connection, s: Settings, window_hours: int = 24) ->
     results.append(CheckResult("payment_integrity", "fail" if bad_pay else "pass", bad_pay, 1, 1, {}))
 
     # 5. Late arrivals: share of events in the window that arrived > 10 minutes after their event time.
-    # Warning only: late data is kept in Silver by design, and backfills or replays are late by definition.
+    # Warning only: late data is kept in Silver by design. Replayed history is late by definition and not counted.
     late, n = q(
         "SELECT count(*) FILTER (WHERE is_late), count(*) FROM raw.events "
-        "WHERE kafka_ts > now() - make_interval(hours => %s)",
+        "WHERE data_mode IS DISTINCT FROM 'batch' AND kafka_ts > now() - make_interval(hours => %s)",
         window_hours,
     )
     late_rate = late / n if n else None
@@ -161,7 +162,7 @@ def run(run_id: str | None = None, settings: Settings | None = None) -> list[Che
     s = settings or get_settings()
     run_id = run_id or datetime.now(UTC).strftime("dq-%Y%m%dT%H%M%S")
     with psycopg.connect(s.warehouse_dsn, autocommit=True) as conn:
-        conn.execute(DDL)
+        run_ddl(conn, DDL)
         results = run_checks(conn, s)
         record(conn, run_id, results)
     for r in results:

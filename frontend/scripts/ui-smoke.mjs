@@ -24,12 +24,44 @@ const TIMEOUT_MS = Number(opt("--timeout", "20000"));
 const TOKEN = process.env.UI_SMOKE_TOKEN;
 if (!TOKEN) throw new Error("set UI_SMOKE_TOKEN (see the header of this file)");
 
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const SYNTHETIC = args.includes("--synthetic"); // the generator's pages are linked only in synthetic mode
 const PAGES = [
-  ["/", "Overview"], ["/live", "Live stream"], ["/revenue", "Revenue"], ["/funnel", "Conversion funnel"],
-  ["/products", "Products"], ["/customers", "Customers"], ["/payments", "Payments"], ["/fraud", "Fraud monitoring"],
-  ["/fraud/score", "Fraud scoring"], ["/propensity", "Purchase propensity"], ["/models", "Model registry"],
+  ["/", "Live operations"], ["/edits", "Edit risk"], ["/shopify", "Shopify store"], ["/live", "Event stream"],
+  ["/overview", "Overview"], ["/revenue", "Revenue"], ["/products", "Products"], ["/customers", "Customers"],
+  ["/payments", "Payments"], ["/propensity", "Purchase propensity"], ["/models", "Model registry"],
   ["/models/performance", "Model performance"], ["/drift", "Drift"], ["/pipeline", "Pipeline health"],
   ["/data-quality", "Data quality"], ["/quarantine", "Quarantine"], ["/alerts", "Alerts"],
+  ...(SYNTHETIC ? [["/funnel", "Conversion funnel"], ["/fraud", "Fraud monitoring"], ["/fraud/score", "Fraud scoring"]] : []),
+];
+const MODES = ["LIVE", "BATCH", "SYNTHETIC", "DISCONNECTED"];
+
+/** What a person does, not only what loads: each returns a problem or null. `evaluate` runs code in the page. */
+const until = async (evaluate, expression, ms = 10000) => {
+  for (const end = Date.now() + ms; Date.now() < end; await sleep(250)) if (await evaluate(expression)) return true;
+  return false;
+};
+const INTERACTIONS = [
+  ["the source badge states one mode", "/", async (ev) => {
+    await until(ev, `!!document.querySelector('[aria-label="Data source"] [data-mode]')`);
+    const mode = await ev(`document.querySelector('[aria-label="Data source"] [data-mode]')?.dataset.mode`);
+    return MODES.includes(mode) || mode === "DEGRADED" ? null : `badge is ${mode}`;
+  }],
+  ["navigation opens a page without reloading", "/", async (ev) => {
+    await ev(`window.__kept = true; [...document.querySelectorAll("nav a")].find((a) => a.innerText.includes("Edit risk")).click()`);
+    const ok = await until(ev, `document.querySelector("main h1")?.innerText === "Edit risk"`);
+    return ok && (await ev("window.__kept === true")) ? null : "Edit risk did not open in place";
+  }],
+  ["historical pages say they are not live", "/revenue", async (ev) =>
+    (await until(ev, `!!document.querySelector('main [data-mode="BATCH"], main [data-mode="SYNTHETIC"]')`)) ? null : "no origin label"],
+  ["an unreachable API is shown as DISCONNECTED", "/", async (ev) => {
+    await until(ev, `!!document.querySelector('[aria-label="Data source"] [data-mode]')`);
+    await ev(`window.__fetch = window.fetch; window.fetch = () => Promise.reject(new TypeError("offline"))`);
+    const ok = await until(ev, `document.querySelector('[aria-label="Data source"] [data-mode]')?.dataset.mode === "DISCONNECTED"`, 15000);
+    await ev("window.fetch = window.__fetch");
+    const back = ok && await until(ev, `document.querySelector('[aria-label="Data source"] [data-mode]')?.dataset.mode !== "DISCONNECTED"`, 15000);
+    return !ok ? "badge kept its old state" : back ? null : "badge did not recover";
+  }],
 ];
 
 function findChrome() {
@@ -44,7 +76,6 @@ function findChrome() {
   return found;
 }
 
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 async function launch() {
   const port = 9300 + Math.floor(Math.random() * 400);
@@ -134,7 +165,7 @@ async function main() {
       format: "png", captureBeyondViewport: true,
       clip: { x: 0, y: 0, width: Math.ceil(size.width), height: Math.min(Math.ceil(size.height), 8000), scale: 1 },
     });
-    const file = join(OUT, `${path === "/" ? "overview" : path.slice(1).replaceAll("/", "-")}.png`);
+    const file = join(OUT, `${path === "/" ? "home" : path.slice(1).replaceAll("/", "-")}.png`);
     writeFileSync(file, Buffer.from(shot.data, "base64"));
     const problems = [];
     if (probe.h1 !== title) problems.push(`heading is ${JSON.stringify(probe.h1)}, expected ${JSON.stringify(title)}`);
@@ -145,11 +176,21 @@ async function main() {
       alerts: probe.alerts.length, problems });
     console.log(`${problems.length ? "FAIL" : "ok  "} ${path.padEnd(20)} ${String(Date.now() - started).padStart(5)} ms  charts ${probe.charts}  rows ${probe.rows}  alerts ${probe.alerts.length}${problems.length ? "  " + problems.join("; ") : ""}`);
   }
+  const evaluate = async (expression) => (await cdp.send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true })).result.value;
+  for (const [name, path, act] of INTERACTIONS) {
+    const started = Date.now();
+    await cdp.send("Page.navigate", { url: BASE + path });
+    await until(evaluate, `!!document.querySelector("main h1")`);
+    let problem;
+    try { problem = await act(evaluate); } catch (e) { problem = String(e); }
+    results.push({ path, interaction: name, ok: !problem, ms: Date.now() - started, problems: problem ? [problem] : [] });
+    console.log(`${problem ? "FAIL" : "ok  "} interaction: ${name}${problem ? `  ${problem}` : ""}`);
+  }
   cdp.close();
   chrome.kill();
   writeFileSync(join(OUT, "results.json"), JSON.stringify({ base: BASE, strict: STRICT, results }, null, 2));
   const failed = results.filter((r) => !r.ok).length;
-  console.log(`${results.length - failed}/${results.length} pages passed${STRICT ? " (strict)" : ""}; screenshots in ${OUT}`);
+  console.log(`${results.length - failed}/${results.length} checks passed${STRICT ? " (strict)" : ""}; screenshots in ${OUT}`);
   process.exit(failed ? 1 : 0);
 }
 

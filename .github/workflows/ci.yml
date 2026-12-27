@@ -280,7 +280,7 @@ jobs:
       - name: Quickstart and the 11-step end-to-end check
         run: |
           unset POSTGRES_PASSWORD JWT_SECRET
-          python scripts/quickstart.py --verify
+          python scripts/quickstart.py --synthetic --verify
       - name: Service status and logs
         if: always()
         run: |

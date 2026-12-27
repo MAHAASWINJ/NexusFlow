@@ -1,4 +1,4 @@
-"""End-to-end workflow: the 11 platform steps, each verified against real data, with timings.
+"""End-to-end workflow on generated data: the 11 platform steps, each verified, with timings.
 
     python scripts/e2e.py [--events 6000] [--skip-training]
 
@@ -113,6 +113,9 @@ def main() -> int:
     p.add_argument("--events", type=int, default=6000)
     p.add_argument("--skip-training", action="store_true")
     args = p.parse_args()
+    if S.data_mode != "synthetic":
+        raise SystemExit("this check publishes generated events and must not mix them with real ones: use an "
+                         "installation with DATA_MODE=synthetic (for live data: scripts/verify_live.py)")  # fmt: skip
     seed = int(time.time()) % 1_000_000
     state: dict[str, Any] = {}
 
@@ -133,6 +136,8 @@ def main() -> int:
                 sys.executable,
                 "-m",
                 "nexusflow.events.publish",
+                "--source",
+                "generator",
                 "--mode",
                 "burst",
                 "--events",
@@ -159,7 +164,7 @@ def main() -> int:
         c = Consumer({"bootstrap.servers": S.kafka_bootstrap, "group.id": "e2e-probe"})
         ends = {
             (t, p): c.get_watermark_offsets(TopicPartition(t, p), timeout=10)[1]
-            for t in ("ecommerce.activity", "ecommerce.transactions")
+            for t in ("ecommerce.activity", "ecommerce.transactions", "wiki.edits")
             for p in range(6)
         }
         c.close()

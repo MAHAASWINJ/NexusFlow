@@ -410,6 +410,13 @@ def grafana_env(s: Settings) -> dict[str, str]:
     }
 
 
+def role_env(s: Settings, role: str) -> dict[str, str]:
+    """The service's own database login, once its password is configured (nexusflow/warehouse/roles.py)."""
+    from nexusflow.warehouse.roles import service_env
+
+    return service_env(s, role)
+
+
 SERVICES: dict[str, Service] = {
     "postgres": Service("postgres", 15432),
     "kafka": Service("kafka", 19092, kafka_command, ready_timeout=120),
@@ -443,6 +450,7 @@ SERVICES: dict[str, Service] = {
         ],
         supervised=True,
         depends=["postgres", "kafka"],
+        env=lambda s: role_env(s, "nexusflow_receiver"),
     ),
     "prefect": Service(
         "prefect",
@@ -482,6 +490,7 @@ SERVICES: dict[str, Service] = {
         ],
         supervised=True,
         depends=["postgres"],
+        env=lambda s: role_env(s, "nexusflow_api"),
     ),
     "prometheus": Service("prometheus", 19090, lambda s: prometheus_command(s), ready_timeout=60),
     "grafana": Service(
@@ -902,6 +911,10 @@ def ensure_databases(s: Settings) -> None:
             if db not in existing:
                 conn.execute(f'CREATE DATABASE "{db}" OWNER "{s.postgres_user}"')
                 print(f"postgres: created database {db}")
+    from nexusflow.warehouse import roles
+
+    if made := roles.apply(s):
+        print(f"postgres: roles ready ({', '.join(made)})")
 
 
 def supervise(name: str, s: Settings) -> None:
@@ -963,7 +976,9 @@ def main() -> None:
         for name in pending:
             wait_ready(name, s)
     elif args.cmd == "down":
-        for name in reversed(resolve(args.targets)):
+        # "all" means everything that may be running, also what `up all` does not start.
+        targets = list(SERVICES) if args.targets == ["all"] else args.targets
+        for name in reversed(resolve(targets)):
             stop(name, s)
     elif args.cmd == "status":
         status(s)

@@ -96,6 +96,7 @@ interface Outcomes {
 export function EditRisk() {
   const { snapshot, status } = useLive();
   const { session } = useAuth();
+  const sources = useSources();
   const recent = useApi<Row[]>("/api/v1/predictions/recent?model=edit-revert-risk&limit=40", 5000);
   const outcomes = useApi<Outcomes>("/api/v1/outcomes/summary", 30000);
   const [message, setMessage] = useState<{ ok: boolean; text: string }>();
@@ -112,7 +113,7 @@ export function EditRisk() {
   return (
     <>
       <PageHeader title="Edit risk" subtitle="Probability that an English Wikipedia article edit will be reverted, computed as the edit arrives. A prediction is not a finding: the outcome is known only when somebody reverts the edit, or nobody has after 48 hours.">
-        <ModeBadge mode="LIVE" />
+        <ModeBadge mode={currentIndicator(sources.data, Boolean(sources.error))} />
       </PageHeader>
       {status === "closed" && <Disconnected />}
       {message && (message.ok ? <div className="mb-3 text-sm text-brand" role="status">{message.text}</div> : <div className="mb-3"><ErrorState message={message.text} /></div>)}

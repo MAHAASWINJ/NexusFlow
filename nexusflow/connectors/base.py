@@ -93,9 +93,11 @@ class State:
     """``monitoring.source_state``: one row per source, read by the API and the dashboard."""
 
     def __init__(self, dsn: str, source: str, mode: str) -> None:
+        from nexusflow.warehouse.roles import run_ddl
+
         self.dsn, self.source, self.mode = dsn, source, mode
         with self._connect() as conn:
-            conn.execute(DDL)
+            run_ddl(conn, DDL)
             conn.execute(
                 "INSERT INTO monitoring.source_state (source, mode, status) VALUES (%s, %s, 'connecting') "
                 "ON CONFLICT (source) DO UPDATE SET mode = EXCLUDED.mode, status = 'connecting', updated_at = now()",

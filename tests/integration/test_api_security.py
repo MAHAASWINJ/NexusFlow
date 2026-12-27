@@ -137,15 +137,79 @@ def test_security_headers_and_cors(client):
     assert "access-control-allow-origin" not in evil.headers
 
 
-def test_websocket_requires_a_token(client):
+def test_websocket_needs_a_ticket_that_works_once(client):
     from starlette.websockets import WebSocketDisconnect
 
-    with pytest.raises(WebSocketDisconnect) as exc, client.websocket_connect("/ws/live") as ws:
-        ws.receive_json()
-    assert exc.value.code == 4401
-    token = bearer(client, "t_viewer")["Authorization"].removeprefix("Bearer ")
-    with client.websocket_connect(f"/ws/live?token={token}") as ws:
+    auth = bearer(client, "t_viewer")
+    token = auth["Authorization"].removeprefix("Bearer ")
+
+    def refused(query: str) -> bool:
+        with pytest.raises(WebSocketDisconnect) as exc, client.websocket_connect(f"/ws/live{query}") as ws:
+            ws.receive_json()
+        return exc.value.code == 4401
+
+    assert refused("") and refused("?ticket=guess") and refused(f"?token={token}")
+    ticket = client.post("/api/v1/auth/ws-ticket", headers=auth).json()["ticket"]
+    with client.websocket_connect(f"/ws/live?ticket={ticket}") as ws:
         assert ws.receive_json()["type"] == "snapshot"
+    assert refused(f"?ticket={ticket}")
+
+
+def me(client, token: str) -> int:
+    return client.get("/api/v1/auth/me", headers={"Authorization": f"Bearer {token}"}).status_code
+
+
+def test_signing_out_ends_the_session_and_its_renewed_tokens(client):
+    first = login(client, "t_viewer").json()["access_token"]
+    renewed = client.post("/api/v1/auth/refresh", headers={"Authorization": f"Bearer {first}"}).json()["access_token"]
+    other = login(client, "t_viewer").json()["access_token"]
+    assert renewed != first and me(client, renewed) == 200
+    assert client.post("/api/v1/auth/logout", headers={"Authorization": f"Bearer {renewed}"}).status_code == 204
+    assert [me(client, t) for t in (first, renewed, other)] == [401, 401, 200]  # only this session
+
+
+def test_disabling_or_changing_an_account_ends_its_sessions(client):
+    from nexusflow.api.security import create_user, limiter
+
+    limiter.reset()
+    admin, s = bearer(client, "t_admin"), get_settings()
+    with psycopg.connect(s.warehouse_dsn, autocommit=True) as conn:
+        create_user(conn, "t_leaver", PASSWORD, "analyst")
+    token = login(client, "t_leaver").json()["access_token"]
+    assert me(client, token) == 200
+    assert client.post("/api/v1/auth/users/t_leaver/disable", headers=bearer(client, "t_analyst")).status_code == 403
+    assert client.post("/api/v1/auth/users/t_leaver/disable", headers=admin).json()["disabled"]
+    assert me(client, token) == 401 and login(client, "t_leaver").status_code == 401
+    client.post("/api/v1/auth/users/t_leaver/enable", headers=admin)
+    assert me(client, token) == 401  # the old session stays ended
+    token = login(client, "t_leaver").json()["access_token"]
+    body = {"username": "t_leaver", "password": PASSWORD, "role": "viewer"}
+    assert client.post("/api/v1/auth/users", json=body, headers=admin).status_code == 200
+    assert me(client, token) == 401  # it still said "analyst"
+    assert client.post("/api/v1/auth/users/t_admin/disable", headers=admin).status_code == 409
+
+
+def test_session_cannot_be_renewed_forever_nor_from_a_minted_token(client):
+    import time
+
+    from nexusflow.api.security import issue_token
+
+    age = get_settings().session_max_hours * 3600
+    old = issue_token("t_viewer", "viewer", account=True, started_at=time.time() - age)
+    minted = issue_token("t_viewer", "viewer")
+    for token, status in ((old, 401), (minted, 403)):
+        r = client.post("/api/v1/auth/refresh", headers={"Authorization": f"Bearer {token}"})
+        assert r.status_code == status
+
+
+def test_rate_limit_is_shared_between_processes(client):
+    from nexusflow.api.sessions import SharedRateLimiter
+
+    one, other, key = SharedRateLimiter(), SharedRateLimiter(), f"test:{secrets.token_hex(4)}"
+    window = 3600.0  # so that the test cannot run across the end of a window
+    answers = [store.check(key, 6, window) for store in (one, other) * 4]
+    assert answers[:6] == [None] * 6 and all(a and 0 < a <= window for a in answers[6:])
+    assert one.check(f"{key}:else", 6, window) is None
 
 
 def test_login_is_rate_limited(client):

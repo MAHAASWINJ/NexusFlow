@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Route, Routes } from "react-router-dom";
 import { AuthContext, clearSession, EXPIRED_EVENT, loadSession, saveSession, type Session } from "./lib/auth";
+import { api } from "./lib/api";
 import Login from "./pages/Login";
 import Layout from "./components/Layout";
 import { Empty } from "./components/ui";
@@ -26,10 +27,27 @@ export default function App() {
     return () => window.removeEventListener(EXPIRED_EVENT, expired);
   }, []);
 
+  // Renew the token while the dashboard is open; the server ends the session after its maximum age.
+  useEffect(() => {
+    if (!session) return;
+    const timer = setTimeout(async () => {
+      try {
+        const r = await api.post<{ access_token: string; expires_in: number }>("/api/v1/auth/refresh");
+        const next = { ...session, token: r.access_token, expiresAt: Date.now() + r.expires_in * 1000 };
+        saveSession(next);
+        setSession(next);
+      } catch {
+        /* the current token stays valid until it expires; then the sign-in screen appears */
+      }
+    }, Math.max((session.expiresAt - Date.now()) * 0.7, 5000));
+    return () => clearTimeout(timer);
+  }, [session]);
+
   if (!session) {
     return <Login notice={notice} onLogin={(s) => { saveSession(s); setSession(s); setNotice(undefined); }} />;
   }
-  const logout = () => {
+  const logout = async () => {
+    await api.post("/api/v1/auth/logout").catch(() => undefined); // ends it on the server too, if reachable
     clearSession();
     setSession(null);
   };

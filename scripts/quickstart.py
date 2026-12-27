@@ -1,8 +1,13 @@
-"""From a fresh clone to a running platform with trained models, locally. No cloud account, no Docker.
+"""From a fresh clone to a running platform on real data, locally. No cloud account, no API key, no Docker.
 
-    python scripts/quickstart.py                 # everything; about 15-25 minutes on a laptop
-    python scripts/quickstart.py --days 12       # the minimum (purchase labels need 7 later days)
-    python scripts/quickstart.py --verify        # then run the 11-step end-to-end check (scripts/e2e.py)
+    python scripts/quickstart.py                 # live public edits, plus replayed real transactions (BATCH)
+    python scripts/quickstart.py --no-replay     # the live stream only
+    python scripts/quickstart.py --synthetic     # generated data, for development and CI: never chosen for you
+    python scripts/quickstart.py --synthetic --verify    # then the 11-step end-to-end check (scripts/e2e.py)
+
+The live source needs internet access. If it cannot be reached the script stops and says so; it does not
+continue with generated data. A reverted-edit model needs days of edit history, which Wikimedia's rate limit
+stretches over hours: the script starts that download in the background and prints what to run afterwards.
 
 Prerequisites (docs/LOCAL_SETUP.md): Python 3.12 with the project's dependencies installed, Java 17+,
 PostgreSQL server binaries (initdb, pg_ctl), and Node 20+ for the dashboard. Each step is idempotent, so
@@ -91,6 +96,41 @@ def kafka_records() -> int:
         c.close()
 
 
+def wait_for_live_events(timeout_s: int = 120) -> None:
+    import psycopg
+
+    from nexusflow.config import get_settings
+
+    deadline = time.monotonic() + timeout_s
+    row = None
+    while time.monotonic() < deadline:
+        with psycopg.connect(get_settings().warehouse_dsn) as conn:
+            exists = conn.execute("SELECT to_regclass('monitoring.source_state')").fetchone()
+            if exists and exists[0]:
+                row = conn.execute(
+                    "SELECT source, status, published, last_error FROM monitoring.source_state WHERE mode = 'live' "
+                    "ORDER BY updated_at DESC LIMIT 1"
+                ).fetchone()
+        if row and row[2]:
+            print(f"\nlive: {row[0]} {row[1]}, {row[2]:,} events published to Kafka")
+            return
+        time.sleep(3)
+    sys.exit(f"no live event arrived within {timeout_s} s: {(row and row[3]) or 'the source did not connect'}\n"
+             "Check the internet connection and `python -m nexusflow.stack logs ingest`. "
+             "Nothing was generated in its place.")  # fmt: skip
+
+
+def edit_history_in_background() -> None:
+    from nexusflow.stack import DETACHED, PYTHON
+
+    log = (ROOT / "data" / "run" / "history.log").open("ab")
+    env = {**os.environ, "PYTHONUTF8": "1", **LOCAL_STATE}
+    subprocess.Popen(
+        [str(PYTHON), "-m", "nexusflow.connectors.run", "history", "--days", "4"], cwd=ROOT, env=env, stdout=log,
+        stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, creationflags=DETACHED, start_new_session=os.name != "nt",
+    )  # fmt: skip
+
+
 def wait_for_streaming(timeout_s: int = 1800) -> None:
     """Until Bronze, Silver and Quarantine have processed everything currently in the ingest topics."""
     import psycopg
@@ -101,7 +141,7 @@ def wait_for_streaming(timeout_s: int = 1800) -> None:
 
     s = get_settings()
     c = Consumer({"bootstrap.servers": s.kafka_bootstrap, "group.id": "quickstart-probe"})
-    topics = ("ecommerce.activity", "ecommerce.transactions")
+    topics = ("ecommerce.activity", "ecommerce.transactions", "wiki.edits")
     ends = {
         (t, p): c.get_watermark_offsets(TopicPartition(t, p), timeout=10)[1]
         for t in topics
@@ -157,7 +197,10 @@ def admin_user() -> None:
 
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--days", type=int, default=14, help=f"days of simulated history (default 14, minimum {MIN_DAYS})")
+    ap.add_argument("--synthetic", action="store_true", help="generated data, shown as SYNTHETIC")
+    ap.add_argument("--no-replay", action="store_true", help="skip the public transaction datasets (about 90 MB)")
+    ap.add_argument("--no-history", action="store_true", help="do not download edit history in the background")
+    ap.add_argument("--days", type=int, default=14, help=f"with --synthetic: days of history (minimum {MIN_DAYS})")
     ap.add_argument("--seed", type=int, default=7)
     ap.add_argument("--skip-dashboard-build", action="store_true")
     ap.add_argument("--verify", action="store_true", help="run scripts/e2e.py afterwards")
@@ -166,6 +209,9 @@ def main() -> int:
         ap.error(f"--days must be at least {MIN_DAYS}: a snapshot is labelled once 7 later days exist, "
                  "and the purchase model needs 5 labelled snapshot days")  # fmt: skip
 
+    if args.verify and not args.synthetic:
+        ap.error("--verify publishes generated events; use it with --synthetic")
+    os.environ["DATA_MODE"] = "synthetic" if args.synthetic else "live"
     prerequisites()
     if not (ROOT / ".env").exists():
         py("scripts/init_env.py")
@@ -173,20 +219,41 @@ def main() -> int:
     py("-m", "nexusflow.stack", "init")
     py("-m", "nexusflow.stack", "up", "core", "streaming")
     py("-m", "nexusflow.bootstrap")
+    if args.synthetic:
+        synthetic_history(args.days, args.seed)
+    else:
+        py("-m", "nexusflow.connectors.run", "check")
+        py("-m", "nexusflow.stack", "up", "sources")
+        wait_for_live_events()
+        if not args.no_replay and not kafka_records():  # a rerun must not publish it again
+            py("-m", "nexusflow.events.publish", "--source", "replay", "--mode", "backfill")
+    wait_for_streaming()
+    py("-m", "orchestration.flows", "warehouse_pipeline")
+    py("-m", "nexusflow.features.store", "apply")
+    py("-m", "nexusflow.features.store", "materialize")
+    if args.synthetic:
+        py("-m", "nexusflow.ml.train_purchase")
+        py("-m", "nexusflow.ml.train_fraud")
+    elif not args.no_replay:
+        py("-m", "nexusflow.ml.train_cards")
+        py("-m", "nexusflow.ml.train_purchase")
+    if not args.synthetic and not args.no_history:
+        edit_history_in_background()
+    start_app(args)
+    return 0
+
+
+def synthetic_history(days: int, seed: int) -> None:
     published = kafka_records()
     if published:  # a rerun: publishing again would add a second copy of the history
         print(f"\nhistory already in Kafka ({published:,} records): not publishing again "
               "(to start over: stack down, delete data/, rerun)")  # fmt: skip
     else:
-        py("-m", "nexusflow.events.publish", "--mode", "backfill", "--days", str(args.days), "--rate", "0.3",
-           "--seed", str(args.seed))  # fmt: skip
-    wait_for_streaming()
-    py("-m", "orchestration.flows", "warehouse_pipeline")
-    py("-m", "nexusflow.features.store", "apply")
-    py("-m", "nexusflow.features.store", "materialize")
-    py("-m", "nexusflow.ml.train_purchase")
-    py("-m", "nexusflow.ml.train_fraud")
+        py("-m", "nexusflow.events.publish", "--source", "generator", "--mode", "backfill", "--days", str(days),
+           "--rate", "0.3", "--seed", str(seed))  # fmt: skip
 
+
+def start_app(args: argparse.Namespace) -> None:
     npm = shutil.which("npm")
     if args.skip_dashboard_build or (ROOT / "frontend" / "dist" / "index.html").exists():
         print("\ndashboard: using the existing build" if not args.skip_dashboard_build else "\ndashboard: skipped")
@@ -201,17 +268,23 @@ def main() -> int:
     from nexusflow.config import get_settings
 
     port = get_settings().api_port
+    if args.synthetic:
+        note = "Generated data, shown as SYNTHETIC. Add DATA_MODE=synthetic to .env before restarting services."
+    elif args.no_history:
+        note = "Live. For the edit model: python -m nexusflow.connectors.run history --days 4"
+    else:
+        note = ("Live. The edit history downloads in the background for some hours (data/run/history.log). When it is\n"
+                "  done: python -m orchestration.flows warehouse_pipeline, then python -m nexusflow.ml.train_edits;\n"
+                "  from then on every live edit is scored.")  # fmt: skip
     print(f"""
-NexusFlow is running locally.
+NexusFlow is running locally. {note}
   dashboard   http://127.0.0.1:{port}   (user admin; password in data/quickstart-admin.txt)
   API docs    http://127.0.0.1:{port}/docs
   status      python -m nexusflow.stack status
-  live events python -m nexusflow.events.publish --mode realtime --rate 2
   stop        python -m nexusflow.stack down
 """)
     if args.verify:
         py("scripts/e2e.py", "--events", "3000", "--skip-training")
-    return 0
 
 
 if __name__ == "__main__":

@@ -14,10 +14,12 @@ Delivery semantics (verified by tests/integration/test_streaming_recovery.py):
     committed batch. Files from a failed attempt are never listed in the log, so readers that honour
     the log (Spark, nexusflow.lake) see each batch exactly once.
   * Quarantine rewrites its per-batch directory on retry (idempotent); its DLQ copy is at-least-once.
-  * Silver de-duplicates on event_id within a 15-minute window of Kafka arrival time; older replays are
-    left to the warehouse upsert on event_id.
+  * Silver de-duplicates on event_id within 15 minutes of processing time, so no record is ever too late for
+    it; later replays are left to the warehouse upsert on event_id. `python -m nexusflow.kafka.reconcile`
+    proves that every Bronze record reached Silver or quarantine, and republishes any that did not.
 
-Event time vs processing time: Gold windows use event_timestamp with a 10-minute watermark, so a
+Event time vs processing time: the Gold windows describe streams, so replayed history (data_mode = batch) is
+left to the daily batch Gold job. They use event_timestamp with a 10-minute watermark, so a
 window is written once, after it can no longer change; events arriving later than that are counted in
 Silver (is_late) and reported as dropped by the progress listener. Throughput and batch timing come
 from processing time and are written to PostgreSQL (monitoring.stream_progress).
@@ -38,6 +40,7 @@ from pyspark.sql.streaming import StreamingQueryListener
 from nexusflow.aws import msk
 from nexusflow.config import get_settings
 from nexusflow.events.schema import Topics
+from nexusflow.kafka.topics import ensure_topics
 from streaming.session import build_spark, checkpoint_path, lake_path
 from streaming.transforms import PARSED_DDL, parse_and_validate
 
@@ -47,7 +50,7 @@ INGEST_TOPICS = ",".join(Topics.INGEST)
 LABEL_TOPIC = "ecommerce.labels"
 DLQ_TOPIC = "ecommerce.dlq"
 TRIGGER = get_settings().stream_trigger
-ARRIVAL_DEDUP_WINDOW = "15 minutes"
+DEDUP_WINDOW = "15 minutes"
 EVENT_WATERMARK = "10 minutes"
 LATE_THRESHOLD_SECONDS = 600  # matches EVENT_WATERMARK: later arrivals miss their Gold window
 
@@ -113,8 +116,13 @@ def silver_query(spark: SparkSession):
         .filter("is_valid")
         .withColumn("event_ts", F.to_timestamp("event_timestamp"))
         .withColumn("ingestion_ts", F.to_timestamp("ingestion_timestamp"))
-        .withWatermark("kafka_ts", ARRIVAL_DEDUP_WINDOW)
+        # The window is measured in processing time (the batch's timestamp, which Spark stores and reuses on a
+        # retry). With Kafka's arrival time, a backlog read next to newer records would fall behind the
+        # watermark and be dropped as late although it was never seen.
+        .withColumn("read_at", F.current_timestamp())
+        .withWatermark("read_at", DEDUP_WINDOW)
         .dropDuplicatesWithinWatermark(["event_id"])
+        .drop("read_at")
         .withColumn("lateness_seconds", F.col("kafka_ts").cast("double") - F.col("event_ts").cast("double"))
         .withColumn("is_late", F.col("lateness_seconds") > LATE_THRESHOLD_SECONDS)
         .withColumn("processed_at", F.current_timestamp())
@@ -210,6 +218,7 @@ def silver_stream(spark: SparkSession) -> DataFrame:
         spark.readStream.schema(schema)
         .option("maxFilesPerTrigger", 50)
         .parquet(lake_path("silver", "events"))
+        .filter("coalesce(data_mode, '') <> 'batch'")  # history is years behind any watermark: gold_batch covers it
         .withWatermark("event_ts", EVENT_WATERMARK)
     )
 
@@ -455,6 +464,8 @@ def wait_for_silver(spark: SparkSession, started: list) -> None:
 def main() -> None:
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     logging.getLogger("py4j").setLevel(logging.WARNING)  # one INFO line per listener callback otherwise
+    # A topic added by an upgrade does not exist yet on a running installation, and a subscription needs it.
+    ensure_topics(get_settings().kafka_bootstrap, get_settings().kafka_topic_partitions)
     spark = build_spark("nexusflow-streaming")
     spark.sparkContext.setLogLevel("WARN")
     spark.streams.addListener(ProgressRecorder())

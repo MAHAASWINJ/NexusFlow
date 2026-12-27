@@ -91,6 +91,10 @@ class LiveFeed:
             self._thread = threading.Thread(target=self._run, name="live-feed", daemon=True)
             self._thread.start()
 
+    @property
+    def healthy(self) -> bool:
+        return self.connected and self._thread is not None and self._thread.is_alive()
+
     def stop(self) -> None:
         self._stop.set()
         if self._thread:
@@ -124,7 +128,11 @@ class LiveFeed:
                     for m in msgs:
                         if m.error():
                             continue
-                        self._handle(m.topic(), m.value())
+                        try:
+                            self._handle(m.topic(), m.value())
+                        except Exception:  # one record must never end the feed; Spark judges it independently
+                            self.totals["feed_errors"] += 1
+                            log.exception("live feed could not handle a record of %s", m.topic())
                     self._score_edits()
             except (KafkaException, OSError) as exc:
                 self.connected, self.last_error = False, str(exc)
@@ -168,7 +176,7 @@ class LiveFeed:
             self.totals[ev["event_type"]] += 1
             self.totals["events"] += 1
             self.totals[f"mode_{ev.get('data_mode') or 'unknown'}"] += 1
-            attrs = ev.get("attributes") or {}
+            attrs = ev["attributes"] = json.loads(ev.get("attributes") or "{}")  # JSON text in the canonical form
             if live and (at := parse_timestamp(ev["event_timestamp"])):
                 self.delays.append(max((datetime.now(UTC) - at).total_seconds(), 0.0))
             if live and ev["event_type"] == "page_edit" and is_scored(attrs):

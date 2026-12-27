@@ -7,10 +7,11 @@ join (``edit_model_v1``). ``edit_frame`` builds the inputs here and in the API.
 The label says an edit was undone, not that it was vandalism: good-faith edits are reverted too.
 
 Time split: the first day is dropped (its trailing 24-hour features are incomplete), then train, validation,
-a gap in which no row is used (when the test period began, the outcomes of the last two days were not yet
-known), and the test period.
+a gap in which no row is used (most outcomes of its edits were not yet known when the test period began),
+and the test period. Reverts have a long tail, about half come later than two days, so labels mean "reverted by
+the time the history was read" and the share of edits reverted eventually is higher.
 
-    python -m nexusflow.connectors.run history --days 7
+    python -m nexusflow.connectors.run history --days 4
     python -m nexusflow.ml.train_edits
 """
 

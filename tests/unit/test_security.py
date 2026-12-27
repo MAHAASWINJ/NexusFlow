@@ -53,7 +53,14 @@ def test_tampered_token_is_rejected():
 
 def test_wrong_secret_expired_and_none_algorithm_are_rejected():
     now = datetime.now(UTC)
-    base = {"sub": "eve", "role": "admin", "iss": "nexusflow", "iat": now, "exp": now + timedelta(minutes=5)}
+    base = {
+        "sub": "eve",
+        "role": "admin",
+        "iss": "nexusflow",
+        "sid": "s",
+        "iat": now,
+        "exp": now + timedelta(minutes=5),
+    }
     _expect_401(jwt.encode(base, "not-the-secret", algorithm="HS256"))
     _expect_401(
         jwt.encode(

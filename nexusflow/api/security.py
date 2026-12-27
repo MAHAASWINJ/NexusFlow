@@ -1,11 +1,13 @@
 """Authentication, authorization, rate limiting and audit logging for the API.
 
 * Passwords: scrypt (standard library) with a per-user random salt; constant-time comparison.
-* Tokens: JWT (HS256) signed with ``JWT_SECRET`` from the environment; short-lived access tokens.
+* Tokens: JWT (HS256) signed with ``JWT_SECRET`` from the environment; short-lived, renewed while in use for up to
+  12 hours, and revocable (``nexusflow.api.sessions``): signing out, disabling or changing an account ends them.
 * Roles map to permissions; endpoints declare the permission they need (``Depends(require("predict"))``).
 * Internal callers (end-to-end and reliability scripts, benchmarks, tests) use a ``service`` token minted
   from the same secret, so internal communication keeps working without a user account.
-* Rate limits: sliding window per authenticated subject, or per client address when anonymous.
+* Rate limits: sliding window per authenticated subject, or per client address when anonymous; in memory, or in
+  PostgreSQL (``RATE_LIMIT_STORE=postgres``) when several API processes must share them.
 * Audit log: logins, authentication failures, authorization denials and every state-changing request
   are written to ``monitoring.audit_log``.
 
@@ -99,6 +101,11 @@ _DUMMY_HASH = hash_password(secrets.token_urlsafe(16))
 class Principal:
     subject: str
     role: str
+    sid: str = ""  # one per sign-in; kept when the token is renewed
+    issued_at: float = 0.0
+    started_at: float = 0.0  # of the session
+    expires_at: float = 0.0
+    account: bool = False  # signed in as a user of auth.users, as opposed to a token minted with the secret
 
     def can(self, permission: str) -> bool:
         return permission in PERMISSIONS.get(self.role, frozenset())
@@ -108,7 +115,8 @@ def _secret() -> str:
     return get_settings().jwt_secret.get_secret_value()
 
 
-def issue_token(subject: str, role: str, minutes: int | None = None) -> str:
+def issue_token(subject: str, role: str, minutes: int | None = None, *, account: bool = False,
+                sid: str | None = None, started_at: float | None = None) -> str:  # fmt: skip
     if role not in PERMISSIONS:
         raise ValueError(f"unknown role {role}")
     now = datetime.now(UTC)
@@ -117,10 +125,13 @@ def issue_token(subject: str, role: str, minutes: int | None = None) -> str:
         "sub": subject,
         "role": role,
         "iss": ISSUER,
-        "iat": now,
+        "iat": now.timestamp(),  # with fractions: a password change must not end a sign-in of the same second
         "nbf": now,
         "exp": now + timedelta(minutes=ttl),
         "jti": uuid.uuid4().hex,
+        "sid": sid or uuid.uuid4().hex,
+        "auth_time": started_at or now.timestamp(),
+        "account": account,
     }
     return jwt.encode(claims, _secret(), algorithm=ALGORITHM)
 
@@ -132,7 +143,7 @@ def decode_token(token: str) -> Principal:
             _secret(),
             algorithms=[ALGORITHM],
             issuer=ISSUER,
-            options={"require": ["exp", "iat", "sub", "role", "iss"]},
+            options={"require": ["exp", "iat", "sub", "role", "iss", "sid"]},
         )
     except jwt.ExpiredSignatureError as exc:
         raise HTTPException(401, "token expired", headers={"WWW-Authenticate": "Bearer"}) from exc
@@ -140,7 +151,28 @@ def decode_token(token: str) -> Principal:
         raise HTTPException(401, "invalid token", headers={"WWW-Authenticate": "Bearer"}) from exc
     if claims["role"] not in PERMISSIONS:
         raise HTTPException(401, "invalid token", headers={"WWW-Authenticate": "Bearer"})
-    return Principal(claims["sub"], claims["role"])
+    return Principal(claims["sub"], claims["role"], str(claims["sid"]), float(claims["iat"]),
+                     float(claims.get("auth_time", claims["iat"])), float(claims["exp"]),
+                     bool(claims.get("account")))  # fmt: skip
+
+
+def ensure_active(p: Principal) -> Principal:
+    from nexusflow.api import sessions
+
+    if time.time() >= p.expires_at or not sessions.is_active(p.sid, p.subject, p.issued_at, p.account):
+        raise HTTPException(401, "session ended", headers={"WWW-Authenticate": "Bearer"})
+    return p
+
+
+def renew_token(p: Principal) -> str:
+    """A new token for the same session, until the session is SESSION_MAX_HOURS old."""
+    if not p.account:
+        raise HTTPException(403, "only a signed-in user's session can be renewed")
+    left = p.started_at + get_settings().session_max_hours * 3600 - time.time()
+    if left <= 60:
+        raise HTTPException(401, "session too old; sign in again", headers={"WWW-Authenticate": "Bearer"})
+    minutes = min(get_settings().jwt_ttl_minutes, int(left // 60))
+    return issue_token(p.subject, p.role, minutes, account=True, sid=p.sid, started_at=p.started_at)
 
 
 def service_token(minutes: int = 60) -> str:
@@ -156,7 +188,7 @@ def current_principal(request: Request, creds: HTTPAuthorizationCredentials | No
         audit(None, "auth_missing", request, 401)
         raise HTTPException(401, "authentication required", headers={"WWW-Authenticate": "Bearer"})
     try:
-        principal = decode_token(creds.credentials)
+        principal = ensure_active(decode_token(creds.credentials))
     except HTTPException as exc:
         audit(None, "auth_invalid", request, 401, {"reason": exc.detail})
         raise
@@ -180,7 +212,10 @@ def require(permission: str):
 
 
 def ensure_schema(conn) -> None:
-    conn.execute(DDL)
+    from nexusflow.api import sessions
+    from nexusflow.warehouse.roles import run_ddl
+
+    run_ddl(conn, DDL + sessions.DDL)
 
 
 def authenticate(username: str, password: str) -> Principal | None:
@@ -204,16 +239,26 @@ def create_user(conn, username: str, password: str, role: str) -> None:
     conn.execute(
         "INSERT INTO auth.users (username, password_hash, role) VALUES (%s, %s, %s) "
         "ON CONFLICT (username) DO UPDATE SET password_hash = EXCLUDED.password_hash, role = EXCLUDED.role, "
-        "disabled = false",
+        "disabled = false, tokens_valid_after = now()",  # sessions with the old password or role end
         (username.lower(), hash_password(password), role),
     )
+
+
+def set_disabled(username: str, disabled: bool) -> bool:
+    from nexusflow.api import db, sessions
+
+    changed = db.execute(
+        "UPDATE auth.users SET disabled = %s, tokens_valid_after = now() WHERE username = %s", (disabled, username)
+    )
+    sessions.forget()
+    return bool(changed)
 
 
 # --------------------------------------------------------------------------- rate limiting
 
 
 class RateLimiter:
-    """Sliding-window limiter, in process memory (one API process; use Redis for several replicas)."""
+    """Sliding-window limiter in process memory, for a single API process."""
 
     def __init__(self) -> None:
         self._hits: dict[str, deque[float]] = defaultdict(deque)
@@ -236,7 +281,32 @@ class RateLimiter:
             self._hits.clear()
 
 
-limiter = RateLimiter()
+class ConfiguredLimiter:
+    """The store named by RATE_LIMIT_STORE. If PostgreSQL is down, each process limits on its own meanwhile."""
+
+    def __init__(self) -> None:
+        self.memory = RateLimiter()
+
+    def _shared(self):
+        from nexusflow.api.sessions import SharedRateLimiter
+
+        return SharedRateLimiter() if get_settings().rate_limit_store == "postgres" else None
+
+    def check(self, key: str, limit: int, window_s: float = 60.0) -> float | None:
+        if shared := self._shared():
+            try:
+                return shared.check(key, limit, window_s)
+            except Exception as exc:
+                log.warning("shared rate limit unavailable, limiting in this process: %s", type(exc).__name__)
+        return self.memory.check(key, limit, window_s)
+
+    def reset(self) -> None:
+        self.memory.reset()
+        if shared := self._shared():
+            shared.reset()
+
+
+limiter = ConfiguredLimiter()
 
 
 def rate_limit_key(request: Request) -> tuple[str, int]:

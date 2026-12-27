@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { token } from "./auth";
+import { api } from "./api";
 
 export interface LiveEvent {
   event_id: string;
@@ -55,11 +55,25 @@ export function useLive() {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let stopped = false;
 
-    const connect = () => {
+    const again = () => {
+      setStatus("closed");
+      if (!stopped) {
+        timer = setTimeout(connect, retry.current);
+        retry.current = Math.min(retry.current * 2, 15000);
+      }
+    };
+    const connect = async () => {
       setStatus("connecting");
       const proto = location.protocol === "https:" ? "wss" : "ws";
-      // Browsers cannot send headers on WebSockets, so the token travels as a query parameter.
-      ws = new WebSocket(`${proto}://${location.host}/ws/live?token=${encodeURIComponent(token() ?? "")}`);
+      let ticket: string;
+      try {
+        // Browsers cannot send headers on WebSockets; a ticket that works once keeps the token out of the address.
+        ticket = (await api.post<{ ticket: string }>("/api/v1/auth/ws-ticket")).ticket;
+      } catch {
+        return again();
+      }
+      if (stopped) return;
+      ws = new WebSocket(`${proto}://${location.host}/ws/live?ticket=${encodeURIComponent(ticket)}`);
       ws.onopen = () => {
         setStatus("open");
         retry.current = 1000;
@@ -71,13 +85,7 @@ export function useLive() {
           setLastMessage(Date.now());
         }
       };
-      ws.onclose = () => {
-        setStatus("closed");
-        if (!stopped) {
-          timer = setTimeout(connect, retry.current);
-          retry.current = Math.min(retry.current * 2, 15000);
-        }
-      };
+      ws.onclose = again;
       ws.onerror = () => ws?.close();
     };
     connect();

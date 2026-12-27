@@ -3,7 +3,7 @@
 Examples:
   python -m nexusflow.events.publish --mode backfill                 # all real history up to now
   python -m nexusflow.events.publish --mode backfill --months 6      # the most recent six months of it
-  python -m nexusflow.events.publish --mode realtime                 # continue live from now
+  python -m nexusflow.events.publish --mode realtime                 # go on in step with the clock
   python -m nexusflow.events.publish --mode tail --events 2000       # the newest records again (idempotency)
   python -m nexusflow.events.publish --source generator --mode burst --events 100000 --no-faults
 

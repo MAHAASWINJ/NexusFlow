@@ -14,6 +14,12 @@ interface ModelVersion {
 }
 interface RegisteredModel { name: string; aliases: Record<string, string>; versions: ModelVersion[] }
 
+/** What each model learned from; "fraud-detector" exists only with the test generator. */
+const MODEL_DATA: Record<string, string> = {
+  "edit-revert-risk": "Wikipedia edits, scored live", "card-fraud-detector": "European card payments, 2013 (ULB)",
+  "purchase-propensity": "UK online retailer, 2009–2011 (UCI)", "fraud-detector": "generated test data",
+};
+
 interface VersionDetails {
   version: string; model_type: string | null; threshold: number; metrics: Record<string, number>;
   training: Record<string, string>; promotion: { promoted?: boolean; reason?: string };
@@ -21,8 +27,8 @@ interface VersionDetails {
 }
 
 // Lower is better for these; everything else compared here is higher-is-better.
-const LOWER_BETTER = new Set(["test_brier", "test_ece", "val_brier", "val_ece"]);
-const COMPARED = ["test_pr_auc", "test_roc_auc", "test_precision", "test_recall", "test_f1", "test_brier", "test_ece",
+const LOWER_BETTER = new Set(["test_false_positive_rate", "test_brier", "test_ece", "val_brier", "val_ece"]);
+const COMPARED = ["test_pr_auc", "test_roc_auc", "test_precision", "test_recall", "test_f1", "test_false_positive_rate", "test_brier", "test_ece",
   "val_pr_auc", "test_precision_at_top10pct"];
 
 /** Two versions of one registered model side by side, with their reliability curves. */
@@ -168,7 +174,7 @@ export function ModelPerformance() {
   const performance = perf.data?.latest.filter((r) => r.kind === "performance") ?? [];
   return (
     <>
-      <PageHeader title="Model performance" subtitle="Offline holdout metrics from training, serving statistics from logged predictions, and live precision/recall once delayed fraud labels arrive." />
+      <PageHeader title="Model performance" subtitle="Offline holdout metrics from training, serving statistics from logged predictions, and live precision and recall once real outcomes arrive. Every model here is judged on real records; the source is named with it." />
       <div className="grid gap-4 lg:grid-cols-2">
         <Card title="Holdout metrics by version" subtitle="Time-based holdout: the latest days, never seen in training">
           <Async state={m} isEmpty={(d) => !d.length}>
@@ -177,6 +183,24 @@ export function ModelPerformance() {
               return <BarSeriesChart data={rows} x="label" label="Holdout PR-AUC and recall"
                 series={[{ key: "pr_auc", label: "PR-AUC", format: (v) => fmt.num(v, 3) }, { key: "recall", label: "Recall", format: (v) => fmt.num(v, 3) }]} />;
             }}
+          </Async>
+        </Card>
+        <Card title="Test results in detail" subtitle="Latest version of each model, on the period after its training data. A model must beat every baseline to be put in service." className="lg:col-span-2">
+          <Async state={m} isEmpty={(d) => !d.length} emptyHint="Train one: python -m nexusflow.ml.train_edits, train_cards or train_purchase">
+            {(d) => <DataTable rows={d.filter((rm) => rm.versions.length).map((rm) => ({ name: rm.name, champion: rm.aliases.champion, ...rm.versions[0], ...rm.versions[0].metrics })) as Row[]} columns={[
+              { key: "name", label: "Model", render: (r) => <span>{String(r.name)} v{String(r.version)}<br /><span className="text-xs text-text-faint">{MODEL_DATA[String(r.name)] ?? ""}</span></span> },
+              { key: "champion", label: "In service", render: (r) => String(r.champion) === String(r.version) ? <StatusBadge status="ok" label="yes" /> : <StatusBadge status="info" label={r.champion ? `v${r.champion}` : "no"} /> },
+              { key: "pr_auc", label: "PR-AUC", align: "right", render: (r) => <span>{fmt.num(r.pr_auc, 3)}<br /><span className="text-xs text-text-faint">{fmt.num(r.pr_auc_ci_low, 3)}–{fmt.num(r.pr_auc_ci_high, 3)}</span></span> },
+              { key: "best_baseline_pr_auc", label: "Best baseline", align: "right", render: (r) => fmt.num(r.best_baseline_pr_auc, 3) },
+              { key: "roc_auc", label: "ROC-AUC", align: "right", render: (r) => fmt.num(r.roc_auc, 3) },
+              { key: "precision", label: "Precision", align: "right", render: (r) => fmt.pct(r.precision, 1) },
+              { key: "recall", label: "Recall", align: "right", render: (r) => fmt.pct(r.recall, 1) },
+              { key: "f1", label: "F1", align: "right", render: (r) => fmt.num(r.f1, 3) },
+              { key: "false_positive_rate", label: "False pos. rate", align: "right", render: (r) => fmt.pct(r.false_positive_rate, 2) },
+              { key: "confusion", label: "TP / FP / FN / TN", align: "right", render: (r) => ["true_positives", "false_positives", "false_negatives", "true_negatives"].map((k) => fmt.int(r[k])).join(" / ") },
+              { key: "brier", label: "Brier", align: "right", render: (r) => fmt.num(r.brier, 4) },
+              { key: "ece", label: "Calib. error", align: "right", render: (r) => fmt.num(r.ece, 4) },
+            ]} />}
           </Async>
         </Card>
         <Card title="Serving, last 24 h">
@@ -191,16 +215,16 @@ export function ModelPerformance() {
             ]} />}
           </Async>
         </Card>
-        <Card title="Live fraud performance" subtitle="Logged decisions joined with labels that have since arrived (last 7 days)" className="lg:col-span-2">
+        <Card title="Live performance" subtitle="Logged live predictions joined with the outcomes that have since become final" className="lg:col-span-2">
           {performance.length ? <DataTable rows={performance} columns={[
-            { key: "model_version", label: "Version", render: (r) => `v${r.model_version}` },
+            { key: "model_name", label: "Model" }, { key: "model_version", label: "Version", render: (r) => `v${r.model_version}` },
             { key: "status", label: "Status", render: (r) => <StatusBadge status={String(r.status)} /> },
             { key: "precision", label: "Precision", align: "right", render: (r) => fmt.num((r.summary as Row).precision, 3) },
             { key: "recall", label: "Recall", align: "right", render: (r) => fmt.num((r.summary as Row).recall, 3) },
             { key: "pr_auc", label: "PR-AUC", align: "right", render: (r) => fmt.num((r.summary as Row).pr_auc, 3) },
             { key: "labelled", label: "Labelled", align: "right", render: (r) => fmt.int((r.summary as Row).labelled) },
             { key: "created_at", label: "Computed", render: (r) => fmt.datetime(r.created_at) },
-          ]} /> : <div className="py-4 text-sm text-text-muted">Not enough labelled predictions yet (needs 30+). Labels arrive 30 min – 6 h after a payment.</div>}
+          ]} /> : <div className="py-4 text-sm text-text-muted">Not measured yet: it needs 500 live predictions whose outcome is final, and an edit's outcome is final after 48 hours.</div>}
         </Card>
       </div>
     </>

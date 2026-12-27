@@ -5,7 +5,7 @@ primary_metric = "pr_auc"   # few edits are reverted: PR-AUC, not accuracy
 [split]
 maturity_hours = 72         # an edit's outcome is only trusted once it is this old
 warmup_hours = 24           # trailing 24-hour features are incomplete before this
-purge_hours = 48            # outcomes not yet known when the test period began
+purge_hours = 12            # half of all reverts come within 12 h, hardly more within 48 h (measured on the stream)
 test_hours = 24
 val_fraction = 0.25
 

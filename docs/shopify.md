@@ -1,0 +1,119 @@
+# Connect a Shopify store
+
+NexusFlow reads your own store through Shopify's GraphQL Admin API and webhooks. A free development store
+is enough. It is optional: without credentials the dashboard's *Shopify store* page says NOT CONFIGURED and
+shows nothing in its place.
+
+**Verification status:** the connector has been tested against a local stand-in for the Admin API and against
+Shopify's published 2026-10 schema. It has **not yet been run against a real store**; see
+[What is verified](#what-is-verified).
+
+## 1. Create the app
+
+1. In the [Shopify Dev Dashboard](https://dev.shopify.com/dashboard), create an app in the **same
+   organization** as your development store. The client credentials grant used here works only within one
+   organization.
+2. Give the app version these Admin API scopes: `read_orders`, `read_products`, `read_inventory`,
+   `read_locations`. Orders older than 60 days also need `read_all_orders`, which Shopify grants on request.
+3. Request access to **protected customer data** for the app (needed for order data, also on a development
+   store). NexusFlow needs no names, addresses, e-mails or phone numbers, so leave those fields out.
+4. Release the version and install the app on the store.
+5. Copy the client id and client secret into `.env`:
+
+```ini
+SHOPIFY_STORE_DOMAIN=your-store.myshopify.com
+SHOPIFY_CLIENT_ID=...
+SHOPIFY_CLIENT_SECRET=...
+```
+
+`.env` is git-ignored. The secret is exchanged for a 24-hour token, which stays in memory and is renewed
+automatically. Neither is written to a log.
+
+```bash
+python -m nexusflow.connectors.shopify check      # connection, scopes, webhook subscriptions
+```
+
+## 2. Load the history
+
+```bash
+python -m nexusflow.connectors.shopify backfill --days 60
+python -m nexusflow.connectors.shopify backfill --resume      # after an interruption
+```
+
+Products, stock and orders are read page by page. The page cursor is saved only after Kafka has acknowledged
+the page, so an interruption repeats at most one page, and repeated events have the same ids and count once.
+These records are labelled BATCH.
+
+## 3. Receive webhooks
+
+Shopify delivers only to a public HTTPS address. Start the receiver and point a tunnel at **port 18010**:
+
+```bash
+python -m nexusflow.stack up webhook-receiver
+cloudflared tunnel --url http://127.0.0.1:18010       # free, no account; prints an https address
+```
+
+The receiver is a separate process that offers only the signed webhook endpoint and a health check. Never
+expose port 18000, the dashboard and API. Then set the address and subscribe:
+
+```bash
+# .env: SHOPIFY_WEBHOOK_URL=https://<printed address>
+python -m nexusflow.connectors.shopify subscribe
+```
+
+A quick tunnel gets a new address each time it starts: run `subscribe --url <new address>` again, which moves
+the existing subscriptions. `check` lists any topic Shopify refused, for example for a missing scope.
+
+| Webhook topic | Becomes |
+|---|---|
+| `orders/create` | `order_created` and one `order_item` per line |
+| `orders/updated`, `orders/paid`, `orders/cancelled` | `order_updated` / `order_cancelled` |
+| `order_transactions/create` | `payment_completed` or `payment_failed`, for a sale or capture only |
+| `refunds/create` | `refund_issued`, only if money was returned |
+| `products/create`, `products/update`, `products/delete` | `product_updated` |
+| `inventory_levels/update` | `inventory_updated` |
+| `app/uninstalled` | the source is shown as DISCONNECTED |
+
+## What happens to a delivery
+
+1. The HMAC-SHA256 signature is checked over the raw body, and the shop's domain against yours. A failure is
+   answered with 401 or 403, audited, and stored nowhere.
+2. The delivery is recorded in `monitoring.webhook_deliveries` by its `X-Shopify-Webhook-Id`. A repeat is
+   counted and not published again.
+3. Personal data is removed (names, e-mail, phone, addresses, IP, notes). The customer becomes a keyed hash.
+   **The payload stored in Bronze is therefore the original without personal data, not a byte-for-byte copy.**
+4. The payload goes to `shopify.raw` (Bronze) and its events to the existing topics, which the existing Spark
+   job validates into Silver and Gold.
+5. Shopify gets its 200 only after Kafka acknowledged everything. Otherwise it gets a 503 and repeats the
+   delivery: 8 times over 4 hours, after which it deletes the subscription.
+
+## Recover from an outage
+
+| Situation | Command |
+|---|---|
+| Deliveries were recorded but not published | `replay` (add `--since <time>`, `--id <webhook id>` or `--all`) |
+| The receiver or tunnel was down and Shopify gave up | `reconcile --hours 48`: compares the store with the warehouse and publishes what is missing |
+| Subscriptions were deleted | `check`, then `subscribe` |
+
+The hourly warehouse pipeline runs a reconciliation when a store is configured. Its result is on the dashboard.
+
+## Reading the numbers
+
+- **Test orders are never revenue.** Orders in a development store go through a test gateway. They are marked
+  `is_test` and shown apart from revenue.
+- Revenue is money that moved: sales and captures minus refunds, in the shop's currency. No exchange rate is
+  invented, so `amount_usd` is empty for other currencies.
+- Shopify records are kept out of the historical retail pages and models.
+
+## What is verified
+
+| Operation | Local stand-in, automated | Shopify's published schema | Real store |
+|---|---|---|---|
+| Client credentials token, renewal, wrong credentials | yes | n/a | **untested** |
+| Orders, products and inventory queries, pagination, resume | yes | queries are valid | **untested** |
+| Creating, moving and removing webhook subscriptions | yes | mutations and topics are valid | **untested** |
+| HMAC, duplicates, retry after a Kafka outage, forged requests | yes, signed locally | n/a | **untested** with a request signed by Shopify |
+| Replay and reconciliation | yes, with a real PostgreSQL | n/a | **untested** |
+| Rate limits (`THROTTLED`, 429, query cost) | yes | n/a | **untested** |
+| Protected customer data approval, `read_all_orders` | no | no | **untested** |
+<!-- E2E -->

@@ -10,7 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 
 from nexusflow.api import db
 from nexusflow.api.security import require
-from nexusflow.config import get_settings
+from nexusflow.config import ROOT, get_settings
 
 router = APIRouter(prefix="/api/v1/monitoring", tags=["monitoring"], dependencies=[Depends(require("read"))])
 
@@ -78,10 +78,14 @@ def ingestion(hours: int = Query(24, ge=1, le=720)) -> dict[str, Any]:
         "FROM raw.events WHERE kafka_ts > now() - make_interval(hours => %s) GROUP BY 1 ORDER BY 1", (hours,)
     )  # fmt: skip
     other = db.one(
-        "SELECT (SELECT count(*) FROM raw.quarantine WHERE kafka_ts > now() - make_interval(hours => %s)) AS rejected, "
-        "(SELECT coalesce(sum(rows_read - rows_inserted), 0) FROM raw.load_manifest WHERE source = 'silver' "
-        "AND loaded_at > now() - make_interval(hours => %s)) AS duplicates", (hours, hours),
+        "SELECT count(*) AS rejected FROM raw.quarantine WHERE kafka_ts > now() - make_interval(hours => %s)", (hours,)
     ) or {}  # fmt: skip
+    if db.table_exists("monitoring.stream_progress"):  # Silver drops repeats, so only Spark can count them
+        other |= db.one(
+            "SELECT coalesce(sum((raw->'stateOperators'->0->'customMetrics'->>'numDroppedDuplicateRows')::bigint), 0) "
+            "AS duplicates, coalesce(sum(num_input_rows), 0) AS received FROM monitoring.stream_progress "
+            "WHERE query_name = 'silver' AND recorded_at > now() - make_interval(hours => %s)", (hours,),
+        ) or {}  # fmt: skip
     live = next((r["late"] for r in by_mode if r["data_mode"] == "live"), 0)
     return {"hours": hours, "by_mode": by_mode, "totals": {"stored": sum(r["stored"] for r in by_mode), "late": live,
                                                          **other}}  # fmt: skip
@@ -153,6 +157,127 @@ def streaming(minutes: int = Query(60, ge=1, le=1440)) -> dict[str, Any]:
         (minutes,),
     )
     return {"queries": queries, "series": series, "time_basis": "processing time (micro-batch start)"}
+
+
+@router.get("/components")
+def components() -> list[dict[str, Any]]:
+    """State of every stage, each measured now: an unknown state is reported as such, never as healthy."""
+    checks = {
+        "Kafka": _kafka_state, "Spark streaming": _spark_state, "PostgreSQL": _postgres_state, "dbt": _dbt_state,
+        "Feast online store": _feast_state, "MLflow registry": _mlflow_state,
+    }  # fmt: skip
+    out = []
+    for name, check in checks.items():
+        try:
+            state = check()
+        except Exception as exc:
+            text = getattr(exc, "detail", None) or f"{type(exc).__name__}: {exc}"
+            state = {"status": "fail", "detail": str(text).splitlines()[0][:200], "at": None}
+        out.append({"component": name, **state})
+    return [*out, {"component": "API", "status": "ok", "detail": "answered this request", "at": datetime.now(UTC)}]
+
+
+def _age_status(at: datetime | None, warn: timedelta) -> str:
+    return "unknown" if at is None else "ok" if datetime.now(UTC) - at < warn else "warn"
+
+
+def _kafka_state() -> dict[str, Any]:
+    topics = kafka()["topics"]
+    return {"status": "ok", "detail": f"{len(topics)} topics, {sum(t['messages'] for t in topics):,} records retained",
+            "at": datetime.now(UTC)}  # fmt: skip
+
+
+def spark_lag(end_offsets: dict[str, list[int]], read: dict[str, dict[str, int]]) -> int:
+    """Records in Kafka that a query has not read; a topic or partition it never saw counts from 0."""
+    return sum(
+        max(end - read.get(t, {}).get(str(p), 0), 0) for t, ends in end_offsets.items() for p, end in enumerate(ends)
+    )
+
+
+def _spark_state() -> dict[str, Any]:
+    import json
+
+    from nexusflow.events.schema import Topics
+
+    failed = db.rows(
+        "SELECT query_name, left(message, 160) AS message FROM monitoring.stream_status WHERE status = 'failed'"
+    )
+    row = db.one(
+        "SELECT recorded_at, raw->'sources'->0->>'endOffset' AS read FROM monitoring.stream_progress "
+        "WHERE query_name = 'silver' ORDER BY recorded_at DESC LIMIT 1"
+    )
+    if row is None:
+        return {"status": "unknown", "detail": "the streaming job has not processed a batch yet", "at": None}
+    ends = {t["topic"]: t["end_offsets"] for t in kafka()["topics"] if t["topic"] in Topics.INGEST}
+    lag = spark_lag(ends, json.loads(row["read"] or "{}"))
+    detail = f"{lag:,} records waiting for Silver"
+    if failed:
+        return {
+            "status": "fail",
+            "detail": f"query {failed[0]['query_name']} failed: {failed[0]['message']}",
+            "at": row["recorded_at"],
+            "lag": lag,
+        }
+    # An idle query reports nothing, so silence is a problem only while records are waiting.
+    stalled = lag > 0 and datetime.now(UTC) - row["recorded_at"] > timedelta(minutes=5)
+    return {
+        "status": "fail" if stalled else "ok",
+        "detail": detail + (", no batch for over 5 minutes" if stalled else ""),
+        "at": row["recorded_at"],
+        "lag": lag,
+    }
+
+
+def _postgres_state() -> dict[str, Any]:
+    row = db.one("SELECT pg_size_pretty(pg_database_size(current_database())) AS size, now() AS at") or {}
+    return {"status": "ok", "detail": f"database size {row.get('size')}", "at": row.get("at")}
+
+
+def _dbt_state() -> dict[str, Any]:
+    import json
+
+    path = ROOT / "warehouse" / "dbt" / "target" / "run_results.json"
+    if not path.exists():
+        return {"status": "unknown", "detail": "dbt has not run yet", "at": None}
+    results = json.loads(path.read_text(encoding="utf-8"))
+    at = datetime.fromisoformat(results["metadata"]["generated_at"])
+    bad = [r["unique_id"] for r in results["results"] if r["status"] in ("error", "fail")]
+    if bad:
+        return {"status": "fail", "detail": f"{len(bad)} failed, first: {bad[0]}", "at": at}
+    return {
+        "status": _age_status(at, timedelta(hours=3)),
+        "detail": f"{len(results['results'])} models and tests passed",
+        "at": at,
+    }
+
+
+def _feast_state() -> dict[str, Any]:
+    tables = db.rows(
+        "SELECT table_name FROM information_schema.tables WHERE table_schema = 'feast_online' "
+        "AND table_name LIKE 'nexusflow_%%'"
+    )
+    if not tables:
+        return {"status": "unknown", "detail": "no feature view applied yet", "at": None}
+    newest = [db.one(f'SELECT max(created_ts) AS at FROM feast_online."{t["table_name"]}"') for t in tables]
+    at = max((r["at"] for r in newest if r and r["at"]), default=None)
+    if at is not None and at.tzinfo is None:
+        at = at.replace(tzinfo=UTC)
+    return {"status": _age_status(at, timedelta(hours=3)), "at": at,
+            "detail": f"{len(tables)} feature views" + ("" if at else ", nothing materialized yet")}  # fmt: skip
+
+
+def _mlflow_state() -> dict[str, Any]:
+    from nexusflow.monitoring.drift import models as served_models
+    from nexusflow.monitoring.registry import champion_version
+
+    ready, absent = [], []
+    for name in served_models(get_settings()):
+        try:
+            ready.append(f"{name} v{champion_version(name).version}")
+        except LookupError:
+            absent.append(name)
+    detail = "; ".join(filter(None, [", ".join(ready), f"not trained: {', '.join(absent)}" if absent else ""]))
+    return {"status": "warn" if absent else "ok", "at": datetime.now(UTC), "detail": detail}
 
 
 @router.get("/kafka")

@@ -5,6 +5,8 @@
 * ``replay_bronze``: republish raw records archived in the lakehouse, for history older than Kafka
   retention. It targets a separate replay topic by default: replaying into the live topics would
   re-create Silver duplicates older than Silver's 15-minute de-duplication window.
+
+Records that Bronze holds and Silver does not are found and republished by ``nexusflow.kafka.reconcile``.
 """
 
 from __future__ import annotations

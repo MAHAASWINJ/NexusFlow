@@ -136,6 +136,10 @@ export function Disconnected({ detail }: { detail?: string }) {
 export function Async<T>({ state, children, isEmpty, emptyHint }: {
   state: ApiState<T>; children: (data: T) => ReactNode; isEmpty?: (data: T) => boolean; emptyHint?: string;
 }) {
+  if (state.error && state.data === undefined && state.error.status === 503 && /no champion version/.test(state.error.message)) {
+    // A model that did not pass its quality gate is a result, not a malfunction.
+    return <Empty title="No model in service" hint="No trained version has passed its quality gate yet. The Model registry page shows why." />;
+  }
   if (state.error && state.data === undefined) return <ErrorState message={state.error.message} onRetry={state.reload} />;
   if (state.data === undefined) return <Loading />;
   if (isEmpty?.(state.data)) return <Empty hint={emptyHint} />;

@@ -48,6 +48,11 @@ class Settings(BaseSettings):
     postgres_password: SecretStr
     postgres_db: str = "nexusflow"
     mlflow_db: str = "mlflow"
+    # Least-privilege logins for the API and the public webhook receiver (nexusflow/warehouse/roles.py). When a
+    # password is set, the service uses its own role; otherwise it uses the owner's login above.
+    postgres_api_password: SecretStr | None = None
+    postgres_receiver_password: SecretStr | None = None
+    postgres_readonly_password: SecretStr | None = None  # for BI tools; no service uses it
 
     # Kafka
     kafka_bootstrap: str = Field(default="127.0.0.1:19092", validation_alias="KAFKA_BOOTSTRAP_SERVERS")
@@ -82,6 +87,8 @@ class Settings(BaseSettings):
     rate_limit_per_minute: int = Field(default=300, ge=1)
     rate_limit_login_per_minute: int = Field(default=10, ge=1)
     rate_limit_service_per_minute: int = Field(default=6000, ge=1)
+    rate_limit_store: Literal["memory", "postgres"] = "memory"  # postgres: shared by several API processes
+    session_max_hours: float = Field(default=12, gt=0, le=24 * 7)  # tokens are renewed in use, up to this age
     grafana_admin_password: SecretStr | None = None
     live_feed_enabled: bool = True  # the API's own Kafka consumer (off in tests without Kafka)
     # Clients allowed to read /metrics without a token (Prometheus scrapes from the same machine locally;

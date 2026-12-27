@@ -9,6 +9,7 @@ Every /api route requires a bearer token (see nexusflow.api.security); /health s
 from __future__ import annotations
 
 import asyncio
+import itertools
 import logging
 import time
 from contextlib import asynccontextmanager
@@ -16,17 +17,18 @@ from typing import Any
 
 import psycopg
 from fastapi import Depends, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from psycopg_pool import PoolTimeout
 
-from nexusflow.api import db
+from nexusflow.api import db, sessions
 from nexusflow.api.live import feed
 from nexusflow.api.metrics import HTTP_LATENCY, HTTP_REQUESTS, REGISTRY, route_template
 from nexusflow.api.routes import analytics, auth, ingest, ml, monitoring, shopify
-from nexusflow.api.security import audit, decode_token, limiter, rate_limit_key, require
+from nexusflow.api.security import Principal, audit, ensure_active, limiter, rate_limit_key, require
 from nexusflow.config import ROOT, get_settings
 from nexusflow.monitoring.drift import models as served_models
 
@@ -87,7 +89,7 @@ async def guard(request: Request, call_next):
     started = time.perf_counter()
     if path.startswith("/api/"):
         key, limit = rate_limit_key(request)
-        retry = limiter.check(key, limit)
+        retry = await run_in_threadpool(limiter.check, key, limit)
         if retry is not None:
             audit(None, "rate_limited", request, 429, {"bucket": key.split(":")[0]})
             return JSONResponse(
@@ -133,7 +135,7 @@ def health() -> dict[str, Any]:
         checks["postgres"] = "ok"
     except Exception as exc:
         checks["postgres"] = f"error: {exc}"
-    checks["kafka_live_feed"] = "ok" if feed.connected else f"disconnected: {feed.last_error}"
+    checks["kafka_live_feed"] = "ok" if feed.healthy else f"disconnected: {feed.last_error}"
     for name in served_models(get_settings()):
         if checks["postgres"] != "ok":  # the registry lives on the same server; do not wait on its retries
             checks[name] = "unavailable: database down"
@@ -205,10 +207,13 @@ def realtime() -> dict[str, Any]:
 
 @app.websocket("/ws/live")
 async def live(ws: WebSocket) -> None:
-    """Pushes the live snapshot every 2 seconds. Browsers cannot set headers on WebSockets, so the token
-    comes as the ``token`` query parameter."""
+    """Pushes the live snapshot every 2 seconds. Needs a single-use ticket from ``POST /api/v1/auth/ws-ticket``;
+    a token in the address would end up in access logs. Closes when the session ends."""
     try:
-        principal = decode_token(ws.query_params.get("token", ""))
+        claims = await run_in_threadpool(sessions.redeem_ticket, ws.query_params.get("ticket", ""))
+        if claims is None:
+            raise HTTPException(401, "no valid ticket")
+        principal = await run_in_threadpool(ensure_active, Principal(**claims))
     except HTTPException:
         await ws.close(code=4401, reason="authentication required")
         return
@@ -217,9 +222,13 @@ async def live(ws: WebSocket) -> None:
         return
     await ws.accept()
     try:
-        while True:
+        for tick in itertools.count(1):
+            if tick % 15 == 0:
+                await run_in_threadpool(ensure_active, principal)
             await ws.send_json({"type": "snapshot", "sent_at": time.time(), "data": feed.snapshot()})
             await asyncio.sleep(2)
+    except HTTPException:
+        await ws.close(code=4401, reason="session ended")
     except (WebSocketDisconnect, RuntimeError):
         return
 

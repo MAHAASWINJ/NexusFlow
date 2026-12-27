@@ -22,6 +22,7 @@ from nexusflow.connectors.shopify import deliveries, mapping
 from nexusflow.events.schema import topic_for
 from nexusflow.events.validation import parse_timestamp
 from nexusflow.kafka.producer import EventProducer
+from nexusflow.warehouse.roles import run_ddl
 
 log = logging.getLogger("nexusflow.api.ingest")
 router = APIRouter(prefix="/api/v1", tags=["ingest"])
@@ -45,7 +46,7 @@ def _state(source: str) -> State:
 @lru_cache
 def _shopify_ledger() -> None:
     with db.pool().connection() as conn:
-        conn.execute(deliveries.DDL)
+        run_ddl(conn, deliveries.DDL)
 
 
 def _secrets(provider: str) -> list[str]:

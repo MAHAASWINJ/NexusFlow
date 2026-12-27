@@ -80,6 +80,26 @@ def data_quality_gate(fail_on_error: bool = True) -> list[dict]:
     return [{"check": r.check_name, "status": r.status, "value": r.value} for r in results]
 
 
+@task(retries=2, retry_delay_seconds=10)
+def reconcile_lake() -> dict:
+    """Every Bronze record must be in Silver or quarantine; lost ones are republished and raise an alert."""
+    import psycopg
+    from psycopg.types.json import Json
+
+    from nexusflow.config import get_settings
+    from nexusflow.kafka.reconcile import reconcile
+
+    report = reconcile(repair=True).as_dict()
+    if report["lost"]:
+        with psycopg.connect(get_settings().warehouse_dsn) as conn:
+            conn.execute(
+                "INSERT INTO monitoring.alerts (source, severity, title, details) VALUES (%s, %s, %s, %s)",
+                ("reconciliation", "warning", f"{report['lost']} record(s) missing from Silver were republished",
+                 Json(report)),
+            )  # fmt: skip
+    return report
+
+
 @task(retries=2, retry_delay_seconds=30)
 def dbt_build(select: str | None = None, full_refresh: bool = False) -> dict:
     _fail_once("dbt_build")
@@ -108,6 +128,7 @@ def gold_batch(days: int | None = 2, on_date: date | None = None) -> str:
 
 @flow(name="warehouse-pipeline", log_prints=True)
 def warehouse_pipeline(run_gold: bool = True, fail_on_dq_error: bool = True) -> dict:
+    lake = reconcile_lake()  # what it republishes is loaded by the next run
     loaded = load_warehouse()
     dq = data_quality_gate(fail_on_dq_error)
     built = dbt_build()
@@ -117,6 +138,7 @@ def warehouse_pipeline(run_gold: bool = True, fail_on_dq_error: bool = True) -> 
     store = shopify.result(raise_on_failure=False)
     return {
         "shopify": store if isinstance(store, dict) else {"error": str(store)},
+        "reconciliation": lake,
         "load": loaded,
         "data_quality": dq,
         "dbt": built,

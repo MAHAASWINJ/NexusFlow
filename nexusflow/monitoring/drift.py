@@ -189,9 +189,9 @@ def save(conn: psycopg.Connection, report: DriftReport) -> None:
 
 def ensure_schema(conn: psycopg.Connection) -> None:
     from nexusflow.quality import DDL as QUALITY_DDL
+    from nexusflow.warehouse.roles import run_ddl
 
-    conn.execute(QUALITY_DDL)  # monitoring.alerts
-    conn.execute(DDL)
+    run_ddl(conn, QUALITY_DDL + DDL)  # the first has monitoring.alerts
 
 
 def current_inputs(

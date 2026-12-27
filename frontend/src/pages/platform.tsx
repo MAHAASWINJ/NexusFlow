@@ -80,6 +80,7 @@ interface Timeline { counts: Record<string, number>; events: Row[] }
 export function Pipeline() {
   const [minutes, setMinutes] = useState(60);
   const services = useApi<Row[]>("/api/v1/system/services", 10000);
+  const components = useApi<Row[]>("/api/v1/monitoring/components", 15000);
   const streaming = useApi<{ queries: Row[]; series: Row[]; time_basis: string }>(`/api/v1/monitoring/streaming?minutes=${minutes}`, 15000);
   const kafka = useApi<{ topics: Row[] }>("/api/v1/monitoring/kafka", 15000);
   const history = useApi<KafkaHistory>(`/api/v1/monitoring/kafka/history?minutes=${Math.max(minutes, 5)}`, 30000);
@@ -95,6 +96,26 @@ export function Pipeline() {
         <Updated at={streaming.updatedAt} loading={streaming.loading} />
       </PageHeader>
       <div className="grid gap-4 lg:grid-cols-2">
+        <Card title="Pipeline stages" subtitle="Each measured when this page asks, not remembered" className="lg:col-span-2">
+          <Async state={components}>
+            {(d) => <DataTable rows={d} columns={[
+              { key: "component", label: "Stage" },
+              { key: "status", label: "State", render: (r) => <StatusBadge status={String(r.status)} label={String(r.status)} /> },
+              { key: "detail", label: "Detail" },
+              { key: "at", label: "Last activity", render: (r) => fmt.datetime(r.at) },
+            ]} />}
+          </Async>
+        </Card>
+        <Card title="Pipeline stages" subtitle="Measured each time this page asks" className="lg:col-span-2">
+          <Async state={components}>
+            {(d) => <DataTable rows={d} columns={[
+              { key: "component", label: "Stage" },
+              { key: "status", label: "State", render: (r) => <StatusBadge status={String(r.status)} label={String(r.status)} /> },
+              { key: "detail", label: "Detail" },
+              { key: "at", label: "Last activity", render: (r) => fmt.datetime(r.at) },
+            ]} />}
+          </Async>
+        </Card>
         <Card title="Services">
           <Async state={services}>
             {(d) => <DataTable rows={d} columns={[

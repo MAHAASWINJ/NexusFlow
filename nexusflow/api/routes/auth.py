@@ -2,13 +2,24 @@
 
 from __future__ import annotations
 
+from dataclasses import asdict
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from nexusflow.api import db
-from nexusflow.api.security import Principal, audit, authenticate, current_principal, issue_token, require
+from nexusflow.api import db, sessions
+from nexusflow.api.security import (
+    Principal,
+    audit,
+    authenticate,
+    current_principal,
+    issue_token,
+    renew_token,
+    require,
+    set_disabled,
+)
 from nexusflow.config import get_settings
 
 router = APIRouter(prefix="/api/v1/auth", tags=["auth"])
@@ -34,12 +45,46 @@ def login(body: LoginIn, request: Request) -> dict[str, Any]:
     audit(principal, "login", request, 200)
     ttl = get_settings().jwt_ttl_minutes
     return {
-        "access_token": issue_token(principal.subject, principal.role),
+        "access_token": issue_token(principal.subject, principal.role, account=True),
         "token_type": "bearer",
         "expires_in": ttl * 60,
         "username": principal.subject,
         "role": principal.role,
     }
+
+
+@router.post("/refresh")
+def refresh(principal: Principal = Depends(current_principal)) -> dict[str, Any]:  # noqa: B008
+    """A new token for a session in use."""
+    token = renew_token(principal)
+    return {"access_token": token, "token_type": "bearer", "expires_in": get_settings().jwt_ttl_minutes * 60}
+
+
+@router.post("/logout", status_code=204)
+def logout(principal: Principal = Depends(current_principal)) -> None:  # noqa: B008
+    """Ends the session everywhere: every token issued for it stops working."""
+    sessions.revoke(principal.sid, datetime.now(UTC) + timedelta(hours=get_settings().session_max_hours + 1))
+
+
+@router.post("/ws-ticket")
+def ws_ticket(principal: Principal = Depends(require("read"))) -> dict[str, Any]:  # noqa: B008
+    return {"ticket": sessions.new_ticket(asdict(principal)), "expires_in": sessions.TICKET_S}
+
+
+@router.post("/users/{username}/disable", dependencies=[Depends(require("admin"))])
+def disable(username: str, principal: Principal = Depends(current_principal)) -> dict[str, Any]:  # noqa: B008
+    if username == principal.subject:
+        raise HTTPException(409, "you cannot disable your own account")
+    if not set_disabled(username, True):
+        raise HTTPException(404, "no such user")
+    return {"username": username, "disabled": True}
+
+
+@router.post("/users/{username}/enable", dependencies=[Depends(require("admin"))])
+def enable(username: str) -> dict[str, Any]:
+    if not set_disabled(username, False):
+        raise HTTPException(404, "no such user")
+    return {"username": username, "disabled": False}
 
 
 @router.get("/me")
@@ -60,6 +105,7 @@ def create(body: UserIn) -> dict[str, Any]:
 
     with db.pool().connection() as conn:
         create_user(conn, body.username, body.password, body.role)
+    sessions.forget()
     return {"username": body.username, "role": body.role}
 
 
