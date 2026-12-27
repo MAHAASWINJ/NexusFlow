@@ -35,7 +35,7 @@ sys.path.insert(0, str(ROOT))
 import psutil  # noqa: E402
 
 from nexusflow.config import get_settings  # noqa: E402
-from nexusflow.stack import JAVA_HOME, KAFKA_HOME, child_env  # noqa: E402
+from nexusflow.stack import JAVA_HOME, KAFKA_HOME, child_env, new_cluster_id  # noqa: E402
 
 S = get_settings()
 BENCH_DIR = S.data_dir / "bench"
@@ -62,8 +62,6 @@ def record(section: str, key: str, value: Any) -> None:
 
 class BenchBroker:
     def __enter__(self) -> BenchBroker:
-        import base64
-        import uuid
 
         shutil.rmtree(BENCH_DIR / "kafka", ignore_errors=True)
         logs = BENCH_DIR / "kafka" / "logs"
@@ -89,7 +87,7 @@ log.retention.hours=-1
         )
         java = str(JAVA_HOME / "bin" / "java")
         cp = f"{(KAFKA_HOME / 'libs').as_posix()}/*"
-        cluster = base64.urlsafe_b64encode(uuid.uuid4().bytes).decode().rstrip("=")
+        cluster = new_cluster_id()
         subprocess.run(
             [java, "-cp", cp, "kafka.tools.StorageTool", "format", "-t", cluster, "-c", str(props)],
             check=True,

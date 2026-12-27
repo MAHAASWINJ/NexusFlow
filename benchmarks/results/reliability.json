@@ -1,7 +1,7 @@
 {
   "postgres_down": {
     "ok": true,
-    "seconds": 42.5,
+    "seconds": 50.9,
     "detail": {
       "health_while_down": "degraded",
       "overview_status_while_down": 503,
@@ -9,52 +9,52 @@
         "detail": "warehouse database unavailable; retry shortly"
       },
       "warehouse_load_while_down": "OperationalError",
-      "api_recovered_after_s": 0.4,
-      "predictions_recovered_after_s": 8.1,
-      "spark_progress_recorded_again_after_s": 25.4
+      "api_recovered_after_s": 0.5,
+      "predictions_recovered_after_s": 2.4,
+      "spark_progress_recorded_again_after_s": 30.6
     },
-    "ran_at": "2026-12-26T10:40:12.105503+00:00"
+    "ran_at": "2026-12-27T11:23:39.625956+00:00"
   },
   "kafka_down": {
     "ok": true,
-    "seconds": 101.6,
+    "seconds": 126.0,
     "detail": {
-      "live_feed_disconnected_after_s": 0.3,
-      "publish_with_broker_down": "2960 records sent while the broker was down; undelivered 0",
-      "live_feed_reconnected_after_s": 0.3,
-      "spark_caught_up_after_restart_s": 60.7
+      "live_feed_disconnected_after_s": 0.5,
+      "publish_with_broker_down": "2973 records sent while the broker was down; undelivered 0",
+      "live_feed_reconnected_after_s": 5.2,
+      "spark_caught_up_after_restart_s": 76.7
     },
-    "ran_at": "2026-12-26T09:59:22.982216+00:00"
+    "ran_at": "2026-12-27T11:25:45.580150+00:00"
   },
   "model_unavailable": {
     "ok": true,
-    "seconds": 37.8,
+    "seconds": 59.4,
     "detail": {
       "predict_status_while_missing": 503,
       "detail": "model unavailable: MlflowException: No such artifact: ''",
       "analytics_status_meanwhile": 200,
-      "recovered_after_s": 4.8,
+      "recovered_after_s": 6.6,
       "champion_version": 2
     },
-    "ran_at": "2026-12-26T10:00:00.802549+00:00"
+    "ran_at": "2026-12-27T11:26:44.964346+00:00"
   },
   "bad_data_surge": {
     "ok": true,
-    "seconds": 100.3,
+    "seconds": 66.8,
     "detail": {
-      "publish": "4008 records in 1.6s (2540/s); per topic {'ecommerce.activity': 3548, 'ecommerce.transactions': 460}; producer {'sent': 4008, 'delivered': 4008}; undelivered 0; injected {'fault:schema_v2': 216, 'faul",
-      "quarantined_new": 1878,
-      "quarantine_visible_after_s": 94.4,
+      "publish": "3990 records in 0.7s (5799/s); per topic {'ecommerce.activity': 3577, 'ecommerce.transactions': 413}; producer {'sent': 3990, 'delivered': 3990}; undelivered 0; injected {'fault:missing_field': 1563, ",
+      "quarantined_new": 1804,
+      "quarantine_visible_after_s": 61.8,
       "invalid_record_rate_1h": [
         "fail",
-        0.31282967500425385
+        0.1918142944410507
       ],
       "invalid_record_rate_24h": [
-        "warn",
-        0.029993902938419678
+        "pass",
+        0.022332977334757326
       ],
-      "alerts_raised": 6
+      "alerts_raised": 1
     },
-    "ran_at": "2026-12-26T10:01:41.098488+00:00"
+    "ran_at": "2026-12-27T11:50:35.603373+00:00"
   }
 }

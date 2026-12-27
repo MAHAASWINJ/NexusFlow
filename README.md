@@ -78,7 +78,7 @@ Measured on a 4-core laptop with 7 GB of RAM. Every feature's state, including w
 
 | | Result |
 |---|---|
-| Live check on real edits ([script](scripts/verify_live.py)) | 12 of 12 passed. After a forced disconnect 52 missed edits were fetched; none lost, none stored twice |
+| Live check on real edits ([script](scripts/verify_live.py)) | 12 of 12 passed. After a forced disconnect the missed edits were fetched; none lost, none stored twice. The same held for a 76-minute sleep of the laptop |
 | Edit made → in Kafka | median 1.2 s, p95 2.3 s, p99 2.7 s |
 | Edit made → prediction | median 2.0 s, p95 3.4 s, p99 5.6 s |
 | Edit made → validated in Silver | median 32 s, p95 46 s; Spark runs every 30 s |

@@ -285,7 +285,7 @@ def format_cluster_broker(s: Settings, node: int) -> None:
         return
     id_file = cluster_dir(s) / "cluster.id"
     if not id_file.exists():
-        id_file.write_text(base64.urlsafe_b64encode(uuid.uuid4().bytes).decode().rstrip("="), encoding="utf-8")
+        id_file.write_text(new_cluster_id(), encoding="utf-8")
     log4j = (KAFKA_HOME / "config" / "tools-log4j.properties").as_posix()
     subprocess.run(
         [java_exe(), "-cp", f"{(KAFKA_HOME / 'libs').as_posix()}/*", f"-Dlog4j.configuration=file:{log4j}",
@@ -619,6 +619,14 @@ def init_postgres(s: Settings) -> None:
     print(f"postgres: cluster initialized in {pgdata}")
 
 
+def new_cluster_id() -> str:
+    """A random Kafka cluster id. Never starts with "-": Kafka's own tool would read that as an option and fail."""
+    while True:
+        value = base64.urlsafe_b64encode(uuid.uuid4().bytes).decode().rstrip("=")
+        if not value.startswith("-"):
+            return value
+
+
 def init_kafka(s: Settings) -> None:
     if not (KAFKA_HOME / "libs").is_dir():
         raise SystemExit(f"Kafka not found in {KAFKA_HOME}; run `python -m nexusflow.stack fetch` first")
@@ -626,7 +634,7 @@ def init_kafka(s: Settings) -> None:
     if (s.data_dir / "kafka" / "logs" / "meta.properties").exists():
         print("kafka: storage already formatted")
         return
-    cluster_id = base64.urlsafe_b64encode(uuid.uuid4().bytes).decode().rstrip("=")
+    cluster_id = new_cluster_id()
     cmd = kafka_command(s)
     java, cp = cmd[0], cmd[cmd.index("-cp") + 1]
     log4j = (KAFKA_HOME / "config" / "tools-log4j.properties").as_posix()

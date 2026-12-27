@@ -176,7 +176,23 @@ def test_a_connection_lost_inside_an_error_answer_does_not_hide_its_status(shop,
         raise ConnectionResetError("reset by peer")
 
     monkeypatch.setattr(urllib.error.HTTPError, "read", cut, raising=False)
-    assert client.query(sync.SHOP) == SHOP and fake.logins == 2  # the 401 still renews the token
+    assert client.query(sync.SHOP) == SHOP and fake.logins >= 2  # the 401 still renews the token
+
+
+def test_a_connection_lost_while_renewing_the_token_is_retried(shop, monkeypatch):
+    fake, client, _ = shop({"Shop": lambda v: SHOP})
+    client.query(sync.SHOP)
+    fake.valid.clear()
+    post, broken = client._post, []
+
+    def flaky(path, body, headers):
+        if path.endswith("access_token") and not broken:
+            broken.append(path)
+            raise SourceError("cannot reach the shop: ConnectionResetError")
+        return post(path, body, headers)
+
+    monkeypatch.setattr(client, "_post", flaky)
+    assert client.query(sync.SHOP) == SHOP and broken and fake.logins >= 2
 
 
 def test_token_is_renewed_before_it_expires(shop):

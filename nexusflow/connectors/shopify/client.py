@@ -102,15 +102,15 @@ class Client:
         """Runs one operation. Waits out the cost limit, renews a rejected token once, retries outages."""
         body = json.dumps({"query": document, "variables": variables or {}}).encode()
         path = f"/admin/api/{self.version}/graphql.json"
-        renewed = False
+        renewed = renew = False
         for attempt in range(1, attempts + 1):
-            headers = {"Content-Type": "application/json", "X-Shopify-Access-Token": self.token()}
-            try:
-                r = self._post(path, body, headers)
+            try:  # fetching a token can fail like any other request, and is retried like one
+                token = self.token(renew)
+                renew = False
+                r = self._post(path, body, {"Content-Type": "application/json", "X-Shopify-Access-Token": token})
             except _Refused as exc:
                 if exc.status == 401 and not renewed and not self._static:
-                    renewed = True
-                    self.token(renew=True)
+                    renewed = renew = True
                     continue
                 raise ConfigurationError(f"{exc}: the app's access was revoked or lacks a scope") from exc
             except SourceError as exc:

@@ -29,7 +29,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 PY = sys.executable
-MIN_DAYS = 12
+MIN_DAYS = 30
 DATA = Path(os.environ.get("NEXUSFLOW_DATA_DIR") or ROOT / "data").resolve()
 
 
@@ -201,14 +201,16 @@ def main() -> int:
     ap.add_argument("--synthetic", action="store_true", help="generated data, shown as SYNTHETIC")
     ap.add_argument("--no-replay", action="store_true", help="skip the public transaction datasets (about 90 MB)")
     ap.add_argument("--no-history", action="store_true", help="do not download edit history in the background")
-    ap.add_argument("--days", type=int, default=14, help=f"with --synthetic: days of history (minimum {MIN_DAYS})")
+    ap.add_argument(
+        "--days", type=int, default=MIN_DAYS, help=f"with --synthetic: days of history (minimum {MIN_DAYS})"
+    )
     ap.add_argument("--seed", type=int, default=7)
     ap.add_argument("--skip-dashboard-build", action="store_true")
     ap.add_argument("--verify", action="store_true", help="run scripts/e2e.py afterwards")
     args = ap.parse_args()
     if args.days < MIN_DAYS:
         ap.error(f"--days must be at least {MIN_DAYS}: a snapshot is labelled once 7 later days exist, "
-                 "and the purchase model needs 5 labelled snapshot days")  # fmt: skip
+                 "and a week is left out before validation and before the test")  # fmt: skip
 
     if args.verify and not args.synthetic:
         ap.error("--verify publishes generated events; use it with --synthetic")
@@ -251,7 +253,7 @@ def synthetic_history(days: int, seed: int) -> None:
               "(to start over: stack down, delete data/, rerun)")  # fmt: skip
     else:
         py("-m", "nexusflow.events.publish", "--source", "generator", "--mode", "backfill", "--days", str(days),
-           "--rate", "0.3", "--seed", str(seed))  # fmt: skip
+           "--rate", "0.14", "--seed", str(seed))  # fmt: skip
 
 
 def start_app(args: argparse.Namespace) -> None:

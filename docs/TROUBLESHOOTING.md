@@ -26,7 +26,8 @@ entry below was hit and fixed during development.
 | `HADOOP_HOME and hadoop.home.dir are unset` | Spark on Windows without winutils | Only a warning. If a job fails with it, rerun `stack init`, which rebuilds the file-system shim |
 | Kafka stops with `AccessDeniedException` (Windows) | Windows cannot rename memory-mapped segments | `stack down kafka && stack up kafka`; data is kept. Never delete topics while Kafka runs |
 | A distributed-profile broker shuts its log directory after a hard kill (Windows) | Partitions without a topic id are treated as stray, and the rename fails | Start it with `stack up kafka-N`, which first moves such partitions aside ([distributed.md](distributed.md)) |
-| `train_purchase`: `need at least 5 labelled snapshot days` | Not enough history | Publish more: `python -m nexusflow.events.publish --mode backfill --days 14 --rate 0.3`, run the warehouse pipeline, then train |
+| `train_purchase`: `labelled snapshots … are too few to train and test on` | Not enough history: a week is left out before validation and again before the test | With generated data, 30 days (`scripts/quickstart.py --synthetic`). With real data, the replayed retail dataset is long enough |
+| Nothing moves for a while, then a burst | The computer slept: all services pause with it | None needed: missed edits are fetched on waking. For continuous running, switch off sleep in the power settings |
 | Dashboard says DISCONNECTED | The live source is unreachable, or the `ingest` service is down. The page shows the error and the last successful time | `python -m nexusflow.connectors.run check`, `stack logs ingest`. It reconnects by itself and fetches what it missed |
 | `refused the client (403)` from Wikimedia | No contact in the User-Agent | Set `WIKIMEDIA_CONTACT` in `.env` |
 | Edit history: `HTTP 429` in the log | Wikimedia's rate limit | None needed: it waits as long as Wikimedia asks. After an interruption: `history --resume` |

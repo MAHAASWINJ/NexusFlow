@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from nexusflow.config import ROOT
+from nexusflow.config import ROOT, get_settings
 
 CONFIG_DIR = ROOT / "configs" / "ml"
 METRICS = {"pr_auc", "roc_auc", "f1", "precision", "recall"}
@@ -67,5 +67,8 @@ def parse(name: str, text: str, path: Path | None = None) -> TrainingConfig:
 
 
 def load(name: str, path: str | Path | None = None) -> TrainingConfig:
+    """``path``, or the model's own file; with generated data its ``<name>.synthetic.toml`` if there is one."""
     p = Path(path) if path else CONFIG_DIR / f"{name}.toml"
+    if not path and get_settings().data_mode == "synthetic" and (own := p.with_suffix(".synthetic.toml")).exists():
+        p = own
     return parse(name, p.read_text(encoding="utf-8"), p)

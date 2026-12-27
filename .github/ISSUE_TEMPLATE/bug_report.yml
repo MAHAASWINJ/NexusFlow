@@ -17,7 +17,7 @@ body:
     attributes:
       label: Steps to reproduce
       placeholder: |
-        1. python scripts/quickstart.py --days 12
+        1. python scripts/quickstart.py
         2. ...
     validations:
       required: true

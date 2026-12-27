@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 from itertools import pairwise
+from types import SimpleNamespace
 
 import numpy as np
 import pandas as pd
@@ -224,6 +225,26 @@ def test_weekly_split_never_shares_a_label_window():
         assert max(earlier) + timedelta(days=7) < min(later)
     with pytest.raises(ValueError, match="too few"):
         split_weeks(days[:8], 4, 4, 7)
+
+
+def test_synthetic_quickstart_publishes_enough_history_to_train(monkeypatch):
+    import importlib.util
+    from datetime import date, timedelta
+
+    from nexusflow.config import ROOT
+    from nexusflow.ml import config as ml_config
+    from nexusflow.ml.train_purchase import LABEL_DAYS, split_weeks
+
+    spec = importlib.util.spec_from_file_location("quickstart", ROOT / "scripts" / "quickstart.py")
+    quickstart = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(quickstart)
+    monkeypatch.setattr(ml_config, "get_settings", lambda: SimpleNamespace(data_mode="synthetic"))
+    split = ml_config.load("purchase").split
+    # the first day is partial, and the last seven have no label yet
+    days = [date(2026, 1, 1) + timedelta(days=i) for i in range(quickstart.MIN_DAYS - LABEL_DAYS - 1)]
+    split_weeks(
+        days[:: split["snapshot_step_days"]], split["val_snapshots"], split["test_snapshots"], 1
+    )  # must not raise
 
 
 def test_gates_on_lift_and_baselines():

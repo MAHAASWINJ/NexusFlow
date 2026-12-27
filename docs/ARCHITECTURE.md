@@ -311,11 +311,11 @@ flowchart TB
 
 | Failure | Recovery | Verified by | Result |
 |---|---|---|---|
-| Spark killed mid-batch | supervisor restart from checkpoints | `tests/integration/test_streaming_recovery.py` | no record lost or duplicated; 143 s |
-| Kafka down while producing | producer buffers; Spark catches up | `scripts/reliability.py` | 2,960 records sent during the outage, 0 undelivered |
-| PostgreSQL down | 503s, then automatic reconnect (API, Feast, Spark recorder) | `scripts/reliability.py` | analytics 0.4 s, predictions 8.1 s after restart |
-| Champion model unloadable | 503 on scoring only; reload on next request | `scripts/reliability.py` | 4.8 s after the artifact returned |
-| Bad-data surge | quarantine with reasons; quality gate stops dbt; alert | `scripts/reliability.py` | 1,878 records quarantined in 94 s |
+| Spark killed mid-batch | supervisor restart from checkpoints | `tests/integration/test_streaming_recovery.py` | no record lost or duplicated; 122 s for the whole test |
+| Kafka down while producing | producer buffers; Spark catches up | `scripts/reliability.py` | 2,973 records sent during the outage, 0 undelivered |
+| PostgreSQL down | 503s, then automatic reconnect (API, Feast, Spark recorder) | `scripts/reliability.py` | analytics 0.5 s, predictions 2.4 s after restart |
+| Champion model unloadable | 503 on scoring only; reload on next request | `scripts/reliability.py` | 6.6 s after the artifact returned |
+| Bad-data surge | quarantine with reasons; quality gate stops dbt; alert | `scripts/reliability.py` | 1,804 records quarantined in 62 s |
 | Kafka partition leader killed (3 brokers) | leader election; idempotent retries | `tests/distributed` | 30,000 records, 0 lost, 0 duplicated |
 | Two of three brokers down | writes refused (min.insync 2), never silently accepted | `tests/distributed` | 0 of 20 acknowledged |
 | Spark worker killed mid-job | tasks re-run on the other worker | `tests/distributed` | correct result |

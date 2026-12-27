@@ -68,7 +68,7 @@ Results go to `monitoring.dq_results`; failures also create a row in `monitoring
 | Check | Warn | Fail |
 |---|---|---|
 | warehouse freshness (minutes since last load) | 90 | 1,440 |
-| invalid-record rate, last hour (quarantine ÷ all arrivals): catches a sudden surge | 2.5 % | 5 % (`DQ_INVALID_RATE_ALERT`) |
+| invalid-record rate, last hour (rejected ÷ all arrivals), the worst 10 minutes of any origin: catches a sudden surge | 2.5 % | 5 % (`DQ_INVALID_RATE_ALERT`) |
 | invalid-record rate, last 24 h: catches slow degradation | 2.5 % | 5 % |
 | null required fields | — | any |
 | payment integrity (amount > 0, order id) | — | any |

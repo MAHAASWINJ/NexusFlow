@@ -1,18 +1,18 @@
 {
-  "finished_at": "2026-12-26T08:59:04.989719+00:00",
+  "finished_at": "2026-12-27T11:49:25.488246+00:00",
   "passed": true,
-  "total_seconds": 331.3,
+  "total_seconds": 110.0,
   "steps": [
     {
       "step": 1,
       "name": "Platform services running",
       "ok": true,
-      "seconds": 3.4,
+      "seconds": 5.4,
       "detail": {
         "status": [
           "postgres         running  127.0.0.1:15432 ",
-          "kafka            running  127.0.0.1:19092   249 MB",
-          "spark-streaming  running                    1,315 MB"
+          "kafka            running  127.0.0.1:19092   254 MB",
+          "spark-streaming  running                    768 MB"
         ]
       }
     },
@@ -20,23 +20,23 @@
       "step": 2,
       "name": "Generate events with injected faults and publish to Kafka",
       "ok": true,
-      "seconds": 2.9,
+      "seconds": 1.2,
       "detail": {
-        "seed": 275213,
-        "summary": "6017 records in 1.2s (4936/s); per topic {'ecommerce.activity': 5314, 'ecommerce.transactions': 703}; producer {'sent': 6017, 'delivered': 6017}; undelivered 0; injected {'fault:schema_v2': 311, 'fault:out_of_order': 184, 'fault:missing_field': 60, '"
+        "seed": 372055,
+        "summary": "3004 records in 0.2s (12838/s); per topic {'ecommerce.activity': 2720, 'ecommerce.transactions': 284}; producer {'sent': 3004, 'delivered': 3004}; undelivered 0; injected {'fault:duplicate': 64, 'fault:schema_v2': 164, 'fault:out_of_order': 90, 'faul"
       }
     },
     {
       "step": 3,
       "name": "Spark streams Bronze, Silver and Quarantine (validated, de-duplicated)",
       "ok": true,
-      "seconds": 150.9,
+      "seconds": 45.3,
       "detail": {
-        "kafka_offsets": 211631,
+        "kafka_offsets": 210839,
         "processed": {
-          "bronze": 211762,
-          "quarantine": 211665,
-          "silver": 211762
+          "bronze": 210839,
+          "quarantine": 210839,
+          "silver": 210839
         }
       }
     },
@@ -44,10 +44,10 @@
       "step": 4,
       "name": "Incremental warehouse load (upsert on event_id)",
       "ok": true,
-      "seconds": 4.8,
+      "seconds": 2.3,
       "detail": {
-        "files": 67,
-        "rows_inserted": 7655,
+        "files": 3,
+        "rows_inserted": 2944,
         "duplicates": 0
       }
     },
@@ -55,9 +55,10 @@
       "step": 5,
       "name": "Data-quality checks",
       "ok": true,
-      "seconds": 0.5,
+      "seconds": 1.7,
       "detail": {
         "warehouse_freshness_minutes": "pass",
+        "invalid_record_rate_1h": "pass",
         "invalid_record_rate": "pass",
         "required_field_nulls": "pass",
         "payment_integrity": "pass",
@@ -69,55 +70,53 @@
       "step": 6,
       "name": "dbt build (models and tests)",
       "ok": true,
-      "seconds": 28.5,
+      "seconds": 28.7,
       "detail": {
-        "pass": 59,
-        "success": 21
+        "pass": 88,
+        "success": 35
       }
     },
     {
       "step": 7,
       "name": "Feast: apply definitions and materialize the online store",
       "ok": true,
-      "seconds": 17.2,
+      "seconds": 12.0,
       "detail": {
         "objects": [
           "customer",
           "customer_activity",
           "customer_profile",
           "purchase_model_v1",
-          "fraud_model_v1"
+          "fraud_model_v1",
+          "edit_user",
+          "edit_page",
+          "edit_user_activity",
+          "edit_page_activity",
+          "edit_model_v1"
         ],
-        "materialized_to": "2026-12-26T08:56:54.347894+00:00"
+        "materialized_to": "2026-12-27T11:49:06.596488+00:00"
       }
     },
     {
       "step": 8,
       "name": "Train, evaluate and register both models (MLflow)",
       "ok": true,
-      "seconds": 111.3,
+      "seconds": 4.2,
       "detail": {
-        "purchase": {
-          "version": 3,
-          "promoted": false,
-          "pr_auc": 0.9522
-        },
-        "fraud": {
-          "version": 3,
-          "promoted": false,
-          "pr_auc": 0.8702
-        }
+        "skipped": true,
+        "fraud_champion": 1,
+        "purchase_champion": 2
       }
     },
     {
       "step": 9,
       "name": "Serve predictions through the API",
       "ok": true,
-      "seconds": 6.5,
+      "seconds": 7.7,
       "detail": {
         "health": "ok",
         "fraud": {
-          "score": 0.8898,
+          "score": 0.9192,
           "decision": "review",
           "reasons": [
             "country differs from usual (US)",
@@ -125,12 +124,12 @@
             "payment method differs from usual (card)",
             "3 failed payment attempts on this order"
           ],
-          "latency_ms": 1988.3
+          "latency_ms": 817.4
         },
         "purchase": {
-          "probability_purchase_7d": 0.7621,
+          "probability_purchase_7d": 0.797,
           "segment": "high",
-          "latency_ms": 629.0
+          "latency_ms": 3071.8
         }
       }
     },
@@ -138,7 +137,7 @@
       "step": 10,
       "name": "Monitoring: drift reports, live scoring, alerts",
       "ok": true,
-      "seconds": 2.5,
+      "seconds": 1.3,
       "detail": {
         "drift": [
           [
@@ -149,7 +148,7 @@
           [
             "purchase-propensity",
             "prediction",
-            "alert"
+            "ok"
           ],
           [
             "fraud-detector",
@@ -163,15 +162,15 @@
           ]
         ],
         "live_feed_connected": true,
-        "payments_scored_live": 342,
-        "open_alerts": 14
+        "payments_scored_live": 256,
+        "open_alerts": 3
       }
     },
     {
       "step": 11,
       "name": "Dashboard served with live data",
       "ok": true,
-      "seconds": 2.8,
+      "seconds": 0.2,
       "detail": {
         "pages": {
           "/": 200,
@@ -181,7 +180,7 @@
           "/drift": 200,
           "/pipeline": 200
         },
-        "predictions_logged_since_publish": 338
+        "predictions_logged_since_publish": 135
       }
     }
   ]

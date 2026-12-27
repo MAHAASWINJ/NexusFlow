@@ -1,4 +1,38 @@
-# End-to-end workflow and reliability (Phase 8)
+# End-to-end workflow and reliability
+
+## Version 3 (27 December 2026)
+
+On a separate installation with generated data, so that no generated record reached the live one:
+
+| Failure | Result |
+|---|---|
+| PostgreSQL stopped | pages answered 503 and worked again 0.5 s after the restart, predictions after 2.4 s, Spark's progress records after 30.6 s |
+| Kafka stopped while producing | 2,973 records sent during the outage, all delivered; Spark caught up in 76.7 s |
+| Model files removed | scoring answered 503, the other pages kept working; scoring recovered in 6.6 s |
+| Bad-data surge | 1,804 bad records quarantined within 62 s; the check failed at 19 % bad records and raised an alert. Over the whole day the rate was 2.2 % |
+| Spark killed mid-batch | no record lost or stored twice; the whole test took 122 s |
+| Bad model in service | rolled back and restored through the API |
+
+The 11-step workflow below (`scripts/e2e.py`) also passed again: 11 of 11.
+
+On the live installation `scripts/verify_live.py` cut the connection to the source and restarted Spark: 52 missed edits
+were fetched, none lost, none stored twice. The live database also crashed once unplanned, when a test command that
+ran too long was killed. PostgreSQL recovered from its log, all 1,236,970 events were there once, and
+ingestion, Spark and the API reconnected without help.
+
+Two real gaps followed the same day: 48 minutes in which the live system was shut down, and 76 minutes in which the laptop
+slept. Both times the missed edits were fetched after the restart, the second time within three minutes. Checked in Silver from 10:00 to 13:13 UTC:
+29,453 edits, every one of the 193 minutes has at least 117 of them, none is stored twice.
+
+Faults these runs found, all fixed and tested:
+
+| Fault | Fix |
+|---|---|
+| One new installation in 64 failed: the random Kafka cluster id began with "-" and was read as an option | such ids are not used |
+| The synthetic quickstart stopped at the purchase model, which since version 3 needs more history | 30 generated days and a separate training setup |
+| A bad-data surge during a large import raised no alert: the hourly rate was diluted from 40 % to 2 % | the hour is judged by its worst 10 minutes per origin |
+
+# Version 2
 
 All results below were measured on 2026-12-26 on the development machine (Ryzen 5 PRO 2500U, 7 GB
 RAM, Windows 10, everything native) with the platform running. Raw reports:

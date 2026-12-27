@@ -28,12 +28,12 @@ RAM, Windows 10, everything native.
 | Feature | Status | Evidence or gap |
 |---|---|---|
 | Kafka → Spark → Bronze, Silver, Gold | Verified | live checks 3 to 5 |
-| Resume after a lost connection | Verified | live checks 10 and 11 |
-| Spark restart without loss or repeats | Verified | live check 12; @@KILL@@ |
+| Resume after a lost connection | Verified | live checks 10 and 11; real gaps of 48 and 76 minutes closed without a missing minute |
+| Spark restart without loss or repeats | Verified | live check 12 on real edits; killed mid-batch on generated data, nothing lost or repeated, recovered within two minutes |
 | Reconciliation between Kafka and Silver, with repair | Verified | found and recovered 8,152 records lost to a watermark fault, which is fixed |
 | Quarantine, dead-letter topic, replay | Verified | integration tests |
 | dbt models and tests | Verified | 123 of 123 |
-| Outages of Kafka, PostgreSQL and the model store | @@OUTAGE@@ |
+| Outages of Kafka, PostgreSQL and the model store | Verified | `scripts/reliability.py` on a separate installation with generated data. [Times](reliability.md) |
 | Lake written directly to S3 | **Not verified on AWS** | 13 of 13 checks against a local S3-compatible server |
 | Several Kafka brokers and Spark workers | Verified on **one machine only** | version 2 tests; not repeated for version 3. Says nothing about scaling across machines |
 
@@ -50,13 +50,13 @@ RAM, Windows 10, everything native.
 | Outcome feedback | Verified | revert tags arrive by themselves; `POST /api/v1/outcomes` tested |
 | **Quality of live predictions** | **Not known yet** | needs edits at least 72 hours old, so from 30 December 2026 |
 | Drift monitoring | Verified on live predictions | raised an alert on 27 December. Cause: the 24-hour activity counters were still filling. The largest feature shift (PSI) fell from 5.2 to 0.23 within 45 minutes |
-| MLflow registry, gates, rollback | Verified | unit tests; @@ROLLBACK@@ |
+| MLflow registry, gates, rollback | Verified | unit tests; rollback and return through the API in `tests/integration/test_mlops.py` |
 
 ## Serving, dashboard, security
 
 | Feature | Status | Evidence or gap |
 |---|---|---|
-| Dashboard on live data; LIVE, BATCH, SYNTHETIC, DISCONNECTED | Verified | 21 of 21 browser checks, 4 of them interactions |
+| Dashboard on live data; LIVE, BATCH, SYNTHETIC, DISCONNECTED | Verified | 21 of 21 browser checks on live data and 24 of 24 on generated data |
 | Revocable sessions, one-time WebSocket tickets | Verified | integration tests |
 | Shared rate limits | Verified in one process group | not run on several machines |
 | Separate database logins | Verified | integration tests; used by the running API |

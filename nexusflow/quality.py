@@ -10,6 +10,7 @@ import json
 import logging
 from dataclasses import asdict, dataclass
 from datetime import UTC, datetime
+from typing import Any
 
 import psycopg
 
@@ -50,6 +51,30 @@ def _grade(value: float | None, warn: float, fail: float, higher_is_worse: bool 
     return "fail" if value <= fail else "warn" if value <= warn else "pass"
 
 
+MIN_GROUP = 500  # below this a handful of rejected records would look like a surge
+
+
+def worst_group(groups: list[tuple[str, Any, int, int]]) -> tuple[str, Any, int, int] | None:
+    """The (origin, time slot, valid, rejected) group with the highest share of rejected records."""
+    big = [g for g in groups if g[2] + g[3] >= MIN_GROUP]
+    return max(big, key=lambda g: g[3] / (g[2] + g[3])) if big else None
+
+
+# Records of the last hour per origin and 10 minutes. A rejected record may be unparsable, so its origin is read
+# from the raw text.
+SURGE_GROUPS = """
+SELECT mode, slot, sum(valid)::bigint, sum(rejected)::bigint FROM (
+    SELECT coalesce(data_mode, 'unknown') AS mode, floor(extract(epoch FROM kafka_ts) / 600)::bigint AS slot,
+           1 AS valid, 0 AS rejected
+    FROM raw.events WHERE kafka_ts > now() - interval '1 hour'
+    UNION ALL
+    SELECT coalesce(substring(raw_value FROM '"data_mode"\\s*:\\s*"([a-z]+)"'), 'unknown'),
+           floor(extract(epoch FROM kafka_ts) / 600)::bigint, 0, 1
+    FROM raw.quarantine WHERE kafka_ts > now() - interval '1 hour') r
+GROUP BY 1, 2
+"""
+
+
 def run_checks(conn: psycopg.Connection, s: Settings, window_hours: int = 24) -> list[CheckResult]:
     q = lambda sql, *a: conn.execute(sql, a).fetchone()  # noqa: E731
     results: list[CheckResult] = []
@@ -59,7 +84,8 @@ def run_checks(conn: psycopg.Connection, s: Settings, window_hours: int = 24) ->
     results.append(CheckResult("warehouse_freshness_minutes", _grade(age, 90, 24 * 60), age, 90, 24 * 60, {}))
 
     # 2. Invalid rate: rejected / (valid + rejected) among records that arrived in the window. The last hour
-    #    catches a sudden surge that a day of good data would dilute; the day catches slow degradation.
+    #    catches a sudden surge that a day of good data would dilute; the day catches slow degradation. The hour is
+    #    judged by its worst 10 minutes per origin, or a history download would hide bad live records.
     alert = s.dq_invalid_rate_alert
     for name, hours in (("invalid_record_rate_1h", 1), ("invalid_record_rate", window_hours)):
         valid, rejected = q(
@@ -70,6 +96,10 @@ def run_checks(conn: psycopg.Connection, s: Settings, window_hours: int = 24) ->
         )
         total = valid + rejected
         rate = rejected / total if total else None
+        detail: dict[str, Any] = {"valid": valid, "rejected": rejected}
+        if hours == 1 and (worst := worst_group(conn.execute(SURGE_GROUPS).fetchall())):
+            rate = worst[3] / (worst[2] + worst[3])
+            detail["worst_10_minutes"] = {"origin": worst[0], "valid": worst[2], "rejected": worst[3]}
         reasons = dict(
             conn.execute(
                 "SELECT errors ->> 0, count(*) FROM raw.quarantine WHERE kafka_ts > now() - make_interval(hours => %s) "
@@ -84,7 +114,7 @@ def run_checks(conn: psycopg.Connection, s: Settings, window_hours: int = 24) ->
                 rate,
                 alert / 2,
                 alert,
-                {"valid": valid, "rejected": rejected, "top_reasons": reasons},
+                {**detail, "top_reasons": reasons},
             )
         )
 

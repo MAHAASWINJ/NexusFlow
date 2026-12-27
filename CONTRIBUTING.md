@@ -10,7 +10,7 @@ Follow [docs/LOCAL_SETUP.md](docs/LOCAL_SETUP.md). In short:
 ```bash
 python -m venv .venv
 .venv/bin/pip install -r requirements/platform.lock.txt      # Windows: .venv\Scripts\pip
-python scripts/quickstart.py --days 12                         # running platform with trained models
+python scripts/quickstart.py --synthetic                       # running platform with trained models
 ```
 
 Type checking uses a separate tools environment, because mypy's dependencies conflict with dbt's:
