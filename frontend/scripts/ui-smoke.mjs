@@ -167,10 +167,12 @@ async function main() {
     } while ((probe.loading || probe.blank || probe.h1 === null) && Date.now() - started < TIMEOUT_MS);
     await sleep(800); // let charts finish their first layout
     const { cssContentSize: size } = await cdp.send("Page.getLayoutMetrics");
-    const shot = await cdp.send("Page.captureScreenshot", {
-      format: "png", captureBeyondViewport: true,
-      clip: { x: 0, y: 0, width: Math.ceil(size.width), height: Math.min(Math.ceil(size.height), 8000), scale: 1 },
-    });
+    // Grow the window to the page instead of using captureBeyondViewport, which sometimes leaves the charts blank.
+    const metrics = { width: Math.ceil(size.width), height: Math.min(Math.ceil(size.height), 8000) };
+    await cdp.send("Emulation.setDeviceMetricsOverride", { ...metrics, deviceScaleFactor: 1, mobile: false });
+    await sleep(700);
+    const shot = await cdp.send("Page.captureScreenshot", { format: "png" });
+    await cdp.send("Emulation.clearDeviceMetricsOverride");
     const file = join(OUT, `${path === "/" ? "home" : path.slice(1).replaceAll("/", "-")}.png`);
     writeFileSync(file, Buffer.from(shot.data, "base64"));
     const problems = [];
