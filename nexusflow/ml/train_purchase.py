@@ -10,11 +10,11 @@ share outcomes: a week is left out between train, validation and test.
 from __future__ import annotations
 
 import argparse
-import logging
 from datetime import timedelta
 
 import pandas as pd
 
+from nexusflow import logs
 from nexusflow.features.store import get_store
 from nexusflow.ml import config as ml_config
 from nexusflow.ml import experiment
@@ -80,7 +80,7 @@ def train(cfg: ml_config.TrainingConfig | None = None) -> Promotion:
 
 
 if __name__ == "__main__":
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    logs.setup()
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", help="training config (default configs/ml/purchase.toml)")
     print(train(cfg=ml_config.load("purchase", ap.parse_args().config)))

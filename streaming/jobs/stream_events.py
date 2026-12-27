@@ -37,6 +37,7 @@ from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
 from pyspark.sql.streaming import StreamingQueryListener
 
+from nexusflow import logs
 from nexusflow.aws import msk
 from nexusflow.config import get_settings
 from nexusflow.events.schema import Topics
@@ -462,7 +463,7 @@ def wait_for_silver(spark: SparkSession, started: list) -> None:
 
 
 def main() -> None:
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    logs.setup()
     logging.getLogger("py4j").setLevel(logging.WARNING)  # one INFO line per listener callback otherwise
     # A topic added by an upgrade does not exist yet on a running installation, and a subscription needs it.
     ensure_topics(get_settings().kafka_bootstrap, get_settings().kafka_topic_partitions)

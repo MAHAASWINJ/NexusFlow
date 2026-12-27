@@ -19,6 +19,7 @@ import sys
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
+from nexusflow import logs
 from nexusflow.config import get_settings
 from nexusflow.connectors.base import ConfigurationError, Connector, SourceError, State, run
 from nexusflow.kafka.producer import EventProducer
@@ -65,7 +66,7 @@ def main() -> int:
     f.add_argument("--map", action="append", default=[], metavar="COLUMN=FIELD")
     f.add_argument("--set", action="append", default=[], metavar="FIELD=VALUE")
     args = p.parse_args()
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    logs.setup()
     s = get_settings()
     try:
         if args.cmd == "check":

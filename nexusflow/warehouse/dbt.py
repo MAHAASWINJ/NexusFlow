@@ -10,6 +10,7 @@ import os
 import sys
 from dataclasses import dataclass
 
+from nexusflow import logs
 from nexusflow.config import ROOT, Settings, get_settings
 
 PROJECT_DIR = ROOT / "warehouse" / "dbt"
@@ -56,7 +57,7 @@ def run_dbt(*args: str, settings: Settings | None = None) -> DbtResult:
 
 
 def main() -> int:
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    logs.setup()
     result = run_dbt(*(sys.argv[1:] or ["build"]))
     for f in result.failures:
         print("FAILED:", f)

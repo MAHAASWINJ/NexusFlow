@@ -24,7 +24,7 @@ from dataclasses import dataclass, field
 import psycopg
 import pyarrow.dataset as ds
 
-from nexusflow import lake
+from nexusflow import lake, logs
 from nexusflow.config import Settings, get_settings
 from nexusflow.lake import committed_files, table_path
 
@@ -265,7 +265,7 @@ def run(settings: Settings | None = None) -> LoadResult:
 
 
 def main() -> None:
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    logs.setup()
     run()
 
 

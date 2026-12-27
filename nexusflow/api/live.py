@@ -67,6 +67,7 @@ class SessionContext:
 class LiveFeed:
     def __init__(self, max_events: int = 200, max_sessions: int = 20000, score_payments: bool = True) -> None:
         self.events: deque[dict[str, Any]] = deque(maxlen=max_events)
+        self.live_events: deque[dict[str, Any]] = deque(maxlen=max_events)  # the live ones among them
         self.alerts: deque[dict[str, Any]] = deque(maxlen=100)
         self.risky_edits: deque[dict[str, Any]] = deque(maxlen=100)
         self.per_second: deque[tuple[int, int, int]] = deque(maxlen=600)  # (epoch second, records, of them live)
@@ -183,7 +184,7 @@ class LiveFeed:
                 self.edits.append(ev)
             if ev["event_type"] == "payment_completed":
                 bucket["revenue_usd"] += float(ev.get("amount_usd") or 0)
-            self.events.append(
+            shown = (
                 {
                     k: ev.get(k)
                     for k in (
@@ -203,6 +204,9 @@ class LiveFeed:
                 | {k: attrs.get(k) for k in ("wiki", "title", "user_kind", "old_len", "new_len")}
                 | {"topic": topic}
             )
+            self.events.append(shown)
+            if live:
+                self.live_events.append(shown)
             if ev.get("data_mode") in ("live", "batch"):
                 return  # the scenario-trained payment model does not apply to real payments
             ctx = self._session(ev)
@@ -300,6 +304,14 @@ class LiveFeed:
                 )
 
     # ------------------------------------------------------------------ views
+    def _recent(self, n: int = 50) -> list[dict[str, Any]]:
+        """The newest events first. A backfill arrives by the thousand, so live events keep half the places."""
+        newest = list(self.events)[-n:][::-1]
+        live = list(self.live_events)[-(n // 2) :][::-1]
+        if sum(e["data_mode"] == "live" for e in newest) >= len(live):
+            return newest
+        return live + [e for e in newest if e["data_mode"] != "live"][: n - len(live)]
+
     def snapshot(self) -> dict[str, Any]:
         now = int(time.time())
         with self._lock:
@@ -320,7 +332,7 @@ class LiveFeed:
                 "scoring_error": self.scoring_error,
                 "throughput": series,
                 "minutes": minutes,
-                "recent_events": list(self.events)[-50:][::-1],
+                "recent_events": self._recent(),
                 "recent_fraud_flags": list(self.alerts)[-20:][::-1],
                 "totals": dict(self.totals),
                 "since": datetime.fromtimestamp(self.started_at, UTC).isoformat(),

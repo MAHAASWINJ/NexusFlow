@@ -16,6 +16,7 @@ from functools import lru_cache
 
 from feast import FeatureStore, RepoConfig
 
+from nexusflow import logs
 from nexusflow.config import ROOT, Settings, get_settings
 
 log = logging.getLogger("nexusflow.features")
@@ -79,7 +80,7 @@ def materialize(end: datetime | None = None, lookback_days: int = 3) -> datetime
 
 
 if __name__ == "__main__":
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    logs.setup()
     cmd = sys.argv[1] if len(sys.argv) > 1 else "apply"
     if cmd == "materialize":
         materialize()

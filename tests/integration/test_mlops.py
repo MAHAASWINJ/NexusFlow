@@ -110,3 +110,35 @@ def test_rollback_through_the_api_moves_the_served_champion_and_back():
         assert admin.post(f"{base}/promote", json={"version": before}).status_code == 200
     assert admin.get(f"{base}/history").json()["champion"] == before
     assert load_champion("fraud-detector", max_age_s=0).version == before
+
+
+def test_live_edit_features_match_offline_point_in_time_features():
+    """The same for the model that scores live edits: its lookup against Feast's point-in-time join."""
+    from nexusflow.api.scoring import online_rows
+    from nexusflow.features.store import get_store, materialize
+    from nexusflow.ml.common import query_df
+    from nexusflow.ml.features import EDIT_PAGE_FEATURES, EDIT_USER_FEATURES
+
+    _warehouse()
+    end = materialize()
+    rows = query_df(
+        "SELECT user_id, page_id FROM (SELECT DISTINCT ON (user_id) user_id, page_id, edited_at "
+        "FROM features.feat_edits WHERE user_id IS NOT NULL AND page_id IS NOT NULL "
+        "AND edited_at > %s - interval '20 hours' ORDER BY user_id, edited_at DESC) e ORDER BY user_id LIMIT 200",
+        (end,),
+    )
+    if len(rows) < 20:
+        pytest.skip("no recent edits in the warehouse")
+    names = [*EDIT_USER_FEATURES, *EDIT_PAGE_FEATURES]
+    rows["event_timestamp"], rows["n"] = pd.Timestamp(end), range(len(rows))
+    store = get_store()
+    offline = (
+        store.get_historical_features(entity_df=rows, features=store.get_feature_service("edit_model_v1"))
+        .to_df()
+        .sort_values("n")[names]
+        .astype(float)
+        .reset_index(drop=True)
+    )
+    online = pd.DataFrame(online_rows("edit_model_v1", rows[["user_id", "page_id"]].to_dict("records")))[names]
+    assert offline["user_edits_24h"].notna().sum() >= 20  # the comparison is not between two empty sides
+    pd.testing.assert_frame_equal(offline, online.astype(float), rtol=1e-9)

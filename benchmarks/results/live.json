@@ -1,0 +1,134 @@
+{
+  "started_at": "2026-12-27 09:49:21.250198+00:00",
+  "finished_at": "2026-12-27 09:57:25.437565+00:00",
+  "passed": false,
+  "source": "wikimedia-eventstreams",
+  "checks": [
+    {
+      "check": "1 the source connects",
+      "ok": true,
+      "detail": {
+        "mode": "live",
+        "source": "wikimedia",
+        "url": "https://stream.wikimedia.org/v2/stream/recentchange,mediawiki.revision-tags-change",
+        "first_event_after_s": 0.08,
+        "event_age_s": 0.4,
+        "cursor": true
+      },
+      "at": "2026-12-27T09:49:24.518924+00:00"
+    },
+    {
+      "check": "2 real records are received",
+      "ok": true,
+      "detail": {
+        "received": 123,
+        "published": 5
+      },
+      "at": "2026-12-27T09:49:26.830291+00:00"
+    },
+    {
+      "check": "3 they enter Kafka",
+      "ok": true,
+      "detail": {
+        "wiki.edits": [
+          498576,
+          498585
+        ]
+      },
+      "at": "2026-12-27T09:49:27.289077+00:00"
+    },
+    {
+      "check": "4 Spark processes them",
+      "ok": true,
+      "detail": {
+        "edits_since_start": 21,
+        "newest": "2026-12-27 09:49:28.513000+00:00"
+      },
+      "at": "2026-12-27T09:49:56.730763+00:00"
+    },
+    {
+      "check": "5 the same edit is in Bronze and Silver",
+      "ok": true,
+      "detail": {
+        "event_id": "7ccd471b-3e56-5f05-a05c-6f615ccb3a5b",
+        "event_ts": "2026-12-27 09:49:21.276000+00:00",
+        "order_id": "enwiki:1393518020",
+        "times": 1
+      },
+      "at": "2026-12-27T09:50:17.479062+00:00"
+    },
+    {
+      "check": "6 dbt builds models from them",
+      "ok": true,
+      "detail": {
+        "edit": "enwiki:1393518020",
+        "rows": 1
+      },
+      "at": "2026-12-27T09:53:22.548796+00:00"
+    },
+    {
+      "check": "7 features are computed from recent edits",
+      "ok": true,
+      "detail": {
+        "newest": "2026-12-27 10:20:00+00:00",
+        "rows": 1588
+      },
+      "at": "2026-12-27T09:54:27.748073+00:00"
+    },
+    {
+      "check": "8 live edits are scored by the registered model",
+      "ok": true,
+      "detail": [
+        "enwiki:1393518551",
+        "0.0112",
+        "1",
+        "2026-12-27 09:54:23.407000+00:00",
+        "2026-12-27 09:54:26.330651+00:00"
+      ],
+      "at": "2026-12-27T09:54:27.838876+00:00"
+    },
+    {
+      "check": "9 the dashboard's feed carries them",
+      "ok": false,
+      "detail": {
+        "per_second": 2.45,
+        "delay_s": {
+          "p50": 1.85,
+          "p95": 3.16,
+          "events": 1000
+        },
+        "indicator": "LIVE"
+      },
+      "at": "2026-12-27T09:54:28.286970+00:00"
+    },
+    {
+      "check": "10 a lost connection is shown, with its error and last success",
+      "ok": true,
+      "detail": {
+        "indicator": "DISCONNECTED",
+        "last_error": "cannot reach 127.0.0.1:9: <urlopen error [WinError 10061] No connection could be made because the target machine actively refused it>",
+        "last_success_at": "2026-12-27T09:54:29.906487Z"
+      },
+      "at": "2026-12-27T09:55:07.789379+00:00"
+    },
+    {
+      "check": "11 it resumes and delivers what it missed",
+      "ok": true,
+      "detail": {
+        "edits_made_while_disconnected": 43
+      },
+      "at": "2026-12-27T09:55:50.266171+00:00"
+    },
+    {
+      "check": "12 a restart loses and repeats nothing",
+      "ok": true,
+      "detail": {
+        "edits": 1148,
+        "twice": 0,
+        "lost": 0,
+        "bronze_records": 1268096
+      },
+      "at": "2026-12-27T09:57:25.419568+00:00"
+    }
+  ]
+}

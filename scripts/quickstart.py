@@ -30,22 +30,23 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 PY = sys.executable
 MIN_DAYS = 12
+DATA = Path(os.environ.get("NEXUSFLOW_DATA_DIR") or ROOT / "data").resolve()
 
 
 # State of the commands run here stays in data/, like the managed services' (nexusflow.stack.child_env):
 # Prefect's database and temp files would otherwise go to the home directory and the system drive.
 LOCAL_STATE = {
-    "PREFECT_HOME": str(ROOT / "data" / "prefect"),
-    "TMP": str(ROOT / "data" / "tmp"),
-    "TEMP": str(ROOT / "data" / "tmp"),
-    "TMPDIR": str(ROOT / "data" / "tmp"),
+    "PREFECT_HOME": str(DATA / "prefect"),
+    "TMP": str(DATA / "tmp"),
+    "TEMP": str(DATA / "tmp"),
+    "TMPDIR": str(DATA / "tmp"),
 }
 
 
 def run(*cmd: str, cwd: Path = ROOT, env: dict[str, str] | None = None) -> None:
     print(f"\n$ {' '.join(cmd)}", flush=True)
     for d in ("prefect", "tmp"):
-        (ROOT / "data" / d).mkdir(parents=True, exist_ok=True)
+        (DATA / d).mkdir(parents=True, exist_ok=True)
     subprocess.run(cmd, cwd=cwd, check=True, env={**os.environ, "PYTHONUTF8": "1", **LOCAL_STATE, **(env or {})})
 
 
@@ -123,7 +124,7 @@ def wait_for_live_events(timeout_s: int = 120) -> None:
 def edit_history_in_background() -> None:
     from nexusflow.stack import DETACHED, PYTHON
 
-    log = (ROOT / "data" / "run" / "history.log").open("ab")
+    log = (DATA / "run" / "history.log").open("ab")
     env = {**os.environ, "PYTHONUTF8": "1", **LOCAL_STATE}
     subprocess.Popen(
         [str(PYTHON), "-m", "nexusflow.connectors.run", "history", "--days", "4"], cwd=ROOT, env=env, stdout=log,
@@ -190,7 +191,7 @@ def admin_user() -> None:
     password = secrets.token_urlsafe(12)
     py("-m", "nexusflow.api.security", "create-user", "admin", "--role", "admin",
        env={"NEXUSFLOW_NEW_PASSWORD": password})  # fmt: skip
-    target = ROOT / "data" / "quickstart-admin.txt"  # data/ is git-ignored
+    target = DATA / "quickstart-admin.txt"  # data/ is git-ignored
     target.write_text(f"username: admin\npassword: {password}\n", encoding="utf-8")
     print(f"\ncreated dashboard user 'admin'; its password is in {target} (local only, never committed)")
 

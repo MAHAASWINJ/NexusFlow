@@ -1,0 +1,84 @@
+# Status: what works, what was checked, what is open
+
+State on 27 December 2026, version 3. Every "verified" names the check. Machine: Ryzen 5 PRO 2500U (4 cores), 7 GB
+RAM, Windows 10, everything native.
+
+- **Verified:** implemented, and the named check passed.
+- **Not verified:** implemented, but never run against the real thing.
+- **Partial:** part of it is missing.
+- **Simulated:** works only with generated data or a stand-in.
+- **Not implemented.**
+
+## Sources
+
+| Feature | Status | Evidence or gap |
+|---|---|---|
+| Live public edits (Wikimedia EventStreams) | Verified | `scripts/verify_live.py` |
+| Edit history with outcomes (Wikimedia API) | Verified | 410,319 article edits over four days, with rate limits and resumes |
+| Replayed retail and card datasets | Verified | real data, checksums; labelled BATCH |
+| CSV and JSON import | Verified | unit tests |
+| Shopify: authentication, backfill, webhooks, replay, reconciliation | **Not verified with a real store** | 19 of 19 checks with a stand-in store and a real HTTPS tunnel; queries valid against Shopify's schema. [Details](shopify.md) |
+| WooCommerce, Stripe webhooks | **Not verified with the real services** | signature and mapping tests with local requests |
+| Generic signed webhook | Verified | unit tests |
+| Generator | Simulated | tests and CI only, labelled SYNTHETIC |
+| No silent fallback to generated data | Verified | live check 10; `DATA_MODE` is only ever set by the operator |
+
+## Pipeline
+
+| Feature | Status | Evidence or gap |
+|---|---|---|
+| Kafka → Spark → Bronze, Silver, Gold | Verified | live checks 3 to 5 |
+| Resume after a lost connection | Verified | live checks 10 and 11 |
+| Spark restart without loss or repeats | Verified | live check 12; @@KILL@@ |
+| Reconciliation between Kafka and Silver, with repair | Verified | found and recovered 8,152 records lost to a watermark fault, which is fixed |
+| Quarantine, dead-letter topic, replay | Verified | integration tests |
+| dbt models and tests | Verified | 123 of 123 |
+| Outages of Kafka, PostgreSQL and the model store | @@OUTAGE@@ |
+| Lake written directly to S3 | **Not verified on AWS** | 13 of 13 checks against a local S3-compatible server |
+| Several Kafka brokers and Spark workers | Verified on **one machine only** | version 2 tests; not repeated for version 3. Says nothing about scaling across machines |
+
+## Machine learning
+
+| Feature | Status | Evidence or gap |
+|---|---|---|
+| Edit revert risk | Verified, in service | test PR-AUC 0.283, best baseline 0.172. Weak for registered authors |
+| Card fraud | Verified, in service on request | test PR-AUC 0.802, best baseline 0.700. One 2013 dataset only |
+| Purchase propensity | Trained, **not in service** | 0.339 against a baseline of 0.346, so its gate refused it |
+| Fraud detector | Simulated | generated data only |
+| Live scoring of real edits | Verified | live check 8 |
+| Same features in training and serving | Verified | `tests/integration/test_mlops.py` |
+| Outcome feedback | Verified | revert tags arrive by themselves; `POST /api/v1/outcomes` tested |
+| **Quality of live predictions** | **Not known yet** | needs edits at least 72 hours old, so from 30 December 2026 |
+| Drift monitoring | Verified on version 2 data | the edit model needs more live predictions for a meaningful report |
+| MLflow registry, gates, rollback | Verified | unit tests; @@ROLLBACK@@ |
+
+## Serving, dashboard, security
+
+| Feature | Status | Evidence or gap |
+|---|---|---|
+| Dashboard on live data; LIVE, BATCH, SYNTHETIC, DISCONNECTED | Verified | 21 of 21 browser checks, 4 of them interactions |
+| Revocable sessions, one-time WebSocket tickets | Verified | integration tests |
+| Shared rate limits | Verified in one process group | not run on several machines |
+| Separate database logins | Verified | integration tests; used by the running API |
+| TLS between services | Not implemented | everything listens on 127.0.0.1 |
+| Prometheus, Grafana, alert rules | Verified on version 2 | rules unchanged |
+| Structured (JSON) logs | Verified | `LOG_FORMAT=json`; unit test. Log files are not rotated |
+
+## Platforms and cloud
+
+| Feature | Status | Evidence or gap |
+|---|---|---|
+| Windows 10 | Verified | everything on this page |
+| Ubuntu | **Not verified for version 3** | CI passed for version 2; version 3 has not been pushed |
+| macOS | **Not verified** | CI job written, never run |
+| MSK with IAM | **Not verified** | unit tests only |
+| Image for Spark and the flows, EFS volume | **Not verified** | written; CI builds and validates them after a push |
+| AWS deployment | **Never done** | Terraform only; no AWS resource was created |
+
+## To do
+
+1. Connect a real Shopify store: `SHOPIFY_STORE_DOMAIN`, `SHOPIFY_CLIENT_ID`, `SHOPIFY_CLIENT_SECRET`, then the steps in
+   [shopify.md](shopify.md).
+2. Set `WIKIMEDIA_CONTACT`, as Wikimedia asks of automated clients.
+3. Push, and look at the Ubuntu, macOS, image and Terraform jobs.
+4. From 30 December, read the live quality of the edit model on the Edit risk page.

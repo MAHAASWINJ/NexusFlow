@@ -21,7 +21,7 @@ from typing import Any
 import pyarrow as pa
 import pyarrow.compute as pc
 
-from nexusflow import lake
+from nexusflow import lake, logs
 from nexusflow.config import get_settings
 from nexusflow.events.schema import Topics
 
@@ -109,7 +109,7 @@ def main(argv: list[str] | None = None) -> int:
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument("--repair", action="store_true")
     args = p.parse_args(argv)
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    logs.setup()
     report = reconcile(args.repair)
     print(json.dumps(report.as_dict(), indent=2))
     return 1 if report.lost and not report.republished else 0

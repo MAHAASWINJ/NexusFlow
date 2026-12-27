@@ -4,7 +4,7 @@ Three models are trained on real, labelled data. A fourth exists only for genera
 
 | Model | Question | Data and labels | In service |
 |---|---|---|---|
-| `edit-revert-risk` | Will this Wikipedia article edit be undone? | English Wikipedia edits, tag `mw-reverted` | @@EDITSERVICE@@ |
+| `edit-revert-risk` | Will this Wikipedia article edit be undone? | English Wikipedia edits, tag `mw-reverted` | yes, on every live edit it covers |
 | `card-fraud-detector` | Is this card payment fraudulent? | ULB / Worldline, 2013, confirmed fraud labels (DbCL 1.0) | yes, on request: `POST /api/v1/predict/card` |
 | `purchase-propensity` | Will this customer buy within 7 days? | Online Retail II, UCI (CC BY 4.0) | **no: it did not beat its baseline** |
 | `fraud-detector` | tests only | generated | only with `DATA_MODE=synthetic` |
@@ -36,7 +36,37 @@ Every model uses `nexusflow/ml/experiment.py`; candidates, seed, split and gates
 
 Measured on 27 December 2026 on the test period only.
 
-@@EDITRESULT@@
+### Edit revert risk
+
+115,380 / 36,090 / 99,280 edits for train, validation and test, from four days of English Wikipedia (20 to 24
+December 2026, 410,319 article edits). The first day only warms up the 24-hour features, and twelve hours before the
+test period are left out. In the test period 4.7 % of the edits were reverted.
+
+| | PR-AUC | ROC-AUC | Precision | Recall | F1 | False positive rate | Brier | ECE |
+|---|---|---|---|---|---|---|---|---|
+| **Random forest (v1, in service)** | **0.283** (0.269 to 0.296) | 0.823 | 0.349 | 0.346 | 0.347 | 0.032 | 0.039 | 0.006 |
+| Baseline: unregistered author, then most text removed | 0.172 | | | | | | | |
+| Baseline: unregistered author | 0.142 | | | | | | | |
+| No skill | 0.047 | | | | | | | |
+
+| | Flagged | Not flagged |
+|---|---|---|
+| Reverted | 1,610 | 3,049 |
+| Kept | 3,003 | 91,618 |
+
+**About one flag in three is right, and it finds about one revert in three.** The probabilities are usable as such:
+among edits scored 0.3 to 0.4, 36 % were reverted.
+
+The result depends strongly on who edits:
+
+| Author | Edits | Reverted | PR-AUC | Precision | Recall |
+|---|---|---|---|---|---|
+| Temporary (unregistered) | 9,605 | 24.0 % | 0.433 | 0.354 | 0.678 |
+| Registered | 74,740 | 3.1 % | 0.101 | 0.308 | 0.019 |
+| Bot | 14,935 | 0.3 % | 0.048 | 0.043 | 0.043 |
+
+At its threshold the model hardly ever flags a registered author, so it misses 98 % of their reverted edits. On
+validation the PR-AUC was 0.379. The drop to 0.283 on the next day is the more realistic number.
 
 ### Card fraud
 
@@ -89,7 +119,7 @@ python -m nexusflow.features.store materialize      # hourly with orchestration
 
 **Training and serving use the same functions** (`nexusflow/ml/features.py`) and the same feature service.
 `tests/integration/test_mlops.py` checks that online features equal the offline ones at the same moment.
-@@CONSISTENCY@@
+For the live model it does so for up to 200 recent authors and pages.
 
 ## 4. Serving
 

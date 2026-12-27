@@ -12,8 +12,7 @@ removed from later parts when an identical row was already seen, so the model is
 
 from __future__ import annotations
 
-import logging
-
+from nexusflow import logs
 from nexusflow.ml import config as ml_config
 from nexusflow.ml import experiment
 from nexusflow.ml.common import query_df, utc
@@ -57,5 +56,5 @@ def train(cfg: ml_config.TrainingConfig | None = None) -> Promotion:
 
 
 if __name__ == "__main__":
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    logs.setup()
     print(train())

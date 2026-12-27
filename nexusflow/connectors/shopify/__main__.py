@@ -12,10 +12,10 @@ from __future__ import annotations
 
 import argparse
 import json
-import logging
 import sys
 from datetime import UTC, datetime, timedelta
 
+from nexusflow import logs
 from nexusflow.config import get_settings
 from nexusflow.connectors.base import ConfigurationError, SourceError, State, run
 from nexusflow.connectors.shopify import deliveries, sync
@@ -42,7 +42,7 @@ def main() -> int:
     y.add_argument("--id")
     y.add_argument("--all", action="store_true", help="also deliveries that were already published")
     args = p.parse_args()
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    logs.setup()
     try:
         print(json.dumps(execute(args), indent=2, default=str))
     except (ConfigurationError, SourceError) as exc:

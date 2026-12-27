@@ -34,6 +34,17 @@ def test_live_edits_are_counted_shown_and_queued_for_scoring():
     assert (request.old_len, request.new_len) == (10, 25)
 
 
+def test_a_backfill_does_not_push_live_events_out_of_view():
+    feed = LiveFeed()
+    for rev in range(3):
+        feed._handle(Topics.EDITS, edit(rev=rev))
+    for rev in range(100, 1300):
+        feed._handle(Topics.EDITS, json.dumps({**json.loads(edit(rev=rev)), "data_mode": "batch"}).encode())
+    recent = feed.snapshot()["recent_events"]
+    assert len(recent) == 50
+    assert [e["order_id"] for e in recent if e["data_mode"] == "live"] == ["enwiki:2", "enwiki:1", "enwiki:0"]
+
+
 def test_unusable_records_are_counted_as_invalid():
     feed = LiveFeed()
     for raw in (None, b"not json", b"[]", b'{"event_type": "page_edit", "attributes": "text"}'):

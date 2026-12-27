@@ -67,6 +67,8 @@ def publish(events: int, seed: int, env: dict[str, str] | None = None) -> str:
             sys.executable,
             "-m",
             "nexusflow.events.publish",
+            "--source",
+            "generator",
             "--mode",
             "burst",
             "--events",
@@ -272,6 +274,9 @@ SCENARIOS = {
 
 
 def main() -> int:
+    if S.data_mode != "synthetic":
+        raise SystemExit("These scenarios publish generated events. Run them on a separate installation: "
+                         "NEXUSFLOW_DATA_DIR=<directory> DATA_MODE=synthetic")  # fmt: skip
     chosen = sys.argv[1:] or list(SCENARIOS)
     out_path = ROOT / "benchmarks" / "results" / "reliability.json"
     report = json.loads(out_path.read_text()) if out_path.exists() else {}

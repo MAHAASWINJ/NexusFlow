@@ -23,6 +23,7 @@ import psycopg
 from psycopg.rows import tuple_row
 from scipy.stats import ks_2samp
 
+from nexusflow import logs
 from nexusflow.config import Settings, get_settings
 
 log = logging.getLogger("nexusflow.monitoring.drift")
@@ -379,5 +380,5 @@ def run(settings: Settings | None = None) -> list[DriftReport]:
 
 
 if __name__ == "__main__":
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    logs.setup()
     run()

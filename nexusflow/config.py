@@ -24,6 +24,7 @@ ROOT = Path(__file__).resolve().parent.parent
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=ROOT / ".env", env_file_encoding="utf-8", extra="ignore")
 
+    log_format: Literal["text", "json"] = "text"
     data_dir: Path = Field(default=ROOT / "data", validation_alias="NEXUSFLOW_DATA_DIR")
 
     # Data source (docs/DATA_PIPELINES.md). Live mode fails visibly when its source is unavailable; it never

@@ -17,12 +17,12 @@ the time the history was read" and the share of edits reverted eventually is hig
 
 from __future__ import annotations
 
-import logging
 from datetime import timedelta
 from functools import partial
 
 import pandas as pd
 
+from nexusflow import logs
 from nexusflow.features.store import get_store
 from nexusflow.ml import config as ml_config
 from nexusflow.ml import experiment
@@ -90,5 +90,5 @@ def train(cfg: ml_config.TrainingConfig | None = None) -> Promotion:
 
 
 if __name__ == "__main__":
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    logs.setup()
     print(train())

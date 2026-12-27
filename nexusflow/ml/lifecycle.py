@@ -24,6 +24,7 @@ from typing import Any
 import mlflow
 from mlflow import MlflowClient
 
+from nexusflow import logs
 from nexusflow.ml.config import PromotionPolicy
 
 log = logging.getLogger("nexusflow.ml")
@@ -178,5 +179,5 @@ def main(argv: list[str] | None = None) -> None:
 
 
 if __name__ == "__main__":
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    logs.setup()
     main()

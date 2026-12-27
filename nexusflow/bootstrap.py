@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import logging
 
+from nexusflow import logs
 from nexusflow.config import get_settings
 from nexusflow.kafka.topics import ensure_topics
 from nexusflow.stack import ensure_databases
@@ -15,7 +16,7 @@ log = logging.getLogger("nexusflow.bootstrap")
 
 
 def main() -> None:
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    logs.setup()
     settings = get_settings()
     for path in (settings.lake_root, settings.checkpoint_root, settings.mlflow_artifact_root):
         path.mkdir(parents=True, exist_ok=True)

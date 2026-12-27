@@ -24,6 +24,7 @@ from fastapi.staticfiles import StaticFiles
 from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
 from psycopg_pool import PoolTimeout
 
+from nexusflow import logs
 from nexusflow.api import db, sessions
 from nexusflow.api.live import feed
 from nexusflow.api.metrics import HTTP_LATENCY, HTTP_REQUESTS, REGISTRY, route_template
@@ -38,7 +39,7 @@ DIST = ROOT / "frontend" / "dist"
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    logs.setup()
     try:
         with db.pool().connection() as conn:  # monitoring, audit and user tables
             from nexusflow.api.security import ensure_schema as ensure_auth_schema

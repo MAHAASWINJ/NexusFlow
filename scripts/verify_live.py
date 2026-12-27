@@ -58,16 +58,22 @@ def until(ready: Callable[[], Any], timeout: float, every: float = 2.0) -> Any:
 
 
 def state() -> dict[str, Any]:
-    cols = "status, received, published, last_success_at, last_event_at, last_error, reconnects"
+    cols = "status, received, published, last_success_at, last_event_at, last_error, last_error_at, reconnects"
     row = sql(f"SELECT {cols} FROM monitoring.source_state WHERE source = %s", SOURCE)[0]
     return dict(zip(cols.split(", "), row, strict=True))
 
 
 def live_edits(since: datetime) -> dict[str, dict[str, Any]]:
     """Live edits in Silver by event id, with how often each is there."""
+    import pyarrow as pa
     import pyarrow.compute as pc
 
     t = lake.read_table("silver", "events", columns=["event_id", "event_ts", "order_id", "data_mode", "event_date"])
+    if not t.num_rows:
+        return {}
+    # Spark stores UTC without saying so.
+    utc = t["event_ts"].cast(pa.timestamp("us")).cast(pa.timestamp("us", "UTC"))
+    t = t.set_column(t.column_names.index("event_ts"), "event_ts", utc)
     t = t.filter(pc.and_(pc.equal(t["data_mode"], "live"), pc.greater_equal(t["event_ts"], since)))
     out: dict[str, dict[str, Any]] = {}
     for r in t.select(["event_id", "event_ts", "order_id"]).to_pylist():
@@ -132,16 +138,20 @@ def main() -> int:
 
     # 10-11: the source goes away and comes back
     run("nexusflow.stack", "down", "ingest")
+    stopped = datetime.now(UTC)
     good = state()["last_success_at"]
     generated = sql("SELECT count(*) FROM raw.events WHERE data_mode = 'synthetic'")[0][0]
     run("nexusflow.stack", "up", "ingest", WIKIMEDIA_STREAM_URL="http://127.0.0.1:9/unreachable")
-    lost = until(lambda: (c := source())["indicator"] == "DISCONNECTED" and c["last_error"] and c, 90) or source()
+    # Not the error of an earlier outage, which stays visible while the source is stopped.
+    failed = until(lambda: (n := state())["last_error_at"] and n["last_error_at"] > stopped and n, 90)
+    lost = source()
     gap_from = datetime.now(UTC)
     time.sleep(20)  # edits made now can only arrive through the resumed cursor
     gap_to = datetime.now(UTC)
     same = datetime.fromisoformat(lost["last_success_at"]) == good
     synthetic = [e for e in api.get("/api/v1/realtime").json()["recent_events"] if e["data_mode"] == "synthetic"]
-    check("10 a lost connection is shown, with its error and last success", lost["indicator"] == "DISCONNECTED" and same
+    check("10 a lost connection is shown, with its error and last success", failed and lost["indicator"] == "DISCONNECTED"  # noqa: E501
+          and "127.0.0.1:9" in lost["last_error"] and same
           and not synthetic and not generated, {k: lost[k] for k in ("indicator", "last_error", "last_success_at")})  # fmt: skip  # noqa: E501
     run("nexusflow.stack", "down", "ingest")
     run("nexusflow.stack", "up", "ingest")

@@ -20,6 +20,7 @@ from itertools import pairwise
 from pyspark.sql import DataFrame, SparkSession
 from pyspark.sql import functions as F
 
+from nexusflow import logs
 from streaming.session import build_spark, lake_path
 
 log = logging.getLogger("nexusflow.gold_batch")
@@ -256,7 +257,7 @@ def main() -> None:
     p.add_argument("--date", type=date.fromisoformat, help="recompute a single event date")
     p.add_argument("--days", type=int, help="recompute the last N event dates present in Silver")
     args = p.parse_args()
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    logs.setup()
     spark = build_spark("nexusflow-gold-batch")
     spark.sparkContext.setLogLevel("WARN")
     spark.conf.set("spark.sql.sources.partitionOverwriteMode", "dynamic")

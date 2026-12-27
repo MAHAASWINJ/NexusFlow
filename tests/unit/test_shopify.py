@@ -10,6 +10,7 @@ import json
 import logging
 import re
 import threading
+import urllib.error
 import urllib.parse
 from datetime import UTC, datetime
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -164,6 +165,18 @@ def test_token_is_obtained_once_renewed_when_rejected_and_never_logged(shop, cap
     assert client.query(sync.SHOP) == SHOP
     assert fake.logins == 2
     assert SECRET not in caplog.text and "token-" not in caplog.text
+
+
+def test_a_connection_lost_inside_an_error_answer_does_not_hide_its_status(shop, monkeypatch):
+    fake, client, _ = shop({"Shop": lambda v: SHOP})
+    client.query(sync.SHOP)
+    fake.valid.clear()
+
+    def cut(*_a):
+        raise ConnectionResetError("reset by peer")
+
+    monkeypatch.setattr(urllib.error.HTTPError, "read", cut, raising=False)
+    assert client.query(sync.SHOP) == SHOP and fake.logins == 2  # the 401 still renews the token
 
 
 def test_token_is_renewed_before_it_expires(shop):

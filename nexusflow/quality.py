@@ -13,6 +13,7 @@ from datetime import UTC, datetime
 
 import psycopg
 
+from nexusflow import logs
 from nexusflow.config import Settings, get_settings
 from nexusflow.warehouse.roles import run_ddl
 
@@ -171,5 +172,5 @@ def run(run_id: str | None = None, settings: Settings | None = None) -> list[Che
 
 
 if __name__ == "__main__":
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    logs.setup()
     run()

@@ -61,7 +61,10 @@ class Client:
                 out = json.load(r)
         except urllib.error.HTTPError as exc:
             after = exc.headers.get("Retry-After", "")
-            detail = _error_code(exc.read(2000))
+            try:
+                detail = _error_code(exc.read(2000))
+            except (OSError, http.client.HTTPException):  # the status is known even if the connection then broke
+                detail = ""
             message = f"Shopify answered HTTP {exc.code}{f' ({detail})' if detail else ''}"
             if exc.code == 429 or exc.code >= 500:
                 raise SourceError(message, float(after) if after.replace(".", "", 1).isdigit() else 2.0) from exc

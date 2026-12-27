@@ -28,6 +28,7 @@ import pandas as pd
 from mlflow.models import infer_signature
 from sklearn.base import clone
 
+from nexusflow import logs
 from nexusflow.features.store import get_store
 from nexusflow.ml import config as ml_config
 from nexusflow.ml import dataset
@@ -253,7 +254,7 @@ def train(data: FraudData | None = None, cfg: ml_config.TrainingConfig | None = 
 
 
 if __name__ == "__main__":
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    logs.setup()
     ap = argparse.ArgumentParser()
     ap.add_argument("--config", help="training config (default configs/ml/fraud.toml)")
     print(train(cfg=ml_config.load("fraud", ap.parse_args().config)))

@@ -27,6 +27,7 @@ import time
 from collections import Counter
 from datetime import UTC, datetime, timedelta
 
+from nexusflow import logs
 from nexusflow.config import get_settings
 from nexusflow.events.generator import HOURLY_INTENSITY, EventGenerator, FaultConfig, GeneratorConfig
 from nexusflow.kafka.producer import EventProducer
@@ -137,7 +138,7 @@ def main() -> None:
     args = p.parse_args()
     if (args.source, args.mode) in {("replay", "burst"), ("generator", "tail")}:
         p.error(f"--mode {args.mode} is not available for --source {args.source}")
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    logs.setup()
 
     settings = get_settings()
     ensure_topics(settings.kafka_bootstrap, settings.kafka_topic_partitions)
