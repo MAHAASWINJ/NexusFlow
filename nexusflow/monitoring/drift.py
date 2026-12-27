@@ -177,15 +177,10 @@ def save(conn: psycopg.Connection, report: DriftReport) -> None:
         ),
     )
     if report.status == "alert":
-        conn.execute(
-            "INSERT INTO monitoring.alerts (source, severity, title, details) VALUES (%s, %s, %s, %s)",
-            (
-                "drift",
-                "warning",
-                f"{report.kind.capitalize()} drift on {report.model_name} v{report.model_version}",
-                json.dumps(report.summary),
-            ),
-        )
+        from nexusflow.quality import raise_alert
+
+        title = f"{report.kind.capitalize()} drift on {report.model_name} v{report.model_version}"
+        raise_alert(conn, "drift", "warning", title, json.dumps(report.summary))
 
 
 def ensure_schema(conn: psycopg.Connection) -> None:

@@ -51,6 +51,21 @@ def _grade(value: float | None, warn: float, fail: float, higher_is_worse: bool 
     return "fail" if value <= fail else "warn" if value <= warn else "pass"
 
 
+def raise_alert(conn: psycopg.Connection, source: str, severity: str, title: str, details: str) -> None:
+    """Opens an alert. While one with the same title is open its details are refreshed instead: a lasting problem
+    is one alert, not a new one at every scheduled check."""
+    updated = conn.execute(
+        "UPDATE monitoring.alerts SET details = %s WHERE id = (SELECT max(id) FROM monitoring.alerts "
+        "WHERE source = %s AND title = %s AND acknowledged_at IS NULL)",
+        (details, source, title),
+    )
+    if not updated.rowcount:
+        conn.execute(
+            "INSERT INTO monitoring.alerts (source, severity, title, details) VALUES (%s, %s, %s, %s)",
+            (source, severity, title, details),
+        )
+
+
 MIN_GROUP = 500  # below this a handful of rejected records would look like a surge
 
 
@@ -182,11 +197,8 @@ def record(conn: psycopg.Connection, run_id: str, results: list[CheckResult]) ->
                 ),
             )
             if r.status == "fail":
-                conn.execute(
-                    "INSERT INTO monitoring.alerts (source, severity, title, details) "
-                    "VALUES ('data_quality', 'critical', %s, %s)",
-                    (f"Data-quality check failed: {r.check_name}", json.dumps(asdict(r), default=str)),
-                )
+                title = f"Data-quality check failed: {r.check_name}"
+                raise_alert(conn, "data_quality", "critical", title, json.dumps(asdict(r), default=str))
 
 
 def run(run_id: str | None = None, settings: Settings | None = None) -> list[CheckResult]:

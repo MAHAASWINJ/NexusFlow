@@ -126,7 +126,8 @@ function connect(url) {
 const PROBE = `(() => {
   const h1 = document.querySelector("main h1, h1");
   const alerts = [...document.querySelectorAll('[role="alert"]')].map((e) => e.innerText.trim().slice(0, 160));
-  const loading = [...document.querySelectorAll('[role="status"]')].some((e) => /Loading/.test(e.innerText) || e.querySelector(".animate-spin") !== null);
+  const loading = [...document.querySelectorAll('[role="status"]')].some((e) => /Loading/.test(e.innerText) || e.querySelector(".animate-spin") !== null)
+    || [...document.querySelectorAll("main div")].some((e) => e.textContent.trim() === "loading");
   const empty = document.body.innerText.includes("No data yet") || document.body.innerText.includes("Nothing to show");
   const surfaces = [...document.querySelectorAll(".recharts-surface")];
   const charts = surfaces.length;

@@ -34,8 +34,8 @@ export function LiveOperations() {
           <Stat label="Received from source" value={fmt.compact(cur?.received)} hint={`${fmt.compact(cur?.filtered)} outside the configured wikis`} />
           <Stat label="Published to Kafka" value={fmt.compact(cur?.published)} hint={`${fmt.int(cur?.reconnects)} reconnects`} />
           <Stat label="Spark batch time" value={silver ? `${fmt.num(Number(silver.batch_duration_ms) / 1000, 1)} s` : "—"}
-            hint={silver ? `${fmt.int(silver.num_input_rows)} records in the last batch` : "streaming job not running"} />
-          <Stat label="Rejected, 24 h" value={fmt.int(quality.data?.totals.rejected)} hint={`${fmt.int(quality.data?.totals.duplicates)} duplicates removed`} />
+            hint={silver ? `${fmt.int(silver.num_input_rows)} records in the last batch` : streaming.data ? "streaming job not running" : streaming.error ? "state unknown" : "loading"} />
+          <Stat label="Rejected, 24 h" value={fmt.int(quality.data?.totals.rejected)} hint={quality.data ? `${fmt.int(quality.data.totals.duplicates)} duplicates removed` : quality.error ? "state unknown" : "loading"} />
           <Stat label="Late, 24 h" value={fmt.int(quality.data?.totals.late)} hint="arrived over 10 min after the event" />
           <Stat label="Edits scored" value={fmt.int(snapshot.totals.edits_scored ?? 0)}
             hint={snapshot.scoring_error ? "scoring unavailable, see below" : `${fmt.int(snapshot.totals.edits_flagged ?? 0)} flagged since ${fmt.time(snapshot.since)}`} />
