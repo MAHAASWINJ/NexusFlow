@@ -132,13 +132,20 @@ export function Disconnected({ detail }: { detail?: string }) {
   );
 }
 
+export const noModel = (message: string) => /no champion version/.test(message);
+
+/** A model that did not pass its quality gate, or is not trained yet, is a state and not a malfunction. */
+export function NoModel() {
+  return <Empty title="No model in service" hint="No trained version has passed its quality gate yet. The Model registry page shows why." />;
+}
+
 /** Renders loading / error / empty states around a request, or the children with its data. */
 export function Async<T>({ state, children, isEmpty, emptyHint }: {
   state: ApiState<T>; children: (data: T) => ReactNode; isEmpty?: (data: T) => boolean; emptyHint?: string;
 }) {
-  if (state.error && state.data === undefined && state.error.status === 503 && /no champion version/.test(state.error.message)) {
-    // A model that did not pass its quality gate is a result, not a malfunction.
-    return <Empty title="No model in service" hint="No trained version has passed its quality gate yet. The Model registry page shows why." />;
+  if (state.error && state.data === undefined && noModel(state.error.message)) return <NoModel />;
+  if (state.error && state.data === undefined && state.error.status === 503 && /start the observability group/.test(state.error.message)) {
+    return <Empty title="Prometheus is not running" hint="This history is optional. Start it with: python -m nexusflow.stack up observability" />;
   }
   if (state.error && state.data === undefined) return <ErrorState message={state.error.message} onRetry={state.reload} />;
   if (state.data === undefined) return <Loading />;

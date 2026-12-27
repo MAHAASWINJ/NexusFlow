@@ -5,7 +5,7 @@ import { fmt } from "../lib/format";
 import { useLive } from "../lib/live";
 import { BarSeriesChart, LineSeriesChart } from "../components/charts";
 import { currentIndicator, ModeBadge, useSources, type SourceRow } from "../components/source";
-import { Async, Card, DataTable, Disconnected, ErrorState, Loading, PageHeader, Stat, StatusBadge } from "../components/ui";
+import { Async, Card, DataTable, Disconnected, ErrorState, Loading, NoModel, noModel, PageHeader, Stat, StatusBadge } from "../components/ui";
 
 type Row = Record<string, unknown>;
 const signed = (v: unknown) => (typeof v === "number" ? `${v > 0 ? "+" : ""}${fmt.int(v)}` : "—");
@@ -39,7 +39,7 @@ export function LiveOperations() {
           <Stat label="Late, 24 h" value={fmt.int(quality.data?.totals.late)} hint="arrived over 10 min after the event" />
           <Stat label="Edits scored" value={fmt.int(snapshot.totals.edits_scored ?? 0)}
             hint={snapshot.scoring_error ? "scoring unavailable, see below" : `${fmt.int(snapshot.totals.edits_flagged ?? 0)} flagged since ${fmt.time(snapshot.since)}`} />
-          {snapshot.scoring_error && <div className="col-span-2 lg:col-span-4"><ErrorState message={`Live scoring: ${snapshot.scoring_error}`} /></div>}
+          {snapshot.scoring_error && !noModel(snapshot.scoring_error) && <div className="col-span-2 lg:col-span-4"><ErrorState message={`Live scoring: ${snapshot.scoring_error}`} /></div>}
           <Card title="Live records per second" subtitle="Arrival in Kafka, last 5 minutes" className="col-span-2">
             <LineSeriesChart data={snapshot.throughput} x="t" label="Live records per second" area height={220}
               xFormat={(v) => fmt.time(new Date(Number(v) * 1000).toISOString())} series={[{ key: "live", label: "Live records", format: fmt.int }]} />
@@ -131,7 +131,7 @@ export function EditRisk() {
       </Async>
       <div className="grid gap-4 lg:grid-cols-2">
         <Card title="Flagged just now" subtitle="At or above the model's decision threshold">
-          {!snapshot ? <Loading /> : snapshot.scoring_error ? <ErrorState message={snapshot.scoring_error} /> : (
+          {!snapshot ? <Loading /> : snapshot.scoring_error ? (noModel(snapshot.scoring_error) ? <NoModel /> : <ErrorState message={snapshot.scoring_error} />) : (
             <DataTable rows={snapshot.recent_risky_edits as unknown as Row[]} max={15} empty="Nothing flagged since the API started" columns={[
               { key: "title", label: "Page", render: (r) => <span className="line-clamp-1 break-all">{String(r.title)}</span> },
               { key: "user_kind", label: "Author" }, { key: "delta", label: "Bytes", align: "right", render: (r) => signed(r.delta) },

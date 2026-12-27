@@ -90,6 +90,8 @@ def publish_burst(n: int, seed: int) -> list:
 
 
 def test_hard_kill_and_restart_neither_loses_nor_duplicates(tmp_path):
+    if get_settings().data_mode != "synthetic":
+        pytest.skip("publishes generated events: run it on a separate installation with DATA_MODE=synthetic")
     if supervisor() is None:
         pytest.skip("streaming job is not running (python -m nexusflow.stack up streaming)")
     seed = random.randint(10_000, 10_000_000)

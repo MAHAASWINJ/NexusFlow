@@ -24,17 +24,20 @@ def test_replay_one_day_of_bronze_into_an_isolated_topic(kafka_topics):
     if bronze.num_rows == 0:
         pytest.skip("Bronze is empty; start the streaming job and publish events first")
     day = pc.max(bronze.column("ingest_date")).as_py()
-    expected = bronze.filter(
-        pc.and_(pc.equal(bronze.column("ingest_date"), day), pc.equal(bronze.column("topic"), Topics.TRANSACTIONS))
-    )
+    today = bronze.filter(pc.equal(bronze.column("ingest_date"), day))
+    counts = {r["values"]: r["counts"] for r in pc.value_counts(today.column("topic")).to_pylist()}
+    topic = min(counts, key=lambda t: counts[t])  # the smallest: a live lake can hold very many records per day
+    expected = today.filter(pc.equal(today.column("topic"), topic))
 
     with pytest.raises(ValueError):  # replaying into the live topics needs an explicit opt-in
-        replay_bronze(kafka_topics.bootstrap, date_from=day, date_to=day, target_topic=lambda t: t)
+        replay_bronze(
+            kafka_topics.bootstrap, date_from=day, date_to=day, topics=[Topics.TRANSACTIONS], target_topic=lambda t: t
+        )
     stats = replay_bronze(
         kafka_topics.bootstrap,
         date_from=day,
         date_to=day,
-        topics=[Topics.TRANSACTIONS],
+        topics=[topic],
         target_topic=lambda t: kafka_topics.replay,
     )
     assert stats[kafka_topics.replay] == expected.num_rows and stats["undelivered"] == 0

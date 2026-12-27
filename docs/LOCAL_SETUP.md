@@ -1,6 +1,7 @@
 # Local setup
 
-NexusFlow runs entirely on your machine: no cloud account, API key, Docker or administrator rights.
+NexusFlow runs on your machine: no cloud account, API key, Docker or administrator rights. The default live source
+needs internet access.
 Every service is an ordinary process managed by `python -m nexusflow.stack`, bound to 127.0.0.1.
 
 ## 1. Prerequisites
@@ -21,12 +22,10 @@ How they are found:
 - **Node.js:** needed only to build the dashboard. Without it, the API runs without a UI.
 
 Tested platforms:
-- **Windows 10**, natively: day-to-day development. On 2026-12-26, a fresh clone ran
-  `python scripts/quickstart.py --verify` to completion: Kafka downloaded and verified, 204,837 events
-  streamed, 80/80 dbt nodes, both models trained (purchase PR-AUC 0.953, fraud 0.903) and the
-  11-step end-to-end check passed (`pip install` was not repeated in that test).
-- **Ubuntu (GitHub Actions)**: the CI quickstart job runs every step below from a fresh clone.
-- **macOS:** the code paths exist (Homebrew paths, `java_home`), but it has not been run on a Mac.
+- **Windows 10**, natively: day-to-day development and every check in [STATUS.md](STATUS.md).
+- **Ubuntu (GitHub Actions)**: the CI quickstart job runs the quickstart with generated data from a fresh clone. It last passed for version 2; the current
+  version has not been pushed.
+- **macOS:** the code paths exist (Homebrew paths, `java_home`), and a CI job for it is written, but it has not been run on a Mac.
 
 ## 2. Install
 
@@ -44,37 +43,47 @@ mostly PySpark, Prefect, MLflow and Feast.
 ## 3. One command: quickstart
 
 ```bash
-python scripts/quickstart.py            # 14 days of history; --days 12 is the minimum
+python scripts/quickstart.py                 # live public edits, plus replayed real transactions
+python scripts/quickstart.py --no-replay     # the live stream only
+python scripts/quickstart.py --synthetic     # generated data, for development and tests
 ```
-
-It runs these steps, each idempotent, so a rerun continues where a failure stopped:
 
 | Step | Command it runs |
 |---|---|
 | Configuration with random local secrets | `python scripts/init_env.py` → `.env` (git-ignored) |
-| Download Kafka 3.9.1 and the Spark connector jars, checksum-verified | `python -m nexusflow.stack fetch` |
+| Download Kafka and the Spark connector jars, checksum-verified | `python -m nexusflow.stack fetch` |
 | PostgreSQL cluster, Kafka storage | `python -m nexusflow.stack init` |
 | Start PostgreSQL, Kafka, Spark streaming | `python -m nexusflow.stack up core streaming` |
-| Databases, schemas, topics | `python -m nexusflow.bootstrap` |
-| Simulated history (reproducible: seed 7) | `python -m nexusflow.events.publish --mode backfill --days 14 --rate 0.3 --seed 7` |
-| Wait until Spark has processed every record | (built in) |
-| Warehouse load, quality gate, dbt models and tests | `python -m orchestration.flows warehouse_pipeline` |
-| Feature store | `python -m nexusflow.features.store apply`, then `materialize` |
-| Train, evaluate, register both models | `python -m nexusflow.ml.train_purchase`, `python -m nexusflow.ml.train_fraud` |
-| Build the dashboard | `npm ci && npm run build` in `frontend/` |
-| Start the API and dashboard; create user `admin` | `python -m nexusflow.stack up app` |
+| Check and start the live source | `python -m nexusflow.connectors.run check`, then `stack up sources` |
+| Replay the public transaction datasets (BATCH) | `python -m nexusflow.events.publish --source replay --mode backfill` |
+| Load, quality gate, dbt, features | `python -m orchestration.flows warehouse_pipeline`, `python -m nexusflow.features.store ...` |
+| Train the card-fraud and purchase models | `python -m nexusflow.ml.train_cards`, `train_purchase` |
+| Download edit history in the background | `python -m nexusflow.connectors.run history --days 4` |
+| Dashboard, API, user `admin` | `python -m nexusflow.stack up app` |
 
-Then open **http://127.0.0.1:18000** and sign in as `admin`. The password is in
-`data/quickstart-admin.txt`, which is local and git-ignored. Add `--verify` to finish with the 11-step
-end-to-end check (`scripts/e2e.py`).
+Open **http://127.0.0.1:18000** and sign in as `admin`. The password is in `data/quickstart-admin.txt`, which is
+local and git-ignored.
+
+**If the live source cannot be reached, the script stops with the reason.** It never continues with generated data.
+
+**The edit model comes later.** Wikimedia's rate limit stretches four days of history over several hours. When
+`data/run/history.log` says it is finished:
+
+```bash
+python -m orchestration.flows warehouse_pipeline
+python -m nexusflow.features.store materialize
+python -m nexusflow.ml.train_edits
+```
+
+Live edits are scored from then on, if the model passes its gates.
 
 ## 4. Day to day
 
 ```bash
 python -m nexusflow.stack status                          # every service: state, port, memory
-python -m nexusflow.stack up all                          # core, streaming, orchestration (Prefect), app
+python -m nexusflow.stack up all                          # core, streaming, sources, orchestration (Prefect), app
 python -m nexusflow.stack up observability                # Prometheus :19090 + Grafana :13000 (needs: stack fetch --observability)
-python -m nexusflow.events.publish --mode realtime --rate 2   # live events; watch the Live stream page
+python -m nexusflow.stack up sources                      # the live source; `down ingest` disconnects it
 python -m nexusflow.stack logs spark-streaming -n 100
 python -m nexusflow.stack down                            # stop everything
 python -m nexusflow.api.security create-user alice --role analyst   # more dashboard users
@@ -88,6 +97,7 @@ python -m nexusflow.api.security create-user alice --role analyst   # more dashb
 | Spark UI | http://127.0.0.1:14040 |
 | PostgreSQL | 127.0.0.1:15432 (user and password in `.env`) |
 | Kafka | 127.0.0.1:19092 |
+| Webhook receiver, the only port to expose through a tunnel | 127.0.0.1:18010 |
 
 All state lives in `data/`. To start over: `python -m nexusflow.stack down`, delete `data/`, and run
 the quickstart again. Ports can be changed in `.env`.
@@ -98,7 +108,8 @@ the quickstart again. Ports can be changed in `.env`.
 python scripts/ci.py                         # what CI runs: lint, types, unit tests, audits, builds, contracts, dbt
 pytest tests/unit                            # no services needed
 pytest tests/integration                     # with the stack running
-python scripts/e2e.py                        # 11 steps against the running platform, with timings
+python scripts/verify_live.py                # 12 checks with real live edits
+python scripts/e2e.py                        # 11 steps with generated data (DATA_MODE=synthetic only)
 python scripts/ci.py ui                      # every dashboard page in headless Chrome or Edge
 ```
 
@@ -106,6 +117,8 @@ python scripts/ci.py ui                      # every dashboard page in headless 
 
 - **Distributed profile:** 3 Kafka brokers and a Spark master with 2 workers, on this machine.
   `python -m nexusflow.stack up distributed` ([distributed.md](distributed.md)).
+- **Your Shopify store:** [shopify.md](shopify.md). WooCommerce, Stripe, generic webhooks and files:
+  [DATA_PIPELINES.md](DATA_PIPELINES.md).
 - **AWS integrations:** Amazon S3 and MSK with IAM, using your existing resources
   ([AWS_SETUP.md](AWS_SETUP.md)). Off unless configured.
 

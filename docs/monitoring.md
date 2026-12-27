@@ -1,4 +1,4 @@
-# Monitoring (Phase 6)
+# Monitoring
 
 Three separate questions, answered separately (`nexusflow/monitoring/drift.py`, every 30 minutes via
 the `monitoring` Prefect flow, or on demand from the dashboard's Drift page):
@@ -8,6 +8,7 @@ the `monitoring` Prefect flow, or on demand from the dashboard's Drift page):
 | Have the model's **inputs** changed? (data drift) | PSI per feature against the champion's training reference (`reference.json`, quantile bins); two-sample KS test for numeric features | no |
 | Have the model's **outputs** changed? (prediction drift) | PSI of the score distribution against training scores | no |
 | Is the model still **right**? (performance) | precision / recall / PR-AUC of logged fraud decisions joined with labels that arrived later | yes (30 min – 6 h delay) |
+| Do live edit predictions match what happened? | the same, for `edit-revert-risk` against Wikimedia's revert tag; only edits older than 72 h, at least 500 of them with 20 reverts | yes (days) |
 
 Thresholds come from `.env`: PSI ≥ 0.10 is a warning, ≥ 0.25 an alert; alerts land in
 `monitoring.alerts` and on the dashboard. Current inputs are the last 24 hours of logged
@@ -17,6 +18,8 @@ champion.
 Cumulative "to date" features (tenure, events / purchases / countries to date, days since last
 purchase) grow with the age of the data by construction, so their PSI is reported as information
 and never graded into an alert.
+
+The examples below come from generated data (version 2).
 
 ## Verification: an injected shift (2026-12-26)
 

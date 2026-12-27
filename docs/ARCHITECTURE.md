@@ -1,7 +1,7 @@
 # Architecture
 
 Seven views of the same system: components, the path of one event, deployments, the data model, the ML
-lifecycle, security, and failure and recovery. Every element shown exists in the repository. Where a
+lifecycle, security, and failure and recovery. Every element shown exists in the repository. What has been verified, and how, is in [STATUS.md](STATUS.md). Where a
 view covers something designed but never run (AWS), it says so. Decisions behind the views are in
 [adr/](adr/README.md); the generated table-level lineage is in [lineage.md](lineage.md).
 
@@ -10,9 +10,16 @@ view covers something designed but never run (AWS), it says so. Decisions behind
 ```mermaid
 flowchart LR
   subgraph Sources
-    GEN["Event generator<br/>(sessions, fraud ground truth,<br/>injected faults, v1/v2 schemas)"]
+    LIVE["Wikimedia EventStreams<br/>LIVE, default"]
+    BATCH["Edit history, public datasets,<br/>files: BATCH"]
+    HOOK["Shopify, WooCommerce, Stripe,<br/>generic webhooks: optional"]
+    GEN["Generator<br/>SYNTHETIC, tests only"]
   end
+  CON["Connectors<br/>cursor, retry, provenance"]
+  REC["Webhook receiver<br/>own process, signature check"]
   subgraph Kafka["Kafka (KRaft)"]
+    T0[wiki.edits]
+    T4[shopify.raw]
     T1[ecommerce.activity]
     T2[ecommerce.transactions]
     T3[ecommerce.labels]
@@ -20,11 +27,11 @@ flowchart LR
   end
   subgraph Spark["Spark Structured Streaming (one application, 6 queries)"]
     BR[Bronze]
-    SI[Silver<br/>validate, de-duplicate,<br/>watermark]
+    SI[Silver<br/>validate, de-duplicate]
     QU[Quarantine]
     GO[Gold<br/>1-min metrics, 5-min customer,<br/>product windows]
   end
-  LAKE[("Parquet lakehouse<br/>bronze / silver / quarantine / gold")]
+  LAKE[("Parquet lakehouse, local or S3<br/>bronze / silver / quarantine / gold")]
   subgraph PG["PostgreSQL"]
     RAW[(raw)]
     DBT[(staging, intermediate,<br/>marts, features)]
@@ -35,12 +42,17 @@ flowchart LR
   TRAIN["Training<br/>configs/ml/*.toml"]
   REG["MLflow registry<br/>champion / challenger"]
   API["FastAPI<br/>analytics, scoring,<br/>monitoring, auth"]
-  UI["React dashboard<br/>(18 pages)"]
+  UI["React dashboard"]
   PREF["Prefect flows<br/>load, quality gate, dbt,<br/>Gold batch, train, materialize,<br/>drift, monitoring"]
   OBS["Prometheus + Grafana<br/>14 alert rules"]
 
-  GEN -->|idempotent producer, acks=all| T1 & T2 & T3
-  T1 & T2 --> BR & SI & QU
+  LIVE & BATCH --> CON
+  HOOK --> REC
+  GEN -.-> CON
+  CON & REC -->|idempotent producer, acks=all| T0 & T1 & T2 & T3
+  REC --> T4
+  T0 & T1 & T2 --> BR & SI & QU
+  T4 --> BR
   SI --> GO
   QU -. invalid records .-> DLQ
   BR & SI & QU & GO --> LAKE
@@ -63,7 +75,8 @@ flowchart LR
 
 | Component | Code | Doc |
 |---|---|---|
-| Generator, producer, consumer, DLQ, replay | `nexusflow/events`, `nexusflow/kafka` | [data-engineering.md](data-engineering.md) |
+| Source connectors, webhook receiver | `nexusflow/connectors`, `nexusflow/api/receiver.py` | [DATA_PIPELINES.md](DATA_PIPELINES.md), [shopify.md](shopify.md) |
+| Events, producer, consumer, DLQ, replay, reconciliation | `nexusflow/events`, `nexusflow/kafka` | [data-engineering.md](data-engineering.md) |
 | Event contracts (JSON Schema, compatibility gate) | `nexusflow/events/contracts.py`, `contracts/events/` | [data-engineering.md](data-engineering.md) |
 | Streaming job | `streaming/` | [data-engineering.md](data-engineering.md) |
 | Warehouse load and dbt | `nexusflow/warehouse`, `warehouse/dbt` | [warehouse-and-orchestration.md](warehouse-and-orchestration.md) |
@@ -73,40 +86,42 @@ flowchart LR
 | Orchestration | `orchestration/` | [warehouse-and-orchestration.md](warehouse-and-orchestration.md) |
 | Runtime | `nexusflow/stack.py`, `deploy/compose`, `infra/aws` | [runbook.md](runbook.md), [distributed.md](distributed.md), [aws.md](aws.md) |
 
-## 2. One event, end to end
+## 2. One live edit, end to end
 
 ```mermaid
 sequenceDiagram
   autonumber
-  participant G as Generator / producer
+  participant W as Wikimedia
+  participant C as Connector
   participant K as Kafka
   participant S as Spark (30 s trigger)
   participant L as Lake (Parquet)
-  participant W as PostgreSQL + dbt (hourly)
+  participant P as PostgreSQL + dbt (hourly)
   participant F as Feast
-  participant A as API
-  G->>K: payment.completed, key customer_id (idempotent, acks=all)
-  K-->>A: live consumer: score with fraud champion, log prediction
+  participant A as API and dashboard
+  W->>C: edit saved (server-sent event)
+  C->>K: page_edited, source and data_mode, acks=all
+  C->>P: cursor, only after Kafka acknowledged
+  K-->>A: live consumer
+  A->>F: what the author and page did before
+  A->>P: revert risk, model version, latency
   S->>K: micro-batch: read new offsets
-  S->>S: parse + validate (coalesced before Python)
   alt valid
-    S->>L: Silver (de-duplicated on event_id, late flag)
-    S->>L: Gold windows (event time, 10-min watermark)
+    S->>L: Silver, one row per event_id
   else invalid
-    S->>L: Quarantine (every reason, Kafka coordinates)
+    S->>L: Quarantine, every reason
     S->>K: DLQ copy
   end
-  W->>L: incremental load (manifest: each file once)
-  W->>W: upsert raw.events on event_id, dbt build, 59 tests
-  F->>W: materialize newest feature rows to the online store
-  K-->>W: fraud label 30 min to 6 h later → raw.fraud_labels
-  A->>W: live precision/recall once labels join the logged predictions
+  P->>L: load new files (manifest: each file once)
+  P->>P: quality gate, dbt build
+  F->>P: materialize the newest features
+  W->>C: somebody reverted the edit (hours or days later)
+  C->>K: confirmed outcome
+  A->>P: compare the prediction with the outcome
 ```
 
-Measured latency from producer to readable in committed Silver (20 events/s, 2,400 events, one run
-each): p50 36.5 s and p95 51 s after the coalesce change, against p50 96 s before. The 30 s trigger
-and six queries sharing one core make up most of what remains. Repeated runs are in
-[benchmarks.md](benchmarks.md).
+A failed connection shows as DISCONNECTED on every page, with the error and the time of the last successful
+ingestion. Measured delays: [benchmarks.md](benchmarks.md).
 
 ## 3. Deployments
 
@@ -119,6 +134,7 @@ flowchart TB
     N3["Spark local[1]<br/>(supervised)"]
     N4["Prefect :14200 + flows"]
     N5["API :18000 (+ dashboard)"]
+    N7["Live connector<br/>Webhook receiver :18010"]
     N6["Prometheus :19090<br/>Grafana :13000"]
   end
   subgraph Dist["Distributed profile — stack up distributed, or deploy/compose/distributed.yml"]
@@ -131,7 +147,7 @@ flowchart TB
     A1["ALB + WAF"] --> A2["ECS Fargate: api"]
     A3["ECS: streaming"] --> A4["S3 lake + Glue"]
     A5["ECS: flows"]
-    A2 & A3 & A5 --> A6["MSK"] & A7["RDS PostgreSQL"]
+    A2 & A3 & A5 --> A6["MSK"] & A7["RDS PostgreSQL"] & A9["EFS<br/>checkpoints, artifacts"]
     A8["Secrets Manager, KMS,<br/>CloudWatch alarms"]
   end
 ```
@@ -258,10 +274,10 @@ features at the same moment. Results and gates are in [ML_PIPELINE.md](ML_PIPELI
 ```mermaid
 flowchart LR
   U["Browser"] -->|POST /auth/login<br/>rate-limited 10/min| AUTH["scrypt hash check<br/>auth.users"]
-  AUTH -->|JWT HS256, 30 min| U
+  AUTH -->|JWT HS256, 30 min,<br/>revocable session| U
   U -->|Bearer token| MW["API middleware<br/>rate limit, security headers, CSP"]
   SVC["Scripts, tests, flows"] -->|service token<br/>(never admin)| MW
-  MW --> RBAC{"role → permission<br/>viewer: read<br/>analyst: + predict<br/>service: + operate<br/>admin: + admin"}
+  MW --> RBAC{"role → permission<br/>viewer: read<br/>analyst, service:<br/>+ predict, operate<br/>admin: + admin"}
   RBAC --> EP["endpoints"]
   MW --> AUD["monitoring.audit_log<br/>every mutating request"]
   ENV[".env (git-ignored)<br/>JWT_SECRET, passwords"] -.-> AUTH

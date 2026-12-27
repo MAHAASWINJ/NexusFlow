@@ -1,0 +1,30 @@
+{
+  "measured_at": "2026-12-27T09:22:29.066278+00:00",
+  "window_minutes": 20.0,
+  "conditions": {
+    "trigger": "30 seconds",
+    "cpu_percent": 15.9,
+    "memory_available_mb": 1242,
+    "logical_cpus": 8
+  },
+  "source_to_kafka_s": {
+    "n": 3516,
+    "p50": 1.347,
+    "p95": 2.408,
+    "p99": 2.763,
+    "max": 3.461
+  },
+  "edit_to_silver_s": {
+    "n": 3516,
+    "p50": 33.904,
+    "p95": 47.96,
+    "p99": 51.135,
+    "max": 54.502
+  },
+  "edit_to_prediction_s": {
+    "n": 0
+  },
+  "scoring_ms": {
+    "n": 0
+  }
+}

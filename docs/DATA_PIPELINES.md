@@ -75,7 +75,7 @@ python -m nexusflow.events.publish --source replay --mode backfill
 | Dataset | Content | Licence |
 |---|---|---|
 | [Online Retail II](https://doi.org/10.24432/C5CG6D) | every invoice line of a UK online shop, December 2009 to December 2011 | CC BY 4.0 |
-| [Credit Card Fraud](https://www.openml.org/d/1597) (Worldline and ULB) | two days of European card payments with confirmed fraud labels; 28 anonymised components | see the source |
+| [Credit Card Fraud](https://www.openml.org/d/1597) (Worldline and ULB) | two days of European card payments with confirmed fraud labels; 28 anonymised components | DbCL 1.0 |
 
 Both are shifted in time by a fixed amount, stored in `data/sources/replay.json`; the original time stays on each
 order. An invoice counts as paid when issued, because the shop's data has no payments. Fraud labels follow a fixed

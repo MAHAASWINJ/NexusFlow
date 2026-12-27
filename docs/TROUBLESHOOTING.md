@@ -27,8 +27,13 @@ entry below was hit and fixed during development.
 | Kafka stops with `AccessDeniedException` (Windows) | Windows cannot rename memory-mapped segments | `stack down kafka && stack up kafka`; data is kept. Never delete topics while Kafka runs |
 | A distributed-profile broker shuts its log directory after a hard kill (Windows) | Partitions without a topic id are treated as stray, and the rename fails | Start it with `stack up kafka-N`, which first moves such partitions aside ([distributed.md](distributed.md)) |
 | `train_purchase`: `need at least 5 labelled snapshot days` | Not enough history | Publish more: `python -m nexusflow.events.publish --mode backfill --days 14 --rate 0.3`, run the warehouse pipeline, then train |
-| Rerunning the quickstart with more `--days` still finds too little history | Silver keeps a 10-minute event-time watermark. Once live or recent events have passed through, much older backfilled events are too late for it, and are dropped from de-duplication and flagged, as streaming semantics require | Choose the history on the first run (default 14 days). To change it, start over: `stack down`, delete `data/`, run the quickstart again |
-| `/predict/fraud` returns 503 `train the models first` | No champion model registered | `python -m nexusflow.ml.train_fraud` |
+| Dashboard says DISCONNECTED | The live source is unreachable, or the `ingest` service is down. The page shows the error and the last successful time | `python -m nexusflow.connectors.run check`, `stack logs ingest`. It reconnects by itself and fetches what it missed |
+| `refused the client (403)` from Wikimedia | No contact in the User-Agent | Set `WIKIMEDIA_CONTACT` in `.env` |
+| Edit history: `HTTP 429` in the log | Wikimedia's rate limit | None needed: it waits as long as Wikimedia asks. After an interruption: `history --resume` |
+| `/edits`: no model in service | The edit model needs downloaded history | See [LOCAL_SETUP.md](LOCAL_SETUP.md#3-one-command-quickstart) |
+| A model is registered but not used | It did not pass its promotion gates | The Model registry page shows which. This is deliberate |
+| Records seem to be missing between Kafka and the warehouse | | `python -m nexusflow.kafka.reconcile` counts them, `--repair` recovers them |
+| `/predict/fraud` returns 503 `train the models first` | No champion model registered | `python -m nexusflow.ml.train_fraud` (generated data), `train_cards` or `train_edits` |
 | Dashboard shows "does not exist yet; run the warehouse pipeline" | The marts are not built | `python -m orchestration.flows warehouse_pipeline` |
 | Sign-in fails | No user, or the wrong password | `python -m nexusflow.api.security create-user admin --role admin`. The quickstart's password is in `data/quickstart-admin.txt` |
 | `ConnectionResetError: [WinError 10054]` from `asyncio` after a flow finished (Windows) | Python's Windows event loop logs this when Prefect's temporary server closes its socket | Harmless; the flow already completed. It does not appear when orchestration runs as a service (`stack up orchestration`) |
@@ -42,7 +47,8 @@ entry below was hit and fixed during development.
 | `InvalidClientTokenId` or `SignatureDoesNotMatch` | The access key is deactivated, deleted or mistyped. Create a new one, or use SSO |
 | `bucket ...: 404 ... (NexusFlow never creates buckets)` | Create the bucket yourself, or fix `NEXUSFLOW_LAKE_S3_URI` |
 | `KAFKA_AUTH=aws-msk-iam needs AWS_REGION` | Set `AWS_REGION` to the cluster's region |
-| `missing aws-msk-iam-auth-...jar` | `python -m nexusflow.stack fetch --aws` |
+| `missing aws-msk-iam-auth-...jar` or `hadoop-aws-...jar` | `python -m nexusflow.stack fetch --aws` |
+| `HADOOP_HOME and hadoop.home.dir are unset` while writing to S3 on Windows | Fixed: uploads are buffered in memory there. If you set `fs.s3a.fast.upload.buffer` yourself, keep `bytebuffer` |
 | `terraform validate` fails with `x509: certificate signed by unknown authority` in the plugin handshake | An antivirus intercepts Terraform's local plugin TLS. Exclude `terraform.exe` and the providers from HTTPS scanning, or rely on the CI job |
 
 ## Starting over
