@@ -80,6 +80,15 @@ PHASES = ("orders", "products", "inventory")
 WEBHOOK_PATH = "/api/v1/ingest/shopify"
 
 
+def is_test_store(client: Client, attempts: int = 6) -> bool:
+    """A development store cannot take real payments, so none of its orders is revenue."""
+    return _is_development(client.query(SHOP, attempts=attempts)["shop"])
+
+
+def _is_development(shop: dict[str, Any]) -> bool:
+    return bool((shop.get("plan") or {}).get("partnerDevelopment"))
+
+
 def _window(since: datetime, until: datetime) -> str:
     return f"updated_at:>='{since:%Y-%m-%dT%H:%M:%SZ}' updated_at:<'{until:%Y-%m-%dT%H:%M:%SZ}'"
 
@@ -126,8 +135,9 @@ class Backfill:
 
     name, mode = HISTORY_SOURCE, "batch"
 
-    def __init__(self, client: Client, since: datetime, until: datetime | None = None, salt: str = "") -> None:
-        self.client, self.salt = client, salt
+    def __init__(self, client: Client, since: datetime, until: datetime | None = None, salt: str = "",
+                 test_store: bool = False) -> None:  # fmt: skip
+        self.client, self.salt, self.test_store = client, salt, test_store
         self.since, self.until = since, until or datetime.now(UTC).replace(microsecond=0)
         if self.since >= self.until:
             raise ConfigurationError("the backfill window is empty")
@@ -138,7 +148,7 @@ class Backfill:
     def _convert(self, phase: str, node: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
         if phase == "orders":
             order = full_order(self.client, node)
-            return order, mapping.order_events(order, self.salt)
+            return order, mapping.order_events(order, self.salt, self.test_store)
         if phase == "products":
             product = mapping.product_node(node)
             return product, [mapping.product(product)]
@@ -178,7 +188,8 @@ class Backfill:
                 yield Batch(records, json.dumps({"window": window, **state}), len(nodes), last_event_at=last)
 
 
-def reconcile(client: Client, conn: Any, producer: Any, since: datetime, until: datetime, salt: str) -> dict[str, int]:
+def reconcile(client: Client, conn: Any, producer: Any, since: datetime, until: datetime, salt: str,
+              test_store: bool = False) -> dict[str, int]:  # fmt: skip
     """Compares orders changed in the window with the warehouse and publishes the events it lacks.
 
     Status snapshots are compared by the newest one only: intermediate states missed during an outage cannot be
@@ -188,7 +199,7 @@ def reconcile(client: Client, conn: Any, producer: Any, since: datetime, until: 
     for nodes, _ in pages(client, ORDERS, "orders", _window(since, until), None):
         for node in nodes:
             order = full_order(client, node)
-            events = mapping.order_events(order, salt)
+            events = mapping.order_events(order, salt, test_store)
             ids = [ev["event_id"] for ev in events]
             known = {str(r[0]) for r in conn.execute("SELECT event_id FROM raw.events WHERE event_id = ANY(%s::uuid[])", (ids,))}  # noqa: E501  # fmt: skip
             lost = [ev for ev in events if ev["event_id"] not in known]
@@ -263,7 +274,7 @@ def status(client: Client) -> dict[str, Any]:
     mine = {x["topic"]: x["uri"] for x in subscriptions(client) if str(x["uri"]).endswith(WEBHOOK_PATH)}
     return {
         "shop": shop["name"], "currency": shop["currencyCode"],
-        "development_store": bool((shop.get("plan") or {}).get("partnerDevelopment")),
+        "development_store": _is_development(shop),
         "subscribed": sorted(t for t, e in mapping.TOPICS.items() if e in mine),
         "not_subscribed": sorted(t for t, e in mapping.TOPICS.items() if e not in mine),
     }  # fmt: skip

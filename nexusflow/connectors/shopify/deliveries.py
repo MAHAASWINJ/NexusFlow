@@ -78,7 +78,7 @@ def publish(producer: Any, webhook_id: str, topic: str, payload: dict[str, Any],
 
 
 def replay(conn: Any, producer: Any, salt: str, *, since: datetime | None = None, webhook_id: str | None = None,
-           unpublished_only: bool = True) -> dict[str, int]:  # fmt: skip
+           unpublished_only: bool = True, test_store: bool = False) -> dict[str, int]:  # fmt: skip
     """Publishes stored deliveries again. Event ids do not change, so what already arrived is not counted twice.
 
     Payloads are stored without personal data, so a replayed order has the same customer key only because
@@ -99,7 +99,7 @@ def replay(conn: Any, producer: Any, salt: str, *, since: datetime | None = None
     ).fetchall()  # fmt: skip
     out = {"selected": len(rows), "published": 0, "ignored": 0, "events": 0}
     for ident, topic, triggered, payload in rows:
-        events = mapping.webhook_events(topic, payload, triggered and format_timestamp(triggered), salt)
+        events = mapping.webhook_events(topic, payload, triggered and format_timestamp(triggered), salt, test_store)
         publish(producer, ident, topic, payload, events, timeout=30)
         finish(conn, ident, "published" if events else "ignored", len(events))
         conn.execute("UPDATE monitoring.webhook_deliveries SET replays = replays + 1 "

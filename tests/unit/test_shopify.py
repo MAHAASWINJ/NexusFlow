@@ -427,6 +427,9 @@ def receiver(monkeypatch):
     monkeypatch.setattr(ingest, "_producer", lambda: producer)
     monkeypatch.setattr(ingest, "_state", lambda source: state)
     monkeypatch.setattr(ingest, "_shopify_ledger", lambda: None)
+    monkeypatch.setattr(ingest, "_store", {})
+    monkeypatch.setattr(ingest, "Client", lambda s: None)
+    monkeypatch.setattr(ingest.sync, "is_test_store", lambda client, attempts=6: False)
     monkeypatch.setattr(ingest, "audit", lambda *a, **k: None)
     monkeypatch.setattr(ingest.db, "pool", lambda: type("P", (), {"connection": lambda self: nullcontext()})())
     monkeypatch.setattr(ingest.deliveries, "receive", ledger.receive)
@@ -455,6 +458,53 @@ def test_verified_webhook_is_published_once_and_answered_with_200(receiver):
     assert [t for t, _, _ in producer.sent] == [Topics.SHOPIFY_RAW] + [Topics.TRANSACTIONS] * 3
     assert {v["data_mode"] for _, _, v in producer.sent} == {"live"}
     assert "example.org" not in json.dumps([v for _, _, v in producer.sent])
+
+
+def test_a_development_store_is_recognised(shop):
+    plan = lambda dev: {"shop": {**SHOP["shop"], "plan": {"partnerDevelopment": dev}}}  # noqa: E731
+    assert sync.is_test_store(shop({"Shop": lambda v: plan(True)})[1])
+    assert not sync.is_test_store(shop({"Shop": lambda v: plan(False)})[1])
+
+
+def test_nothing_from_a_development_store_is_revenue(receiver, monkeypatch):
+    """Shopify sends test=false for an order marked as paid by hand, also in a store that cannot take money."""
+    from nexusflow.api.routes import ingest
+
+    paid = {"id": 8, "order_id": 5001, "kind": "sale", "status": "success", "amount": "300.00", "currency": "SEK",
+            "gateway": "manual", "test": False, "processed_at": "2026-12-20T09:01:00Z"}  # fmt: skip
+    back = {"id": 6, "order_id": 5001, "processed_at": "2026-12-20T09:02:00Z",
+            "transactions": [{**paid, "kind": "refund"}]}  # fmt: skip
+    order = {**ORDER, "test": False}
+    full = {**order, "transactions": [paid], "refunds": [back], "cancelled_at": "2026-12-20T09:03:00Z"}
+    flags = lambda events: {ev["attributes"]["test"] for ev in events}  # noqa: E731
+    assert flags(mapping.order_events(full, SALT)) == {False}
+    assert flags(mapping.order_events(full, SALT, test_store=True)) == {True}
+
+    send, _, producer, _ = receiver
+    monkeypatch.setattr(ingest.sync, "is_test_store", lambda client, attempts=6: True)
+    for i, (topic, payload) in enumerate(
+        [
+            ("orders/create", order),
+            ("orders/updated", order),
+            ("order_transactions/create", paid),
+            ("refunds/create", back),
+        ]
+    ):
+        assert send(topic, payload, f"t-{i}").status_code == 200
+    assert flags(v for t, _, v in producer.sent if t != Topics.SHOPIFY_RAW) == {True}
+
+
+def test_an_order_waits_until_the_kind_of_store_is_known(receiver, monkeypatch):
+    from nexusflow.api.routes import ingest
+
+    def unreachable(client, attempts=6):
+        raise SourceError("cannot reach the store")
+
+    send, ledger, producer, _ = receiver
+    monkeypatch.setattr(ingest.sync, "is_test_store", unreachable)
+    assert send().status_code == 503 and producer.sent == []
+    monkeypatch.setattr(ingest.sync, "is_test_store", lambda client, attempts=6: True)
+    assert send().status_code == 200 and ledger.rows["w-1"]["status"] == "published"
 
 
 def test_forged_or_foreign_webhooks_leave_no_trace(receiver):

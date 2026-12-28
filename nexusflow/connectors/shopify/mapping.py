@@ -33,6 +33,7 @@ TOPICS = {  # webhook topic -> GraphQL enum value
     "inventory_levels/update": "INVENTORY_LEVELS_UPDATE",
     "app/uninstalled": "APP_UNINSTALLED",
 }
+MONEY_TOPICS = ("orders/", "order_transactions/", "refunds/")
 MAX_VARIANTS = 100
 
 # Personal data removed from raw payloads before they are stored anywhere. Country and province codes stay.
@@ -178,8 +179,20 @@ def inventory(lv: dict[str, Any]) -> dict[str, Any]:
                               "available": lv.get("available")})  # fmt: skip
 
 
-def order_events(o: dict[str, Any], salt: str) -> list[dict[str, Any]]:
+def as_test(record: dict[str, Any]) -> dict[str, Any]:
+    """An order, transaction or refund of a development store. Shopify flags only what went through its test gateway;
+    an order marked as paid by hand carries test=false there, although nobody can have paid."""
+    out = {**record, "test": True}
+    for part in ("transactions", "refunds"):
+        if isinstance(record.get(part), list):
+            out[part] = [as_test(x) for x in record[part]]
+    return out
+
+
+def order_events(o: dict[str, Any], salt: str, test_store: bool = False) -> list[dict[str, Any]]:
     """Everything known about an order read from the Admin API."""
+    if test_store:
+        o = as_test(o)
     out = [*order_created(o, salt), order_status(o, salt)]
     if o.get("cancelled_at"):
         out.append(cancelled(o, salt))
@@ -188,8 +201,11 @@ def order_events(o: dict[str, Any], salt: str) -> list[dict[str, Any]]:
     return out
 
 
-def webhook_events(topic: str, payload: dict[str, Any], triggered_at: str | None, salt: str) -> list[dict[str, Any]]:
+def webhook_events(topic: str, payload: dict[str, Any], triggered_at: str | None, salt: str,
+                   test_store: bool = False) -> list[dict[str, Any]]:  # fmt: skip
     """Empty for notifications that carry no fact the platform records (reported as ignored)."""
+    if test_store and topic.startswith(MONEY_TOPICS):
+        payload = as_test(payload)
     if topic == "orders/create":
         return [*order_created(payload, salt), order_status(payload, salt)]
     if topic in ("orders/updated", "orders/paid"):

@@ -7,6 +7,7 @@ import json
 import logging
 import re
 import threading
+import time
 from functools import lru_cache
 from typing import Any
 
@@ -19,9 +20,10 @@ from nexusflow.api import db
 from nexusflow.api.security import audit, require
 from nexusflow.config import get_settings
 from nexusflow.connectors import webhooks, woocommerce
-from nexusflow.connectors.base import Batch, SourceError, State
+from nexusflow.connectors.base import Batch, ConfigurationError, SourceError, State
 from nexusflow.connectors.shopify import SOURCE as SHOPIFY
-from nexusflow.connectors.shopify import deliveries, mapping
+from nexusflow.connectors.shopify import deliveries, mapping, sync
+from nexusflow.connectors.shopify.client import Client
 from nexusflow.events.schema import topic_for
 from nexusflow.events.validation import parse_timestamp
 from nexusflow.kafka.producer import EventProducer
@@ -32,6 +34,9 @@ router = APIRouter(prefix="/api/v1", tags=["ingest"])
 webhook_router = APIRouter(prefix="/api/v1", tags=["ingest"])  # the part the public receiver serves
 MAX_BODY = 2_000_000
 _produce_lock = threading.Lock()  # one flush at a time, so its result belongs to this request
+_store_lock = threading.Lock()
+_store: dict[str, Any] = {}
+STORE_CHECK_S = 3600
 PROVIDERS = ("shopify", "woocommerce", "stripe", "generic")
 
 
@@ -50,6 +55,21 @@ def _state(source: str) -> State:
 def _shopify_ledger() -> None:
     with db.pool().connection() as conn:
         run_ddl(conn, deliveries.DDL)
+
+
+def _shopify_test_store() -> bool:
+    """Asked of Shopify once an hour at most, because a webhook does not say what kind of store sent it."""
+    with _store_lock:
+        if not _store or time.monotonic() - _store["at"] >= STORE_CHECK_S:
+            try:
+                test = sync.is_test_store(Client(get_settings()), attempts=1)
+            except ConfigurationError as exc:  # only a webhook secret is set, or the app lost its access
+                log.warning(
+                    "cannot ask Shopify whether this is a development store (%s): its own test flags count", exc
+                )
+                test = False
+            _store.update(at=time.monotonic(), test=test)
+        return bool(_store["test"])
 
 
 def _secrets(provider: str) -> list[str]:
@@ -136,7 +156,12 @@ def _accept_shopify(request: Request, payload: Any) -> dict[str, Any]:
             )  # fmt: skip
             if not fresh:
                 return {"accepted": 0, "duplicate": True}
-            events = mapping.webhook_events(topic, payload, triggered, s.pseudonym_salt())
+            try:
+                test = topic.startswith(mapping.MONEY_TOPICS) and _shopify_test_store()
+            except SourceError as exc:  # better late than booked as revenue: Shopify sends it again
+                deliveries.finish(conn, ident, "failed", error=str(exc))
+                raise HTTPException(503, "not stored yet; please retry") from exc
+            events = mapping.webhook_events(topic, payload, triggered, s.pseudonym_salt(), test)
             try:
                 with _produce_lock:
                     # Shopify waits 5 seconds in total, so give up early enough to answer.

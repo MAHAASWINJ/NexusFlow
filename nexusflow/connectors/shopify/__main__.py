@@ -77,7 +77,8 @@ def execute(args: argparse.Namespace) -> object:
                 raise ConfigurationError("there is no interrupted backfill to resume")
             since, until = (datetime.fromisoformat(t) for t in saved["window"])
         try:
-            return dict(run(sync.Backfill(client, since, until, s.pseudonym_salt()), producer, state, max_failures=8))
+            source = sync.Backfill(client, since, until, s.pseudonym_salt(), sync.is_test_store(client))
+            return dict(run(source, producer, state, max_failures=8))
         except ConfigurationError as exc:
             state.failed(str(exc))
             raise
@@ -85,12 +86,13 @@ def execute(args: argparse.Namespace) -> object:
         conn.execute(deliveries.DDL)
         if args.cmd == "reconcile":
             window = now - timedelta(hours=args.hours), now
-            return sync.reconcile(Client(s), conn, producer, *window, salt=s.pseudonym_salt())
+            client = Client(s)
+            return sync.reconcile(client, conn, producer, *window, s.pseudonym_salt(), sync.is_test_store(client))
         since_ts = parse_timestamp(args.since) if args.since else None
         if args.since and since_ts is None:
             raise ConfigurationError(f"--since {args.since!r} is not an ISO-8601 time")
         return deliveries.replay(conn, producer, s.pseudonym_salt(), since=since_ts, webhook_id=args.id,
-                                 unpublished_only=not args.all)  # fmt: skip
+                                 unpublished_only=not args.all, test_store=sync.is_test_store(Client(s)))  # fmt: skip
 
 
 if __name__ == "__main__":
