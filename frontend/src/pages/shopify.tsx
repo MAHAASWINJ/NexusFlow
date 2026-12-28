@@ -2,7 +2,7 @@ import { useApi } from "../lib/api";
 import { fmt } from "../lib/format";
 import { BarSeriesChart } from "../components/charts";
 import { ModeBadge, type Indicator } from "../components/source";
-import { Async, Card, DataTable, Empty, ErrorState, PageHeader, Stat, StatusBadge } from "../components/ui";
+import { Async, Card, DataTable, Empty, ErrorState, Loading, PageHeader, Stat, StatusBadge } from "../components/ui";
 
 type Row = Record<string, unknown>;
 
@@ -30,12 +30,15 @@ export function Shopify() {
   return (
     <>
       <PageHeader title="Online shop" subtitle="Orders, payments, refunds, products and stock of the connected Shopify or WooCommerce shop, from its webhooks and API. Customers appear only as a hash.">
-        {s.data && <ModeBadge mode={woo && !s.data.configured ? woo.indicator : s.data.indicator} />}
+        {s.data && (s.data.configured || w.data) && <ModeBadge mode={woo && !s.data.configured ? woo.indicator : s.data.indicator} />}
       </PageHeader>
       {woo && <WooShop shop={woo} />}
       <Async state={s}>{(d) => {
         const shopify = Boolean(d.configured || d.webhooks || d.backfill);
-        return shopify || woo ? <Store status={d} shopify={shopify} /> : (
+        if (shopify || woo) return <Store status={d} shopify={shopify} />;
+        // This answer asks the shop itself and can take seconds. Until then nobody knows whether one is connected.
+        if (!w.data) return w.error ? <ErrorState message={w.error.message} onRetry={w.reload} /> : <Loading />;
+        return (
           <Card><Empty title="No shop connected" hint="Connect Shopify (docs/shopify.md) or a free WooCommerce shop (docs/woocommerce.md). Nothing is shown in its place." /></Card>
         );
       }}</Async>
