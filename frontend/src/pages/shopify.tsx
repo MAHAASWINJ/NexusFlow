@@ -95,10 +95,10 @@ function Store({ status: d, shopify }: { status: Status; shopify: boolean }) {
               {real.length ? real.map((t) => (
                 <Stat key={`${String(t.source)}-${String(t.currency)}`} label={`Net revenue, ${String(t.currency)}`} value={money(t.net_revenue, t.currency)}
                   hint={`${fmt.int(t.orders)} orders, ${money(t.refunds, t.currency)} refunded`} />
-              )) : <Stat label="Revenue" value="None" hint="only test orders so far" />}
+              )) : <Stat label="Real revenue" value="None" hint="only test orders so far" />}
               {test.map((t) => (
-                <Stat key={`test-${String(t.source)}-${String(t.currency)}`} label={`Test orders, ${String(t.currency)}`} value={fmt.int(t.orders)}
-                  hint={`${money(t.net_revenue, t.currency)} in test payments, not revenue`} />
+                <Stat key={`test-${String(t.source)}-${String(t.currency)}`} label={`Test revenue, ${String(t.source) === "shopify" ? "Shopify" : "WooCommerce"}`} value={money(t.net_revenue, t.currency)}
+                  hint={`${fmt.int(t.orders)} test orders, ${money(t.refunds, t.currency)} refunded. Not real money`} />
               ))}
             </div>
             <Card title="Orders and refunds per day" subtitle="Including test orders (UTC)">
