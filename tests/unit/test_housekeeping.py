@@ -74,7 +74,7 @@ def test_run_deletes_old_rotated_files_and_leaves_a_running_postgres_alone(tmp_p
 
 
 def test_lines_are_in_the_file_at_once_on_every_system(tmp_path, monkeypatch):
-    for system in ("linux", "darwin", sys.platform):
+    for system in {"linux", "darwin", sys.platform}:
         monkeypatch.setattr(housekeeping.sys, "platform", system)
         path = tmp_path / f"{system}.log"
         with housekeeping.open_log(path) as out:
