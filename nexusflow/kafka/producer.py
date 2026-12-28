@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 import logging
 import time
-from collections import Counter
+from collections import Counter, deque
 from datetime import UTC, datetime
 from typing import Any
 
@@ -51,6 +51,7 @@ class EventProducer:
         }
         self._producer = Producer(config)
         self.stats: Counter[str] = Counter()
+        self._failed: deque[tuple[bytes | str | None, bytes, list[tuple[str, bytes]]]] = deque()  # to dead-letter
 
     def _on_delivery(self, err: KafkaError | None, msg: Message) -> None:
         if err is None:
@@ -61,9 +62,16 @@ class EventProducer:
         if msg.topic() != self.dlq_topic:  # never loop on a failing DLQ
             errors = [f"delivery failed: {err.str()}"]
             record = dlq_record(original=msg.value(), errors=errors, stage="produce", source_topic=msg.topic())
-            self._produce_raw(self.dlq_topic, msg.key(), record, dlq_headers("produce", errors, msg.topic()))
+            # Only noted here: this runs inside poll() or flush(), and polling again from there crashes the process.
+            self._failed.append((msg.key(), record, dlq_headers("produce", errors, msg.topic())))
+        else:
+            self.stats["lost"] += 1
 
-    def _produce_raw(
+    def _dead_letter_failed(self) -> None:
+        while self._failed:
+            self._enqueue(self.dlq_topic, *self._failed.popleft())
+
+    def _enqueue(
         self, topic: str, key: bytes | str | None, value: bytes, headers: list[tuple[str, bytes]] | None = None
     ) -> None:
         while True:
@@ -73,7 +81,12 @@ class EventProducer:
             except BufferError:  # local queue full: serve delivery callbacks, then retry
                 self.stats["backpressure"] += 1
                 self._producer.poll(0.1)
-        self._producer.poll(0)
+
+    def _produce_raw(
+        self, topic: str, key: bytes | str | None, value: bytes, headers: list[tuple[str, bytes]] | None = None
+    ) -> None:
+        self._enqueue(topic, key, value, headers)
+        self.poll()
 
     def send(self, topic: str, key: str, value: dict[str, Any], *, stamp_ingestion: bool = True) -> None:
         """Serialize and enqueue one record; ``ingestion_timestamp`` is set to the current wall-clock time."""
@@ -114,11 +127,14 @@ class EventProducer:
     def poll(self, timeout: float = 0.0) -> None:
         """Serve delivery callbacks (for callers that wait between records)."""
         self._producer.poll(timeout)
+        self._dead_letter_failed()
 
     def flush(self, timeout: float = 60.0) -> int:
-        """Wait for outstanding deliveries; returns the number of records still undelivered."""
+        """Wait for outstanding deliveries; returns the number of records that are in no topic, not even the DLQ."""
+        lost = self.stats["lost"]
         deadline = time.monotonic() + timeout
         remaining = self._producer.flush(timeout)
-        while remaining and time.monotonic() < deadline:
+        while (remaining or self._failed) and time.monotonic() < deadline:
+            self._dead_letter_failed()
             remaining = self._producer.flush(max(0.0, deadline - time.monotonic()))
-        return remaining
+        return remaining + len(self._failed) + self.stats["lost"] - lost
