@@ -1,12 +1,12 @@
 # Connect a Shopify store
 
 NexusFlow reads your own store through Shopify's GraphQL Admin API and webhooks. A free development store
-is enough. It is optional: without credentials the dashboard's *Shopify store* page says NOT CONFIGURED and
+is enough. It is optional: without credentials the dashboard's *Online shop* page says NOT CONFIGURED and
 shows nothing in its place.
 
-**Verification status:** the connector has been tested against a local stand-in for the Admin API and against
-Shopify's published 2026-10 schema. It has **not yet been run against a real store**; see
-[What is verified](#what-is-verified).
+**Verification status:** on 28 December 2026 the connector ran against a real development store: login, products, stock
+levels, and subscriptions to product and stock webhooks. **Orders, payments and refunds have not been tested with a real
+store**, only with a local stand-in for the Admin API; see [What is verified](#what-is-verified).
 
 ## 1. Create the app
 
@@ -15,8 +15,8 @@ Shopify's published 2026-10 schema. It has **not yet been run against a real sto
    organization.
 2. Give the app version these Admin API scopes: `read_orders`, `read_products`, `read_inventory`,
    `read_locations`. Orders older than 60 days also need `read_all_orders`, which Shopify grants on request.
-3. Request access to **protected customer data** for the app (needed for order data, also on a development
-   store). NexusFlow needs no names, addresses, e-mails or phone numbers, so leave those fields out.
+3. Request access to **protected customer data** for the app: *Settings → Access requests*. It is needed for order data,
+   also on a development store; without it Shopify refuses the order, payment and refund webhooks. NexusFlow needs no names, addresses, e-mails or phone numbers, so leave those fields out.
 4. Release the version and install the app on the store.
 5. Copy the client id and client secret into `.env`:
 
@@ -109,8 +109,8 @@ The hourly warehouse pipeline runs a reconciliation when a store is configured. 
 
 ## Reading the numbers
 
-- **Test orders are never revenue.** Orders in a development store go through a test gateway. They are marked
-  `is_test` and shown apart from revenue.
+- **Test orders are never revenue.** They are marked `is_test` and shown apart from revenue. Every order, payment and
+  refund of a development store counts as a test, also one marked as paid by hand, which Shopify itself does not flag.
 - Revenue is money that moved: sales and captures minus refunds, in the shop's currency. No exchange rate is
   invented, so `amount_usd` is empty for other currencies.
 - Shopify records are kept out of the historical retail pages and models.
@@ -119,9 +119,13 @@ The hourly warehouse pipeline runs a reconciliation when a store is configured. 
 
 | Operation | Local stand-in, automated | Shopify's published schema | Real store |
 |---|---|---|---|
-| Client credentials token, renewal, wrong credentials | yes | n/a | **untested** |
-| Orders, products and inventory queries, pagination, resume | yes | queries are valid | **untested** |
-| Creating, moving and removing webhook subscriptions | yes | mutations and topics are valid | **untested** |
+| Client credentials token | yes | n/a | **yes** |
+| Token renewal, wrong credentials | yes | n/a | **untested** |
+| Products and inventory queries | yes | queries are valid | **yes**: 17 of 17 products, 28 stock levels |
+| Orders query | yes | query is valid | runs; the store had no orders yet |
+| Pagination, resume | yes | n/a | **untested** |
+| Creating webhook subscriptions | yes | mutations and topics are valid | **yes** for products, stock and uninstalling; the six order topics were refused until customer data access is approved |
+| Moving and removing them | yes | mutations are valid | **untested** |
 | HMAC, duplicates, retry after a Kafka outage, forged requests | yes, signed locally | n/a | **untested** with a request signed by Shopify |
 | Replay and reconciliation | yes, with a real PostgreSQL | n/a | **untested** |
 | Rate limits (`THROTTLED`, 429, query cost) | yes | n/a | **untested** |

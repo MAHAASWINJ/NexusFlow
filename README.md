@@ -1,6 +1,7 @@
 # NexusFlow: a real-time data and ML platform on real data, on one machine
 
 [![CI](https://github.com/MAHAASWINJ/NexusFlow/actions/workflows/ci.yml/badge.svg)](https://github.com/MAHAASWINJ/NexusFlow/actions/workflows/ci.yml)
+[![macOS](https://github.com/MAHAASWINJ/NexusFlow/actions/workflows/macos.yml/badge.svg)](https://github.com/MAHAASWINJ/NexusFlow/actions/workflows/macos.yml)
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 
 NexusFlow ingests a public live source, by default every edit on six Wikipedias as it happens, and takes it through
@@ -26,7 +27,8 @@ payment data for the fraud model comes from public datasets.
 | Wikipedia edits | **LIVE** | public edits, seconds after they are saved. They are not purchases and carry no revenue |
 | Retail invoices, card payments, edit history | **BATCH** | real, historical, public. Replayed, and never shown as live |
 | WooCommerce | LIVE once connected | a free, open-source shop, also on this machine ([guide](docs/woocommerce.md)). A local shop's orders are marked as test orders |
-| Shopify, Stripe, webhooks | LIVE once connected | your own records. Optional; **not yet tested with the real services** |
+| Shopify | LIVE once connected | your own store ([guide](docs/shopify.md)). Products and stock loaded from a real development store; **orders not yet tested with a real store** |
+| Stripe, other webhooks | LIVE once connected | your own records. Optional; **not yet tested with the real services** |
 | Generated events | **SYNTHETIC** | for tests and CI only. Never used unless you ask for it |
 
 If the live source goes away, the dashboard shows **DISCONNECTED**, the error and the last successful time. It does
@@ -121,7 +123,8 @@ Measured on a 4-core laptop with 7 GB of RAM. Every feature's state, including w
 |---|---|
 | Live check on real edits ([script](scripts/verify_live.py)) | 12 of 12 passed. After a forced disconnect the missed edits were fetched; none lost, none stored twice. The same held for a 76-minute sleep of the laptop |
 | WooCommerce, local shop ([script](scripts/verify_woocommerce.py)) | 16 of 16 passed: checkout, payment, refund, cancellation, stock, and an order whose webhook was lost |
-| Shopify, with a stand-in for the store ([script](scripts/verify_shopify.py)) | 19 of 19 passed. Proves NexusFlow's side only, not a real store |
+| Shopify, with a stand-in for the store ([script](scripts/verify_shopify.py)) | 19 of 19 passed. Proves NexusFlow's side only |
+| Shopify, real development store | connected; all 17 products and 28 stock levels in the warehouse. No orders tested yet |
 | Edit made → in Kafka | median 1.2 s, p95 2.3 s, p99 2.7 s |
 | Edit made → prediction | median 2.0 s, p95 3.4 s, p99 5.6 s |
 | Edit made → validated in Silver | median 32 s, p95 46 s; Spark runs every 30 s |
@@ -170,15 +173,15 @@ python scripts/verify_live.py    # 12 checks on real live edits, including a dis
 python scripts/verify_woocommerce.py   # 16 checks: a purchase in the local shop, up to the dashboard's API
 ```
 
-GitHub runs the lint, type, unit, integration and browser checks on Linux, and part of them on macOS, for every push:
-[ci.md](docs/ci.md).
+GitHub runs the lint, type, unit, integration and browser checks on Linux for every push, and part of them on macOS in a workflow of their own, because GitHub sometimes has no
+free Mac: [ci.md](docs/ci.md).
 
 ## Limitations
 
 - **One machine.** The distributed profile shows failover, not scaling: several brokers and workers share one laptop.
 - **A reverted edit is not vandalism or fraud**, only an edit somebody undid.
 - **The retail purchase model did not beat its baseline**, so it is not in service.
-- **Not tested with the real service:** Shopify, Stripe, a WooCommerce shop on a web host.
+- **Not tested with the real service:** Shopify orders, Stripe, a WooCommerce shop on a web host.
 
 ## More
 
