@@ -9,7 +9,7 @@ Runs on every push to `main`, every pull request and on demand. Each job can be 
 |---|---|---|
 | Format and lint | `ruff format --check`, `ruff check` (pinned ruff 0.17.8) | `scripts/ci.py lint` |
 | Type check | mypy over `nexusflow`, `streaming`, `orchestration`, `scripts`, `benchmarks` (on Linux; Windows-only code paths use `sys.platform` checks so both platforms type-check) | `scripts/ci.py typecheck` |
-| Unit tests | 56 tests with coverage report (`coverage.xml` artifact) | `scripts/ci.py unit` |
+| Unit tests | `tests/unit` with coverage report (`coverage.xml` artifact) | `scripts/ci.py unit` |
 | Dependency audit | `pip-audit` on the installed lock file; `npm audit --omit=dev --audit-level=high` | `scripts/ci.py audit` |
 | Dashboard | `npm ci`, TypeScript check, production build | `scripts/ci.py frontend` |
 | dbt | `dbt parse` (models, tests and sources compile) | `scripts/ci.py dbt` |
