@@ -358,6 +358,15 @@ def test_finished_window_is_not_read_again_and_a_new_one_starts_over(shop):
     assert fake.calls[0][0] == "Orders"
 
 
+def test_customers_are_asked_for_only_with_their_scope(shop):
+    """A real store refuses the whole orders query otherwise."""
+    _, client, _ = shop()
+    assert sync.ORDERS.count("customer { id }") == 1
+    assert "customer" not in sync.orders_query(client)  # the stand-in grants read_orders only
+    client.scopes = "read_customers,read_orders"
+    assert sync.orders_query(client) == sync.ORDERS
+
+
 def test_orders_with_many_lines_are_complete(shop):
     node = order_node()
     line = node["lineItems"]["nodes"][0]

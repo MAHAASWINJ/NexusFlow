@@ -93,6 +93,15 @@ def _window(since: datetime, until: datetime) -> str:
     return f"updated_at:>='{since:%Y-%m-%dT%H:%M:%SZ}' updated_at:<'{until:%Y-%m-%dT%H:%M:%SZ}'"
 
 
+def orders_query(client: Client) -> str:
+    """Shopify refuses the whole query over the customer's id unless the app has ``read_customers``. It is optional:
+    without it an order read from the API has no customer key, and one that came by webhook keeps its own."""
+    client.token()  # the granted scopes come with it; unknown for a static token
+    if client.scopes is None or "read_customers" in client.scopes.split(","):
+        return ORDERS
+    return ORDERS.replace("customer { id } ", "")
+
+
 def pages(client: Client, document: str, root: str, filter_: str | None, after: str | None,
           size: int = 20) -> Iterator[tuple[list[dict[str, Any]], str | None]]:  # fmt: skip
     """(nodes, cursor to continue after them or None). Shrinks the page when a query would cost too much."""
@@ -161,7 +170,7 @@ class Backfill:
             saved = {"phase": PHASES[0], "after": None}
         if saved["phase"] == "done":
             return
-        document = {"orders": ORDERS, "products": PRODUCTS, "inventory": INVENTORY}
+        document = {"orders": orders_query(self.client), "products": PRODUCTS, "inventory": INVENTORY}
         for i, phase in enumerate(PHASES):
             if i < PHASES.index(saved["phase"]):
                 continue
@@ -196,7 +205,7 @@ def reconcile(client: Client, conn: Any, producer: Any, since: datetime, until: 
     read back from Shopify. Run it after a warehouse load; events still in transit are sent again harmlessly.
     """
     checked = expected = missing = 0
-    for nodes, _ in pages(client, ORDERS, "orders", _window(since, until), None):
+    for nodes, _ in pages(client, orders_query(client), "orders", _window(since, until), None):
         for node in nodes:
             order = full_order(client, node)
             events = mapping.order_events(order, salt, test_store)
