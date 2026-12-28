@@ -57,6 +57,18 @@ def reconcile_shopify(hours: int = 48) -> dict:
     return dict(result)  # type: ignore[call-overload]
 
 
+@task(retries=2, retry_delay_seconds=30)
+def sync_woocommerce(days: float = 2) -> dict:
+    """WooCommerce does not repeat a webhook that failed. Does nothing until a shop is configured."""
+    from nexusflow.connectors import woocommerce
+
+    if not woocommerce.configured(get_settings()):
+        return {"skipped": "no WooCommerce shop configured"}
+    result = woocommerce.run_sync(days)
+    get_run_logger().info("woocommerce sync: %s", result)
+    return dict(result)
+
+
 class DataQualityError(Exception):
     """A data-quality check failed: a data problem, which retrying cannot fix."""
 
@@ -136,7 +148,9 @@ def warehouse_pipeline(run_gold: bool = True, fail_on_dq_error: bool = True) -> 
     # Last, and not fatal: what it publishes is loaded by the next run, and a store outage must not stop the rest.
     shopify = reconcile_shopify(return_state=True)
     store = shopify.result(raise_on_failure=False)
+    woo = sync_woocommerce(return_state=True).result(raise_on_failure=False)
     return {
+        "woocommerce": woo if isinstance(woo, dict) else {"error": str(woo)},
         "shopify": store if isinstance(store, dict) else {"error": str(store)},
         "reconciliation": lake,
         "load": loaded,

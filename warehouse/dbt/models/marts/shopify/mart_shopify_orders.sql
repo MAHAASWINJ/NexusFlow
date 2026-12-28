@@ -28,6 +28,7 @@ money as (
 )
 select
     order_id,
+    split_part(order_id, ':', 1) as source,
     coalesce(s.order_name, c.attributes ->> 'name') as order_name,
     c.event_ts as created_at,
     s.updated_at,

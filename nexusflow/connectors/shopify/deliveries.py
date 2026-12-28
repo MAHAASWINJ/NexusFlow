@@ -33,27 +33,29 @@ CREATE TABLE IF NOT EXISTS monitoring.reconciliations (
 """  # noqa: E501
 
 
-def receive(conn: Any, webhook_id: str, topic: str, payload: dict[str, Any], *, shop_event: str | None = None,
-            version: str | None = None, triggered_at: str | None = None) -> bool:  # fmt: skip
+def receive(conn: Any, webhook_id: str, topic: str, payload: dict[str, Any], *, provider: str = "shopify",
+            shop_event: str | None = None, version: str | None = None,
+            triggered_at: str | None = None) -> bool:  # fmt: skip
     """Records a delivery. False when it was already handled, i.e. this is a repeat."""
     row = conn.execute(
         "INSERT INTO monitoring.webhook_deliveries AS d "
         "(provider, webhook_id, event_id, topic, api_version, triggered_at, payload) "
-        "VALUES ('shopify', %s, %s, %s, %s, %s, %s) ON CONFLICT (provider, webhook_id) DO UPDATE SET "
+        "VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT (provider, webhook_id) DO UPDATE SET "
         "last_received_at = now(), attempts = d.attempts + 1, "
         "duplicates = d.duplicates + (d.status IN ('published', 'ignored'))::int RETURNING status AS status",
-        (webhook_id, shop_event, topic, version, triggered_at, json.dumps(mapping.redact(payload))),
+        (provider, webhook_id, shop_event, topic, version, triggered_at, json.dumps(mapping.redact(payload))),
     ).fetchone()
     status = row["status"] if isinstance(row, dict) else row[0]
     return status not in ("published", "ignored")
 
 
-def finish(conn: Any, webhook_id: str, status: str, events: int = 0, error: str | None = None) -> None:
+def finish(conn: Any, webhook_id: str, status: str, events: int = 0, error: str | None = None,
+           provider: str = "shopify") -> None:  # fmt: skip
     conn.execute(
         "UPDATE monitoring.webhook_deliveries SET status = %s, events = %s, error = %s, "
         "published_at = CASE WHEN %s = 'published' THEN now() ELSE published_at END "
-        "WHERE provider = 'shopify' AND webhook_id = %s",
-        (status, events, error, status, webhook_id),
+        "WHERE provider = %s AND webhook_id = %s",
+        (status, events, error, status, provider, webhook_id),
     )
 
 
@@ -63,9 +65,10 @@ def raw_record(webhook_id: str, topic: str, payload: dict[str, Any], mode: str) 
 
 
 def publish(producer: Any, webhook_id: str, topic: str, payload: dict[str, Any], events: list[dict[str, Any]],
-            mode: str = "live", timeout: float = 3.0) -> None:  # fmt: skip
+            mode: str = "live", timeout: float = 3.0, raw: bool = True) -> None:  # fmt: skip
     """The raw payload to its Bronze-only topic and the events to the shared topics; raises unless acknowledged."""
-    producer.send(Topics.SHOPIFY_RAW, webhook_id, raw_record(webhook_id, topic, payload, mode))
+    if raw:
+        producer.send(Topics.SHOPIFY_RAW, webhook_id, raw_record(webhook_id, topic, payload, mode))
     for ev in events:
         key = str(ev.get("order_id") or ev.get("product_id") or ev["event_id"])  # one order's events stay ordered
         producer.send(topic_for(str(ev["event_type"])), key, {**ev, "data_mode": mode})

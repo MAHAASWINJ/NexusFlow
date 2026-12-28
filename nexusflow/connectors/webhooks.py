@@ -1,5 +1,5 @@
-"""Webhook sources: WooCommerce, Stripe and a generic signed endpoint; signatures also for Shopify, whose
-payloads are mapped in ``nexusflow.connectors.shopify``.
+"""Webhook sources: Stripe and a generic signed endpoint. Signatures also for Shopify and WooCommerce, whose
+payloads are mapped in ``nexusflow.connectors.shopify`` and ``nexusflow.connectors.woocommerce``.
 
 Each is off until its secret is configured, and a request is accepted only if its signature matches: no secret,
 no ingestion. Payloads are mapped to v3 events; what the sender did not send stays absent.
@@ -21,7 +21,7 @@ from typing import Any
 
 from nexusflow.connectors.base import event_id
 from nexusflow.events.schema import EventType
-from nexusflow.events.validation import format_timestamp, parse_timestamp
+from nexusflow.events.validation import format_timestamp
 
 STRIPE_TOLERANCE_S = 300
 # Stripe amounts are in the currency's smallest unit; these currencies have no smaller unit.
@@ -74,38 +74,7 @@ def _event(provider: str, kind: EventType, ident: tuple, at: str | None, order: 
     return {k: v for k, v in ev.items() if v is not None}
 
 
-def _num(v: Any) -> float | None:
-    try:
-        return None if v is None else round(float(v), 2)
-    except (TypeError, ValueError):
-        return None
-
-
-def _utc(v: Any) -> str | None:
-    ts = parse_timestamp(v)
-    return format_timestamp(ts) if ts else v
-
-
-def _shop_order(provider: str, o: dict[str, Any], *, created: Any, currency: Any, total: Any, country: Any,
-                lines: list[dict[str, Any]], paid: bool, paid_at: Any,
-                method: Any) -> list[dict[str, Any]]:  # fmt: skip
-    oid, common = o.get("id"), {"currency": currency, "country": country or None}
-    out = [_event(provider, EventType.ORDER_CREATED, ("order", oid), _utc(created), oid, amount=_num(total), **common)]
-    for ln in lines:
-        qty, price = ln.get("quantity"), _num(ln.get("price"))
-        amount = round(price * qty, 2) if price is not None and isinstance(qty, int) else None
-        code = str(ln.get("sku") or ln.get("product_id") or "")[:20] or None
-        out.append(_event(provider, EventType.ORDER_ITEM, ("line", oid, ln.get("id")), _utc(created), oid, product_id=code,  # noqa: E501
-                          quantity=qty, amount=amount, attributes={"description": ln.get("name")},
-                          **common))  # fmt: skip
-    if paid:
-        out.append(_event(provider, EventType.PAYMENT_COMPLETED, ("payment", oid), _utc(paid_at or created), oid,
-                          amount=_num(total), payment_method=method or "unknown", **common))  # fmt: skip
-    return out
-
-
 def to_events(provider: str, headers: Mapping[str, str], payload: Any) -> list[dict[str, Any]]:
-    h = {k.lower(): v for k, v in headers.items()}
     if provider == "generic":  # already v3 events: one, or a list
         items = payload if isinstance(payload, list) else [payload]
         if not all(isinstance(i, dict) for i in items):
@@ -113,23 +82,6 @@ def to_events(provider: str, headers: Mapping[str, str], payload: Any) -> list[d
         return [{**i, "source": f"webhook:{str(i.get('source') or 'generic')[:40]}"} for i in items]
     if not isinstance(payload, dict):
         raise Rejected("expected a JSON object")
-    if provider == "woocommerce":
-        if h.get("x-wc-webhook-topic", "") not in ("order.created", "order.updated"):
-            return []
-        # WooCommerce's *_gmt fields are UTC without a zone
-        oid = payload.get("id")
-        if payload.get("status") == "cancelled":
-            return [
-                _event(
-                    provider, EventType.ORDER_CANCELLED, ("cancel", oid), _utc(payload.get("date_modified_gmt")), oid
-                )
-            ]
-        return _shop_order(
-            provider, payload, created=payload.get("date_created_gmt"), currency=payload.get("currency"),
-            total=payload.get("total"), country=(payload.get("billing") or {}).get("country"),
-            lines=payload.get("line_items") or [], paid=bool(payload.get("date_paid_gmt")),
-            paid_at=payload.get("date_paid_gmt"), method=payload.get("payment_method"),
-        )  # fmt: skip
     if provider == "stripe":
         obj = (payload.get("data") or {}).get("object") or {}
         currency = str(obj.get("currency") or "").upper() or None

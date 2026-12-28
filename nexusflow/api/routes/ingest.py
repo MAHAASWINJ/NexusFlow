@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import threading
 from functools import lru_cache
 from typing import Any
@@ -15,7 +16,7 @@ from starlette.concurrency import run_in_threadpool
 from nexusflow.api import db
 from nexusflow.api.security import audit, require
 from nexusflow.config import get_settings
-from nexusflow.connectors import webhooks
+from nexusflow.connectors import webhooks, woocommerce
 from nexusflow.connectors.base import Batch, SourceError, State
 from nexusflow.connectors.shopify import SOURCE as SHOPIFY
 from nexusflow.connectors.shopify import deliveries, mapping
@@ -73,6 +74,8 @@ async def receive(provider: str, request: Request) -> dict[str, Any]:
         body += chunk
         if len(body) > MAX_BODY:
             raise HTTPException(413, "payload too large")
+    if provider == "woocommerce" and re.fullmatch(rb"webhook_id=\d+", body):
+        return {"accepted": 0, "ignored": True}  # the unsigned test it sends when a webhook is created; not stored
     return await run_in_threadpool(_accept, provider, secrets, request, body)
 
 
@@ -92,6 +95,8 @@ def _accept(provider: str, secrets: list[str], request: Request, body: bytes) ->
         payload = webhooks.parse(body)
         if provider == "shopify":
             return _accept_shopify(request, payload)
+        if provider == "woocommerce":
+            return _accept_woocommerce(request, payload)
         events = webhooks.to_events(provider, request.headers, payload)
     except webhooks.Rejected as exc:
         raise HTTPException(400, str(exc)) from exc
@@ -143,6 +148,35 @@ def _accept_shopify(request: Request, payload: Any) -> dict[str, Any]:
             state.failed("the app was uninstalled from the store: no further webhooks will arrive")
             return {"accepted": 0, "ignored": False}
         state.committed(Batch([], received=1, last_event_at=parse_timestamp(triggered)), len(events))
+    except (psycopg.OperationalError, PoolTimeout) as exc:
+        raise HTTPException(503, "not stored yet; please retry") from exc
+    return {"accepted": len(events), "ignored": not events}
+
+
+def _accept_woocommerce(request: Request, payload: Any) -> dict[str, Any]:
+    h, s, provider = request.headers, get_settings(), woocommerce.SOURCE
+    topic, ident = h.get("x-wc-webhook-topic", ""), h.get("x-wc-webhook-delivery-id", "")
+    if not (topic and ident) or not isinstance(payload, dict):
+        raise HTTPException(400, "missing X-WC-Webhook-Topic or X-WC-Webhook-Delivery-ID, or the body is not an object")
+    test = woocommerce.is_local(h.get("x-wc-webhook-source") or s.woocommerce_url)
+    events = woocommerce.webhook_events(topic, payload, s.pseudonym_salt(), test)
+    try:
+        _shopify_ledger()
+        state = _state(woocommerce.WEBHOOK_STATE)
+        with db.pool().connection() as conn:
+            # Only the events are kept: the payload holds the customer's name and address, and the shop has it.
+            if not deliveries.receive(conn, ident, topic, {"events": events}, provider=provider):
+                return {"accepted": 0, "duplicate": True}
+            try:
+                with _produce_lock:
+                    deliveries.publish(_producer(), ident, topic, {}, events, raw=False)
+            except SourceError as exc:
+                deliveries.finish(conn, ident, "failed", error=str(exc), provider=provider)
+                state.failed(str(exc), len(events))
+                raise HTTPException(503, "not stored yet; please retry") from exc
+            deliveries.finish(conn, ident, "published" if events else "ignored", len(events), provider=provider)
+        last = max((ts for e in events if (ts := parse_timestamp(e.get("event_timestamp")))), default=None)
+        state.committed(Batch([], received=1, last_event_at=last), len(events))
     except (psycopg.OperationalError, PoolTimeout) as exc:
         raise HTTPException(503, "not stored yet; please retry") from exc
     return {"accepted": len(events), "ignored": not events}

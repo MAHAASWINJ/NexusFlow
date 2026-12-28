@@ -12,7 +12,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import pytest
 
 from nexusflow.config import get_settings
-from nexusflow.connectors import webhooks
+from nexusflow.connectors import webhooks, woocommerce
 from nexusflow.connectors.base import Batch, ConfigurationError, Record, SourceError, backoff, run
 from nexusflow.connectors.files import FileImport
 from nexusflow.connectors.wikimedia import Live, pseudonym, user_kind
@@ -212,11 +212,11 @@ def test_signatures(provider):
 
 
 def test_woocommerce_and_stripe_mapping():
-    order = {"id": 5, "status": "processing", "date_created_gmt": "2026-12-20T09:00:00", "date_paid_gmt": "2026-12-20T09:01:00",  # noqa: E501
+    order = {"id": 5, "number": "5", "date_modified_gmt": "2026-12-20T09:01:00", "status": "processing", "date_created_gmt": "2026-12-20T09:00:00", "date_paid_gmt": "2026-12-20T09:01:00",  # noqa: E501
              "currency": "GBP", "total": "12.50", "billing": {"country": "GB"}, "payment_method": "bacs",
              "line_items": [{"id": 1, "sku": "X1", "quantity": 1, "price": 12.5}]}  # fmt: skip
-    evs = webhooks.to_events("woocommerce", {"X-WC-Webhook-Topic": "order.updated"}, order)
-    assert len(evs) == 3 and all(validate(e).ok for e in evs)
+    evs = woocommerce.webhook_events("order.updated", order, "salt", False)
+    assert len(evs) == 4 and all(validate(e).ok for e in evs)
     charge = {"id": "evt_1", "type": "charge.failed", "created": 1797750000,
               "data": {"object": {"id": "ch_1", "amount": 1999, "currency": "usd", "failure_code": "card_declined",
                                   "payment_method_details": {"type": "card"}}}}  # fmt: skip

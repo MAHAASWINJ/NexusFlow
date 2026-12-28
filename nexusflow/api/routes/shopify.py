@@ -1,4 +1,4 @@
-"""The connected Shopify store: connection, webhook deliveries and store analytics. No personal data."""
+"""The connected shops (Shopify, WooCommerce): connection, webhook deliveries and analytics. No personal data."""
 
 from __future__ import annotations
 
@@ -19,6 +19,8 @@ router = APIRouter(prefix="/api/v1/shopify", tags=["shopify"], dependencies=[Dep
 CHECK_EVERY_S = 60
 _lock = threading.Lock()
 _checked: dict[str, Any] = {}
+_woo_lock = threading.Lock()
+_woo_checked: dict[str, Any] = {}
 
 
 def _connection() -> dict[str, Any]:
@@ -37,6 +39,41 @@ def _connection() -> dict[str, Any]:
             result = {"connected": False, "error": str(exc)}
         _checked.update(at=time.monotonic(), result=result, client=client)
         return dict(result)
+
+
+def _woo_connection() -> dict[str, Any]:
+    """Asks the shop itself, at most once a minute."""
+    from nexusflow.connectors import woocommerce
+
+    with _woo_lock:
+        if not _woo_checked or time.monotonic() - _woo_checked["at"] >= CHECK_EVERY_S:
+            try:
+                client = woocommerce.Client(get_settings(), timeout=8, attempts=1)
+                result: dict[str, Any] = {"connected": True, "error": None, **woocommerce.status(client)}
+            except (ConfigurationError, SourceError) as exc:
+                result = {"connected": False, "error": str(exc)}
+            _woo_checked.update(at=time.monotonic(), result=result)
+        return dict(_woo_checked["result"])
+
+
+@router.get("/woocommerce")
+def woocommerce_status() -> dict[str, Any]:
+    from nexusflow.connectors import woocommerce
+
+    s = get_settings()
+    out: dict[str, Any] = {"configured": woocommerce.configured(s), "indicator": "NOT CONFIGURED"}
+    out |= {"local": woocommerce.is_local(s.woocommerce_url), "connection": None, "webhooks": None}
+    if db.table_exists("monitoring.source_state"):
+        out["webhooks"] = db.one(
+            "SELECT status, last_success_at, last_event_at, last_error, received, published "
+            "FROM monitoring.source_state WHERE source = %s", (woocommerce.WEBHOOK_STATE,)
+        )  # fmt: skip
+    if out["configured"]:
+        out["connection"] = conn = _woo_connection()
+        failing = bool(out["webhooks"]) and out["webhooks"]["status"] == "disconnected"
+        out["indicator"] = "DISCONNECTED" if not conn["connected"] else (
+            "DEGRADED" if conn["missing_webhooks"] or failing else "LIVE")  # fmt: skip
+    return out
 
 
 @router.get("/status")
@@ -83,8 +120,8 @@ def recent_deliveries(limit: int = Query(50, ge=1, le=500)) -> list[dict[str, An
     if not db.table_exists("monitoring.webhook_deliveries"):
         return []
     return db.rows(
-        "SELECT webhook_id, topic, status, attempts, duplicates, replays, events, error, triggered_at, received_at, "
-        "published_at FROM monitoring.webhook_deliveries WHERE provider = 'shopify' ORDER BY received_at DESC LIMIT %s",
+        "SELECT provider, webhook_id, topic, status, attempts, duplicates, replays, events, error, triggered_at, "
+        "received_at, published_at FROM monitoring.webhook_deliveries ORDER BY received_at DESC LIMIT %s",
         (limit,),
     )
 
@@ -98,9 +135,10 @@ def analytics(days: int = Query(60, ge=1, le=3650)) -> dict[str, Any]:
             "SELECT * FROM marts.mart_shopify_daily WHERE date_day > current_date - %s ORDER BY date_day", (days,)
         ),
         "totals": db.rows(
-            "SELECT currency, is_test, sum(orders) AS orders, sum(gross_revenue) AS gross_revenue, "
+            "SELECT source, currency, is_test, sum(orders) AS orders, sum(gross_revenue) AS gross_revenue, "
             "sum(refunds) AS refunds, sum(net_revenue) AS net_revenue, sum(units) AS units "
-            "FROM marts.mart_shopify_daily WHERE date_day > current_date - %s GROUP BY 1, 2 ORDER BY 2, 1", (days,)
+            "FROM marts.mart_shopify_daily WHERE date_day > current_date - %s GROUP BY 1, 2, 3 ORDER BY 3, 1, 2",
+            (days,),
         ),
         "orders": db.rows("SELECT * FROM marts.mart_shopify_orders ORDER BY created_at DESC LIMIT 50"),
         "products": db.rows("SELECT * FROM marts.mart_shopify_products ORDER BY units_sold DESC, title LIMIT 50"),

@@ -2,7 +2,7 @@ version: 2
 
 models:
   - name: mart_shopify_orders
-    description: One row per order of the connected Shopify store.
+    description: One row per order of the connected shops (Shopify, WooCommerce).
     columns:
       - name: order_id
         tests: [unique, not_null]
@@ -10,7 +10,7 @@ models:
     description: Orders, payments and refunds per day, currency and test flag, in the shop's currency.
     tests:
       - unique_combination:
-          columns: [date_day, currency, is_test]
+          columns: [source, date_day, currency, is_test]
   - name: mart_shopify_products
     description: Catalogue entries as last reported, with units sold.
     columns:

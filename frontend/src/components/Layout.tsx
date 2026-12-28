@@ -14,7 +14,7 @@ export const NAV: { group: string; items: NavItem[] }[] = [
   { group: "Live", items: [
     { to: "/", label: "Live operations", icon: Radio },
     { to: "/edits", label: "Edit risk", icon: ShieldAlert },
-    { to: "/shopify", label: "Shopify store", icon: Store },
+    { to: "/shopify", label: "Online shop", icon: Store },
     { to: "/live", label: "Event stream", icon: Activity },
   ] },
   { group: "Historical retail (batch)", items: [

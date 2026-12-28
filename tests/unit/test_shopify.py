@@ -406,7 +406,7 @@ class Ledger:
             return False
         return True
 
-    def finish(self, conn, ident, status, events=0, error=None):
+    def finish(self, conn, ident, status, events=0, error=None, provider="shopify"):
         self.rows[ident].update(status=status, events=events, error=error)
 
 
@@ -420,7 +420,8 @@ def receiver(monkeypatch):
     from nexusflow.api.routes import ingest
 
     s = get_settings().model_copy(update={"shopify_store_domain": "dev-shop.myshopify.com",
-                                          "shopify_client_secret": SecretStr(SECRET)})  # fmt: skip
+                                          "shopify_client_secret": SecretStr(SECRET),
+                                          "woocommerce_webhook_secret": SecretStr(SECRET)})  # fmt: skip
     ledger, producer, state = Ledger(), MemoryProducer(), MemoryState()
     monkeypatch.setattr(ingest, "get_settings", lambda: s)
     monkeypatch.setattr(ingest, "_producer", lambda: producer)
@@ -441,6 +442,7 @@ def receiver(monkeypatch):
             "X-Shopify-Topic": topic, "X-Shopify-Webhook-Id": ident, "X-Shopify-Hmac-Sha256": sig,
             "X-Shopify-Shop-Domain": shop, "X-Shopify-Triggered-At": "2026-12-20T09:00:06.123456789Z"})  # fmt: skip
 
+    send.client = client
     return send, ledger, producer, state
 
 
@@ -475,6 +477,29 @@ def test_uninstalling_the_app_disconnects_visibly(receiver):
     send, _, _, state = receiver
     assert send(topic="app/uninstalled", payload={"id": 1}).status_code == 200
     assert state.status == "disconnected" and "uninstalled" in state.errors[0]
+
+
+def test_woocommerce_webhook_is_verified_stored_once_and_free_of_personal_data(receiver):
+    from tests.unit.test_woocommerce import ORDER as WOO
+
+    send, ledger, producer, state = receiver
+
+    def woo(secret=SECRET, ident="d-1", body=None):
+        body = body or json.dumps(WOO).encode()
+        sig = base64.b64encode(hmac.new(secret.encode(), body, hashlib.sha256).digest()).decode()
+        return send.client.post("/api/v1/ingest/woocommerce", content=body, headers={
+            "X-WC-Webhook-Topic": "order.created", "X-WC-Webhook-Delivery-ID": ident, "X-WC-Webhook-Signature": sig,
+            "X-WC-Webhook-Source": "http://127.0.0.1:18090/"})  # fmt: skip
+
+    assert woo(secret="guess").status_code == 401 and ledger.rows == {}
+    assert send.client.post("/api/v1/ingest/woocommerce", content=b"webhook_id=3").json()["ignored"]  # its test ping
+    assert ledger.rows == {} and producer.sent == []
+    assert woo().json()["accepted"] == 4 and woo().json() == {"accepted": 0, "duplicate": True}
+    assert [t for t, _, _ in producer.sent] == [Topics.TRANSACTIONS] * 4 and state.status == "connected"
+    assert all(v["attributes"]["test"] and v["data_mode"] == "live" for _, _, v in producer.sent)
+    assert "ann@" not in json.dumps([ledger.rows, [v for _, _, v in producer.sent]]).lower()
+    producer.undelivered = [1]
+    assert woo(ident="d-2").status_code == 503 and ledger.rows["d-2"]["status"] == "failed"
 
 
 def test_receiver_exposes_nothing_but_the_webhook():

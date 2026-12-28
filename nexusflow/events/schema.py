@@ -67,7 +67,7 @@ MONETARY_TYPES = frozenset(
 # Card processors report zero-amount transactions (card verifications); everything else must be positive.
 ZERO_AMOUNT_TYPES = frozenset({EventType.CARD_TRANSACTION})
 # A shop's own orders and lines can be free (full discount, gift); in the retail dataset a zero price is a defect.
-ZERO_AMOUNT_SOURCES = ("shopify",)
+ZERO_AMOUNT_SOURCES = ("shopify", "woocommerce")
 MAYBE_FREE_TYPES = frozenset({EventType.ORDER_CREATED, EventType.ORDER_ITEM})
 # Event types introduced with v3; older versions never carried them.
 V3_TYPES = frozenset(

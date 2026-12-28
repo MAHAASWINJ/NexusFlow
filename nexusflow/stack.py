@@ -10,8 +10,8 @@
 Groups: core (postgres, kafka), streaming (spark-streaming), sources (ingest), webhooks (webhook-receiver, the
 only one to expose through a tunnel), orchestration (prefect, flows), app (api), all (these except webhooks).
 Optional: observability (prometheus, grafana), logs (loki, log-shipper), storage (seaweedfs, an S3-compatible
-object store), secrets (openbao); and the distributed profile: kafka-cluster (kafka-1..3, RF 3,
-min.insync.replicas 2), spark-cluster (spark-master, spark-worker-1..2), distributed (both).
+object store), secrets (openbao), shop (a local WooCommerce); and the distributed profile: kafka-cluster
+(kafka-1..3, RF 3, min.insync.replicas 2), spark-cluster (spark-master, spark-worker-1..2), distributed (both).
 Services run as detached background processes; their logs and PID files live in data/run.
 Long-running Python services are wrapped in a supervisor that restarts them after a crash (the
 equivalent of a container restart policy).
@@ -36,7 +36,7 @@ from pathlib import Path
 
 import psutil
 
-from nexusflow import housekeeping, secret_store
+from nexusflow import housekeeping, secret_store, shop
 from nexusflow.config import ROOT, Settings, get_settings
 from nexusflow.tls import client_context
 
@@ -561,6 +561,9 @@ SERVICES: dict[str, Service] = {
         depends=["loki"],
     ),
     "seaweedfs": Service("seaweedfs", SEAWEED_PORT, seaweedfs_command, ready_timeout=60),
+    "shop": Service(  # a local WooCommerce; see nexusflow/shop.py
+        "shop", shop.PORT, shop.command, supervised=True, depends=["webhook-receiver"]
+    ),
     "openbao": Service(
         "openbao",
         secret_store.PORT,
@@ -594,6 +597,7 @@ GROUPS = {
     "logs": ["loki", "log-shipper"],
     "storage": ["seaweedfs"],
     "secrets": ["openbao"],
+    "shop": ["shop"],
     "kafka-cluster": [f"kafka-{n}" for n in CLUSTER_BROKERS],
     "spark-cluster": ["spark-master", *(f"spark-worker-{n}" for n in SPARK_WORKERS)],
 }
@@ -922,7 +926,73 @@ def fetch_tool(name: str) -> None:
     print(f"{name}: {tool.version} in {exe.parent}")
 
 
-def fetch(observability: bool = False, storage: bool = False, secrets_store: bool = False) -> None:
+PHP = "php-8.3.38-nts-Win32-vs16-x64.zip"
+SHOP_FILES = {  # folder below tools/shop: (addresses, SHA-256); all published by the projects themselves
+    "wordpress": (
+        ["https://downloads.wordpress.org/release/wordpress-7.2-no-content.zip"],
+        "2ea71fdaa478332fe43545bb81dd4e5deffbd2d0eae93b511bd880d7c209c9a7",
+    ),
+    "wordpress/wp-content/plugins": (
+        ["https://downloads.wordpress.org/plugin/woocommerce.11.4.1.zip"],
+        "6070f03b539574e8f74e1fecbe46f310f8319bdc5b75e67f2c080c1f0834b478",
+    ),
+    "wordpress/wp-content/plugins/": (
+        ["https://downloads.wordpress.org/plugin/sqlite-database-integration.3.2.1.zip"],
+        "931fb6767b8296e69eb6e681725f4b194cc7faabb9b0976150553d14277bf798",
+    ),
+    "wordpress/wp-content/themes": (
+        ["https://downloads.wordpress.org/theme/storefront.4.6.2.zip"],
+        "163b5bf217dad76a823432d8c01598ab3dc3f15cbdd69067b98f5a6ddf05c1c4",
+    ),
+}
+WP_CLI = (
+    "https://github.com/wp-cli/wp-cli/releases/download/v3.0.1/wp-cli-3.0.1.phar",
+    "9fa301a5a49818abc77f5a0c70656978487cefc53150c1abc3ac2562d733a161",
+)
+PHP_SHA256 = "609140c75d5a7af995ab350be3f5a0013940b9c36bfb5d7396ce11c94a50ca03"
+
+
+def _archive(urls: list[str], sha256: str) -> Path:
+    import urllib.error
+
+    target = ROOT / "tools" / "downloads" / urls[0].rsplit("/", 1)[-1]
+    if not target.exists():
+        for i, url in enumerate(urls):
+            try:
+                _download(url, target)
+                break
+            except urllib.error.HTTPError:  # PHP moves a release to its archive when the next one is out
+                if i == len(urls) - 1:
+                    raise
+    _verify(target, "sha256", sha256)
+    return target
+
+
+def fetch_shop() -> None:
+    """PHP (Windows only), WordPress, WooCommerce, their SQLite driver, a theme and WP-CLI into tools/shop."""
+    ready = shop.TOOLS / "wp-cli.phar"
+    if ready.exists():
+        print(f"shop: already in {shop.TOOLS}")
+        return
+    staging = shop.TOOLS.with_name("shop.part")
+    shutil.rmtree(staging, ignore_errors=True)
+    for folder, (urls, sha256) in SHOP_FILES.items():
+        # WordPress's own archive has a top folder "wordpress"
+        _unpack(_archive(urls, sha256), staging if folder == "wordpress" else staging / folder)
+    if sys.platform == "win32":
+        base = "https://windows.php.net/downloads/releases"
+        _unpack(_archive([f"{base}/{PHP}", f"{base}/archives/{PHP}"], PHP_SHA256), staging / "php")
+        ini = shop.PHP_INI.format(ext=(shop.TOOLS / "php" / "ext").as_posix())
+        (staging / "php" / "php.ini").write_text(ini, encoding="utf-8")
+    shutil.copyfile(_archive([WP_CLI[0]], WP_CLI[1]), staging / "wp-cli.phar")
+    shutil.rmtree(shop.TOOLS, ignore_errors=True)
+    staging.replace(shop.TOOLS)
+    print(f"shop: WooCommerce in {shop.TOOLS}")
+
+
+def fetch(
+    observability: bool = False, storage: bool = False, secrets_store: bool = False, shop_files: bool = False
+) -> None:
     """Download the third-party runtimes into tools/, each verified against its publisher's checksum."""
     cache = ROOT / "tools" / "downloads"
     if (KAFKA_HOME / "libs").is_dir():
@@ -943,6 +1013,8 @@ def fetch(observability: bool = False, storage: bool = False, secrets_store: boo
         fetch_tool("seaweedfs")
     if secrets_store:
         fetch_tool("openbao")
+    if shop_files:
+        fetch_shop()
     if not observability:
         print("prometheus/grafana/loki: skipped (optional; add --observability)")
         return
@@ -1113,6 +1185,7 @@ def main() -> None:
     fe.add_argument("--observability", action="store_true", help="also Prometheus, Grafana and Loki")
     fe.add_argument("--storage", action="store_true", help="also SeaweedFS and Spark's S3 jars (about 750 MB)")
     fe.add_argument("--secrets", action="store_true", help="also OpenBao")
+    fe.add_argument("--shop", action="store_true", help="also a local WooCommerce shop, with PHP on Windows")
     up = sub.add_parser("up")
     up.add_argument("targets", nargs="*", default=["core"])
     down = sub.add_parser("down")
@@ -1126,7 +1199,7 @@ def main() -> None:
     args = p.parse_args()
     s = get_settings()
     if args.cmd == "fetch":
-        fetch(args.observability, args.storage, args.secrets)
+        fetch(args.observability, args.storage, args.secrets, args.shop)
     elif args.cmd == "init":
         init(s)
     elif args.cmd == "up":

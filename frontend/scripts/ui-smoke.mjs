@@ -27,7 +27,7 @@ if (!TOKEN) throw new Error("set UI_SMOKE_TOKEN (see the header of this file)");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const SYNTHETIC = args.includes("--synthetic"); // the generator's pages are linked only in synthetic mode
 const PAGES = [
-  ["/", "Live operations"], ["/edits", "Edit risk"], ["/shopify", "Shopify store"], ["/live", "Event stream"],
+  ["/", "Live operations"], ["/edits", "Edit risk"], ["/shopify", "Online shop"], ["/live", "Event stream"],
   ["/overview", "Overview"], ["/revenue", "Revenue"], ["/products", "Products"], ["/customers", "Customers"],
   ["/payments", "Payments"], ["/propensity", "Purchase propensity"], ["/models", "Model registry"],
   ["/models/performance", "Model performance"], ["/drift", "Drift"], ["/pipeline", "Pipeline health"],

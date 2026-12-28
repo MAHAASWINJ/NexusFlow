@@ -41,6 +41,10 @@ class Settings(BaseSettings):
     woocommerce_webhook_secret: SecretStr | None = None
     stripe_webhook_secret: SecretStr | None = None
     generic_webhook_secret: SecretStr | None = None
+    # REST API of a WooCommerce shop (docs/woocommerce.md): catches up on webhooks that did not arrive.
+    woocommerce_url: str | None = Field(default=None, pattern=r"^https?://\S+$")
+    woocommerce_consumer_key: SecretStr | None = None
+    woocommerce_consumer_secret: SecretStr | None = None
 
     # PostgreSQL
     postgres_host: str = "127.0.0.1"

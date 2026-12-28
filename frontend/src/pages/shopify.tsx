@@ -13,6 +13,11 @@ interface Status {
   deliveries: Record<"total" | "published" | "ignored" | "unpublished" | "duplicates" | "events" | "last_hour" | "median_delay_s", number | null> | null;
   reconciliation: { finished_at: string; orders_checked: number; events_missing: number } | null;
 }
+interface Woo {
+  configured: boolean; indicator: Indicator; local: boolean;
+  connection: { connected: boolean; error: string | null; shop?: string; missing_webhooks?: string[] } | null;
+  webhooks: Row | null;
+}
 interface Analytics { daily: Row[]; totals: Row[]; orders: Row[]; products: Row[]; inventory: Row[] }
 
 const money = (v: unknown, currency: unknown) =>
@@ -20,19 +25,44 @@ const money = (v: unknown, currency: unknown) =>
 
 export function Shopify() {
   const s = useApi<Status>("/api/v1/shopify/status", 10000);
+  const w = useApi<Woo>("/api/v1/shopify/woocommerce", 10000);
+  const woo = w.data && (w.data.configured || w.data.webhooks) ? w.data : null;
   return (
     <>
-      <PageHeader title="Shopify store" subtitle="Orders, payments, refunds, products and stock of the connected store, from its webhooks and Admin API. Customers appear only as a hash.">
-        {s.data && <ModeBadge mode={s.data.indicator} />}
+      <PageHeader title="Online shop" subtitle="Orders, payments, refunds, products and stock of the connected Shopify or WooCommerce shop, from its webhooks and API. Customers appear only as a hash.">
+        {s.data && <ModeBadge mode={woo && !s.data.configured ? woo.indicator : s.data.indicator} />}
       </PageHeader>
-      <Async state={s}>{(d) => (d.configured || d.webhooks || d.backfill ? <Store status={d} /> : (
-        <Card><Empty title="No store connected" hint="Set SHOPIFY_STORE_DOMAIN, SHOPIFY_CLIENT_ID and SHOPIFY_CLIENT_SECRET in .env and follow docs/shopify.md. Nothing is shown in its place." /></Card>
-      ))}</Async>
+      {woo && <WooShop shop={woo} />}
+      <Async state={s}>{(d) => {
+        const shopify = Boolean(d.configured || d.webhooks || d.backfill);
+        return shopify || woo ? <Store status={d} shopify={shopify} /> : (
+          <Card><Empty title="No shop connected" hint="Connect Shopify (docs/shopify.md) or a free WooCommerce shop (docs/woocommerce.md). Nothing is shown in its place." /></Card>
+        );
+      }}</Async>
     </>
   );
 }
 
-function Store({ status: d }: { status: Status }) {
+function WooShop({ shop: w }: { shop: Woo }) {
+  const last = w.webhooks?.last_success_at;
+  return (
+    <div className="mb-4 space-y-3">
+      {w.connection?.error && <ErrorState message={`WooCommerce: ${w.connection.error} Last webhook: ${last ? fmt.datetime(last) : "never"}.`} />}
+      {Boolean(w.connection?.missing_webhooks?.length) && (
+        <div className="rounded-lg border border-warn/40 bg-warn-soft px-4 py-2 text-sm text-warn" role="status">
+          No active WooCommerce webhook for: {w.connection!.missing_webhooks!.join(", ")}. These changes arrive only with the hourly sync.
+        </div>
+      )}
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <Stat label="WooCommerce" value={<ModeBadge mode={w.indicator} />} hint={w.connection?.shop ?? undefined} />
+        <Stat label="Last webhook" value={<span className="text-lg">{last ? fmt.datetime(last) : "none yet"}</span>} hint={`${fmt.int(w.webhooks?.received ?? 0)} received`} />
+        {w.local && <Stat label="Kind of shop" value={<span className="text-lg">On this machine</span>} hint="its orders are test orders, never revenue" />}
+      </div>
+    </div>
+  );
+}
+
+function Store({ status: d, shopify }: { status: Status; shopify: boolean }) {
   const a = useApi<Analytics>("/api/v1/shopify/analytics", 30000);
   const deliveries = useApi<Row[]>("/api/v1/shopify/deliveries?limit=30", 10000);
   const real = a.data?.totals.filter((t) => !t.is_test) ?? [];
@@ -47,25 +77,25 @@ function Store({ status: d }: { status: Status }) {
           No webhook for: {d.connection!.not_subscribed!.join(", ")}. These changes arrive only by backfill or reconciliation.
         </div>
       )}
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+      {shopify && <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
         <Stat label="Store" value={<span className="text-lg">{d.connection?.shop ?? "—"}</span>} hint={d.connection?.development_store ? "development store" : undefined} />
         <Stat label="Last webhook" value={<span className="text-lg">{d.webhooks?.last_success_at ? fmt.datetime(d.webhooks.last_success_at) : "none yet"}</span>} hint={`${fmt.int(d.deliveries?.last_hour ?? 0)} in the last hour`} />
         <Stat label="Deliveries, 24 h" value={fmt.int(d.deliveries?.total ?? 0)} hint={`${fmt.int(d.deliveries?.duplicates ?? 0)} repeats, ${fmt.int(d.deliveries?.unpublished ?? 0)} not published`} />
         <Stat label="Reconciliation" value={<span className="text-lg">{d.reconciliation ? `${fmt.int(d.reconciliation.events_missing)} events recovered` : "not run yet"}</span>}
           hint={d.reconciliation ? `${fmt.int(d.reconciliation.orders_checked)} orders, ${fmt.datetime(d.reconciliation.finished_at)}` : undefined} />
-      </div>
+      </div>}
       <Async state={a} isEmpty={(x) => !x.orders.length && !x.products.length && !x.inventory.length}
         emptyHint="Records appear after the first webhook or backfill and the next warehouse run.">
         {(x) => (
           <div className="space-y-4">
             <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
               {real.length ? real.map((t) => (
-                <Stat key={String(t.currency)} label={`Net revenue, ${String(t.currency)}`} value={money(t.net_revenue, t.currency)}
+                <Stat key={`${String(t.source)}-${String(t.currency)}`} label={`Net revenue, ${String(t.currency)}`} value={money(t.net_revenue, t.currency)}
                   hint={`${fmt.int(t.orders)} orders, ${money(t.refunds, t.currency)} refunded`} />
               )) : <Stat label="Revenue" value="None" hint="only test orders so far" />}
               {test.map((t) => (
-                <Stat key={`test-${String(t.currency)}`} label={`Test orders, ${String(t.currency)}`} value={fmt.int(t.orders)}
-                  hint={`${money(t.net_revenue, t.currency)} simulated by the test gateway, not revenue`} />
+                <Stat key={`test-${String(t.source)}-${String(t.currency)}`} label={`Test orders, ${String(t.currency)}`} value={fmt.int(t.orders)}
+                  hint={`${money(t.net_revenue, t.currency)} in test payments, not revenue`} />
               ))}
             </div>
             <Card title="Orders and refunds per day" subtitle="Including test orders (UTC)">
@@ -74,7 +104,7 @@ function Store({ status: d }: { status: Status }) {
             </Card>
             <Card title="Latest orders">
               <DataTable rows={x.orders} max={20} empty="No orders yet" columns={[
-                { key: "order_name", label: "Order" }, { key: "created_at", label: "Created", render: (r) => fmt.datetime(r.created_at) },
+                { key: "order_name", label: "Order" }, { key: "source", label: "Shop" }, { key: "created_at", label: "Created", render: (r) => fmt.datetime(r.created_at) },
                 { key: "financial_status", label: "Payment", render: (r) => String(r.financial_status ?? "—") },
                 { key: "fulfillment_status", label: "Fulfilment", render: (r) => String(r.fulfillment_status ?? "—") },
                 { key: "current_total", label: "Total", align: "right", render: (r) => money(r.current_total, r.currency) },
@@ -100,10 +130,10 @@ function Store({ status: d }: { status: Status }) {
           </div>
         )}
       </Async>
-      <Card title="Webhook deliveries" subtitle="Failed deliveries are repeated by Shopify, or with: python -m nexusflow.connectors.shopify replay">
+      <Card title="Webhook deliveries" subtitle="Shopify repeats a failed delivery. WooCommerce does not: the hourly sync fetches what is missing.">
         <Async state={deliveries}>
           {(rows) => <DataTable rows={rows} max={20} empty="No webhook received yet" columns={[
-            { key: "received_at", label: "Received", render: (r) => fmt.datetime(r.received_at) }, { key: "topic", label: "Topic" },
+            { key: "received_at", label: "Received", render: (r) => fmt.datetime(r.received_at) }, { key: "provider", label: "Shop" }, { key: "topic", label: "Topic" },
             { key: "status", label: "Status", render: (r) => <StatusBadge status={r.status === "published" ? "ok" : r.status === "ignored" ? "info" : "fail"} label={String(r.status)} /> },
             { key: "events", label: "Events", align: "right" }, { key: "duplicates", label: "Repeats", align: "right" },
             { key: "error", label: "Error", render: (r) => String(r.error ?? "—") },
