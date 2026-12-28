@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections import Counter
+from datetime import UTC, datetime
 
 import pyarrow.compute as pc
 import pytest
@@ -23,7 +24,10 @@ def test_replay_one_day_of_bronze_into_an_isolated_topic(kafka_topics):
     bronze = read_table("bronze", "events", columns=["value", "topic", "ingest_date"])
     if bronze.num_rows == 0:
         pytest.skip("Bronze is empty; start the streaming job and publish events first")
-    day = pc.max(bronze.column("ingest_date")).as_py()
+    # The newest finished day: with a live source, records keep arriving in today's partition between the reads.
+    days = sorted(pc.unique(bronze.column("ingest_date")).to_pylist())
+    finished = [d for d in days if str(d) < datetime.now(UTC).date().isoformat()]
+    day = (finished or days)[-1]
     today = bronze.filter(pc.equal(bronze.column("ingest_date"), day))
     counts = {r["values"]: r["counts"] for r in pc.value_counts(today.column("topic")).to_pylist()}
     topic = min(counts, key=lambda t: counts[t])  # the smallest: a live lake can hold very many records per day

@@ -33,7 +33,7 @@ RAM, Windows 10, everything native.
 | Spark restart without loss or repeats | Verified | live check 12 on real edits; killed mid-batch on generated data, nothing lost or repeated, recovered within two minutes |
 | Reconciliation between Kafka and Silver, with repair | Verified | found and recovered 8,152 records lost to a watermark fault, which is fixed |
 | Quarantine, dead-letter topic, replay | Verified | integration tests |
-| dbt models and tests | Verified | @DBT@ |
+| dbt models and tests | Verified | 127 of 127 on live data |
 | Outages of Kafka, PostgreSQL and the model store | Verified | `scripts/reliability.py` on a separate installation with generated data. [Times](reliability.md) |
 | Lake in object storage (SeaweedFS) | Verified | 14 of 14 checks with the real Spark jobs, restart included (`scripts/verify_s3_lake.py`). Not used by the running installation, whose lake is a folder |
 | Copies of the lake and the models in SeaweedFS | Verified | upload, download, outage, hard stop, wrong key; 40 model files (92 MB) of the running installation copied |

@@ -10,6 +10,7 @@ import pytest
 
 from nexusflow.config import get_settings
 from nexusflow.quality import run as run_quality
+from nexusflow.warehouse import load
 from nexusflow.warehouse.dbt import run_dbt
 from nexusflow.warehouse.load import run as run_load
 
@@ -27,13 +28,19 @@ def conn():
     c.close()
 
 
-def test_load_is_incremental_and_idempotent(conn):
+def test_load_is_incremental_and_idempotent(conn, monkeypatch):
+    # Both runs see the same list of files, so records of a live stream arriving in between do not blur the result.
+    seen: dict[str, list[str]] = {}
+    committed, parquet = load.committed_files, load.lake.parquet_files
+    monkeypatch.setattr(load, "committed_files", lambda p: seen.setdefault(str(p), list(committed(p))))
+    monkeypatch.setattr(load.lake, "parquet_files", lambda p: seen.setdefault(str(p), list(parquet(p))))
     run_load()  # catch up with whatever the lake holds
     before = conn.execute("SELECT count(*), count(DISTINCT event_id) FROM raw.events").fetchone()
     again = run_load()
     after = conn.execute("SELECT count(*), count(DISTINCT event_id) FROM raw.events").fetchone()
     assert again.rows_inserted == 0 and again.files == 0
     assert before == after and after[0] == after[1]  # one row per event_id
+    assert len(seen) == 3  # silver, bronze and quarantine were really listed through the frozen view
     if after[0] == 0:
         pytest.skip("lake is empty; nothing to reconcile")
     # Every file in the manifest was loaded exactly once.
