@@ -14,7 +14,6 @@ import http.client
 import json
 import logging
 import re
-import ssl
 import threading
 import time
 import urllib.error
@@ -25,6 +24,7 @@ from typing import Any
 
 from nexusflow.config import Settings, get_settings
 from nexusflow.connectors.base import ConfigurationError, SourceError
+from nexusflow.tls import client_context
 
 log = logging.getLogger("nexusflow.connectors.shopify")
 
@@ -57,7 +57,7 @@ class Client:
     def _post(self, path: str, body: bytes, headers: dict[str, str]) -> dict[str, Any]:
         req = urllib.request.Request(self.base + path, data=body, headers={"Accept": "application/json", **headers})
         try:
-            with urllib.request.urlopen(req, timeout=30, context=ssl.create_default_context()) as r:
+            with urllib.request.urlopen(req, timeout=30, context=client_context()) as r:
                 out = json.load(r)
         except urllib.error.HTTPError as exc:
             after = exc.headers.get("Retry-After", "")

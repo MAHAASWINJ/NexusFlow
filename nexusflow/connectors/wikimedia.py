@@ -20,7 +20,6 @@ import http.client
 import json
 import logging
 import re
-import ssl
 import time
 import urllib.error
 import urllib.parse
@@ -34,6 +33,7 @@ from nexusflow.config import Settings, get_settings
 from nexusflow.connectors.base import Batch, ConfigurationError, Record, SourceError, event_id
 from nexusflow.events.schema import EventType, Topics
 from nexusflow.events.validation import format_timestamp, parse_timestamp
+from nexusflow.tls import client_context
 
 log = logging.getLogger("nexusflow.connectors.wikimedia")
 
@@ -50,10 +50,9 @@ def user_agent(s: Settings) -> str:
 
 
 def _open(url: str, s: Settings, headers: dict[str, str] | None = None, timeout: float = 30) -> Any:
-    ctx = ssl.create_default_context()
     req = urllib.request.Request(url, headers={"User-Agent": user_agent(s), **(headers or {})})
     try:
-        return urllib.request.urlopen(req, timeout=timeout, context=ctx)
+        return urllib.request.urlopen(req, timeout=timeout, context=client_context())
     except urllib.error.HTTPError as exc:
         after = exc.headers.get("Retry-After", "")
         if exc.code == 403:

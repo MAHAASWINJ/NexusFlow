@@ -43,6 +43,7 @@ from nexusflow.config import Settings, get_settings
 from nexusflow.events.generator import Emission
 from nexusflow.events.schema import EventType, Topics
 from nexusflow.events.validation import format_timestamp
+from nexusflow.tls import client_context
 
 log = logging.getLogger("nexusflow.sources")
 
@@ -93,7 +94,7 @@ def _download(url: str, target: Path, expected: str) -> None:
     print(f"downloading {url}", flush=True)
     part = target.with_suffix(target.suffix + ".part")
     req = urllib.request.Request(url, headers={"User-Agent": "nexusflow-dataset-fetch"})
-    with urllib.request.urlopen(req, timeout=120) as r, part.open("wb") as f:
+    with urllib.request.urlopen(req, timeout=120, context=client_context()) as r, part.open("wb") as f:
         while chunk := r.read(1 << 20):
             f.write(chunk)
     got = _sha256(part)
