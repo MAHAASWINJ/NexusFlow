@@ -84,8 +84,10 @@ async function launch() {
     "--headless=new", `--remote-debugging-port=${port}`, `--user-data-dir=${profile}`, "--no-first-run",
     "--no-default-browser-check", "--disable-gpu", "--window-size=1440,1000", "about:blank",
     ...(process.platform === "linux" ? ["--no-sandbox"] : []),
-  ], { stdio: "ignore" });
-  for (let i = 0; i < 50; i++) {
+  ], { stdio: ["ignore", "ignore", "pipe"] });
+  let said = "";
+  chrome.stderr.on("data", (d) => { said = (said + d).slice(-2000); });
+  for (const end = Date.now() + 60000; Date.now() < end && chrome.exitCode === null;) { // a busy CI runner needs more than 10 s
     try {
       const targets = await (await fetch(`http://127.0.0.1:${port}/json/list`)).json();
       const page = targets.find((t) => t.type === "page");
@@ -94,7 +96,7 @@ async function launch() {
     await sleep(200);
   }
   chrome.kill();
-  throw new Error("Chrome did not open its DevTools port");
+  throw new Error(`Chrome did not open its DevTools port (exit code ${chrome.exitCode}): ${said}`);
 }
 
 function connect(url) {

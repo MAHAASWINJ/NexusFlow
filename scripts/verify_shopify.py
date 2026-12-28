@@ -74,6 +74,7 @@ def open_tunnel(exe: str, port: int) -> tuple[subprocess.Popen, str]:
         stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
     )  # fmt: skip
     assert proc.stderr
+    pipe = proc.stderr
     url = ""
     for line in proc.stderr:
         if m := re.search(r"https://[a-z0-9-]+\.trycloudflare\.com", line):
@@ -84,7 +85,7 @@ def open_tunnel(exe: str, port: int) -> tuple[subprocess.Popen, str]:
         raise SystemExit("the tunnel did not start")
     import threading
 
-    threading.Thread(target=lambda: [None for _ in proc.stderr], daemon=True).start()  # keep its pipe empty
+    threading.Thread(target=lambda: [None for _ in pipe], daemon=True).start()  # keep its pipe empty
     return proc, url
 
 
@@ -192,7 +193,7 @@ def run_checks(s: Any, local: str, base: str) -> None:
 
     # --- history, interrupted after the first page of orders
     real_orders = shop.handlers["Orders"]
-    outage = (503, {"errors": "maintenance"}, {})
+    outage: tuple[int, dict[str, Any], dict[str, str]] = (503, {"errors": "maintenance"}, {})
 
     def one_page_then_outage(v: dict[str, Any]) -> dict[str, Any]:
         if not v.get("after"):
@@ -216,15 +217,17 @@ def run_checks(s: Any, local: str, base: str) -> None:
     # --- webhooks
     live = base_id + 100
     at = iso(now)
-    order = {**standin.ORDER, "id": live, "name": f"#{live}", "created_at": at, "updated_at": at,
-             "line_items": [{**standin.ORDER["line_items"][0], "id": live}]}  # fmt: skip
-    paid = {"id": live, "order_id": live, "kind": "sale", "status": "success", "amount": "300.00", "currency": "SEK",
-            "gateway": "bogus", "test": True, "processed_at": at}  # fmt: skip
+    base_item: dict[str, Any] = standin.ORDER["line_items"][0]  # type: ignore[index]
+    order: dict[str, Any] = {**standin.ORDER, "id": live, "name": f"#{live}", "created_at": at, "updated_at": at,
+             "line_items": [{**base_item, "id": live}]}  # fmt: skip
+    paid: dict[str, Any] = {"id": live, "order_id": live, "kind": "sale", "status": "success", "amount": "300.00",
+            "currency": "SEK", "gateway": "bogus", "test": True, "processed_at": at}  # fmt: skip
     refund = {"id": live, "order_id": live, "processed_at": at, "transactions": [
         {"kind": "refund", "status": "success", "amount": "100.00", "currency": "SEK", "test": True}]}  # fmt: skip
     stock = {"inventory_item_id": 900, "location_id": 3, "available": 4, "updated_at": at}
-    sent = [("orders/create", order), ("order_transactions/create", paid), ("refunds/create", refund),
-            ("inventory_levels/update", stock)]  # fmt: skip
+    sent: list[tuple[str, dict[str, Any]]] = [
+        ("orders/create", order), ("order_transactions/create", paid), ("refunds/create", refund),
+        ("inventory_levels/update", stock)]  # fmt: skip
     answers = [deliver(base, t, body, f"{live}-{t}") for t, body in sent]
     how = "through the public tunnel" if base != local else "on this machine"
     check(f"signed webhooks are accepted {how}", all(a == 200 for a, _ in answers), [a for a, _ in answers])
@@ -239,7 +242,7 @@ def run_checks(s: Any, local: str, base: str) -> None:
 
     # --- Kafka outage: Shopify is asked to retry, and its retry succeeds
     stack("down", "kafka")
-    lines = [{**order["line_items"][0], "id": live + 1}]
+    lines = [{**base_item, "id": live + 1}]
     late = {**order, "id": live + 1, "name": f"#{live + 1}", "line_items": lines}
     during = deliver(local, "orders/create", late, f"{live}-outage")
     stack("up", "kafka")
@@ -295,7 +298,7 @@ def run_checks(s: Any, local: str, base: str) -> None:
     by_order = {r[0]: r for r in marts}
     check("dbt has every order once", set(by_order) == want and all(r[1] == 1 for r in marts), f"{len(marts)} orders")
     r = by_order.get(f"shopify:{live}")
-    check("payment and refund of the webhook order", bool(r) and (float(r[2]), float(r[3])) == (300.0, 100.0), r)
+    check("payment and refund of the webhook order", r is not None and (float(r[2]), float(r[3])) == (300.0, 100.0), r)
     check("orders of the test gateway are marked as tests", all(r[4] for r in marts))
     check("repeats were counted, not stored twice", dup is not None and (dup[0] or 0) >= 20, dup)
     check("stock is the newest level", stock_row is not None and stock_row[0] == 4, stock_row)

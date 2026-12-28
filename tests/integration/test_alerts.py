@@ -6,7 +6,7 @@ import psycopg
 import pytest
 
 from nexusflow.config import get_settings
-from nexusflow.quality import raise_alert
+from nexusflow.quality import DDL, raise_alert
 
 pytestmark = pytest.mark.integration
 
@@ -19,6 +19,7 @@ def test_an_open_alert_is_refreshed_and_an_acknowledged_one_is_raised_again():
     title = "integration test: never committed"
     rows = "SELECT details->>'n' FROM monitoring.alerts WHERE title = %s ORDER BY id"
     try:
+        conn.execute(DDL)  # a new installation has no monitoring tables before the first quality check
         raise_alert(conn, "test", "warning", title, '{"n": 1}')
         raise_alert(conn, "test", "warning", title, '{"n": 2}')
         assert conn.execute(rows, (title,)).fetchall() == [("2",)]
