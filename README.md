@@ -75,9 +75,11 @@ python -m nexusflow.stack up all webhooks shop
 ```
 
 Buy something at **http://127.0.0.1:18090**: the webhook is on the *Online shop* page within seconds, and the order
-follows with the hourly warehouse run. Nobody can pay in a local shop, so its orders are marked as test orders
-and their money is shown as test revenue, apart from real revenue. A hosted shop with real customers connects the same way: [WooCommerce](docs/woocommerce.md),
-[Shopify](docs/shopify.md).
+follows with the hourly warehouse run. Nobody can pay in a local shop, so its orders are marked as test orders and
+their money is shown as test revenue, apart from real revenue.
+
+To connect a hosted WooCommerce shop or a Shopify store (a free development store is enough), follow
+[woocommerce.md](docs/woocommerce.md) or [shopify.md](docs/shopify.md).
 
 ![Online shop](docs/screenshots/shop.png)
 
@@ -122,7 +124,7 @@ Measured on a 4-core laptop with 7 GB of RAM. Every feature's state, including w
 | | Result |
 |---|---|
 | Live check on real edits ([script](scripts/verify_live.py)) | 12 of 12 passed. After a forced disconnect the missed edits were fetched; none lost, none stored twice. The same held for a 76-minute sleep of the laptop |
-| WooCommerce, local shop ([script](scripts/verify_woocommerce.py)) | 16 of 16 passed: checkout, payment, refund, cancellation, stock, and an order whose webhook was lost |
+| WooCommerce, local shop ([script](scripts/verify_woocommerce.py)) | 17 of 17 passed: shop page, checkout, payment, refund, cancellation, stock, and an order whose webhook was lost |
 | Shopify, with a stand-in for the store ([script](scripts/verify_shopify.py)) | 19 of 19 passed. Proves NexusFlow's side only |
 | Shopify, real development store | 17 of 17 products and 28 stock levels; one order with its payment, stock changes and full refund, from Shopify's webhooks to the dashboard. Median 3.8 s from the change in the store to NexusFlow for the order's 10 webhooks |
 | Edit made → in Kafka | median 1.2 s, p95 2.3 s, p99 2.7 s |
@@ -170,7 +172,7 @@ python scripts/ci.py             # lint, types, unit tests, audits, builds, cont
 pytest tests/unit                # no services needed
 pytest tests/integration         # against the running stack
 python scripts/verify_live.py    # 12 checks on real live edits, including a disconnect and a restart
-python scripts/verify_woocommerce.py   # 16 checks: a purchase in the local shop, up to the dashboard's API
+python scripts/verify_woocommerce.py   # 17 checks: a purchase in the local shop, up to the dashboard's API
 ```
 
 GitHub runs the lint, type, unit, integration and browser checks on Linux for every push, and part of them on macOS in a workflow of their own, because GitHub sometimes has no

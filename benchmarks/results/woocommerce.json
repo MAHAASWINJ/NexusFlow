@@ -1,6 +1,6 @@
 {
-  "passed": 16,
-  "of": 16,
+  "passed": 17,
+  "of": 17,
   "checks": [
     {
       "check": "the shop answers, with its webhooks active",
@@ -19,22 +19,27 @@
       }
     },
     {
+      "check": "the shop's page shows its products",
+      "ok": true,
+      "detail": "87724 characters"
+    },
+    {
       "check": "an order from the checkout arrives by signed webhook",
       "ok": true,
       "detail": {
-        "order": 37,
+        "order": 45,
         "deliveries": [
           [
             "order.created",
             "published",
             4,
-            0.559715
+            0.147972
           ],
           [
             "order.updated",
             "published",
             4,
-            0.00713
+            0.006741
           ]
         ]
       }
@@ -64,17 +69,17 @@
       "check": "with the receiver down the shop still sells, and the webhook is lost",
       "ok": true,
       "detail": {
-        "order": 40
+        "order": 48
       }
     },
     {
       "check": "the sync finds the missed order",
       "ok": true,
       "detail": {
-        "orders_checked": 14,
+        "orders_checked": 21,
         "products_checked": 12,
-        "events_expected": 85,
-        "events_missing_and_published": 17
+        "events_expected": 110,
+        "events_missing_and_published": 33
       }
     },
     {
@@ -105,7 +110,7 @@
       "check": "payment and partial refund are right",
       "ok": true,
       "detail": {
-        "order_name": "#37",
+        "order_name": "#45",
         "original_total": "36.00",
         "paid": "36.00",
         "refunded": "5.00",
@@ -117,8 +122,8 @@
       "check": "the cancelled order is cancelled and unpaid",
       "ok": true,
       "detail": {
-        "order_name": "#39",
-        "cancelled_at": "2026-12-28 08:10:22+00:00",
+        "order_name": "#47",
+        "cancelled_at": "2026-12-28 14:14:23+00:00",
         "paid": "0"
       }
     },
@@ -126,7 +131,7 @@
       "check": "the missed order is complete",
       "ok": true,
       "detail": {
-        "order_name": "#40",
+        "order_name": "#48",
         "units": 2,
         "original_total": "36.00"
       }
@@ -143,16 +148,16 @@
       "ok": true,
       "detail": {
         "before": {
-          "22": 89,
-          "21": 95
+          "22": 85,
+          "21": 94
         },
         "shop": {
-          "woo-22": 86,
-          "woo-21": 94
+          "woo-22": 82,
+          "woo-21": 93
         },
         "warehouse": {
-          "woo-21": 94,
-          "woo-22": 86
+          "woo-21": 93,
+          "woo-22": 82
         }
       }
     },
@@ -161,14 +166,24 @@
       "ok": true,
       "detail": [
         {
+          "source": "shopify",
+          "currency": "INR",
+          "is_test": true,
+          "orders": 1.0,
+          "gross_revenue": 3499.75,
+          "refunds": 3499.75,
+          "net_revenue": 0.0,
+          "units": 5.0
+        },
+        {
           "source": "woocommerce",
           "currency": "USD",
           "is_test": true,
-          "orders": 14.0,
-          "gross_revenue": 180.0,
-          "refunds": 20.0,
-          "net_revenue": 160.0,
-          "units": 24.0
+          "orders": 21.0,
+          "gross_revenue": 216.0,
+          "refunds": 25.0,
+          "net_revenue": 191.0,
+          "units": 33.0
         }
       ]
     },

@@ -4,7 +4,7 @@ WooCommerce is a free, open-source shop (GPL). It needs no account and no paymen
 to a Shopify store. Its orders use the same tables, features and dashboard page (*Online shop*) as Shopify's.
 
 **Verification status:** verified on 28 December 2026 with a real WooCommerce 11.4.1 on the development machine
-(`scripts/verify_woocommerce.py`, 16 checks): orders from its checkout, payment, partial refund, cancellation, stock, and
+(`scripts/verify_woocommerce.py`, 17 checks): orders from its checkout, payment, partial refund, cancellation, stock, and
 an order whose webhook was lost, from the shop to the dashboard's API. **Not verified:** a shop on a web host, https and a
 card payment.
 

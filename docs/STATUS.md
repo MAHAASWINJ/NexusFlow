@@ -19,7 +19,7 @@ RAM, Windows 10, everything native.
 | CSV and JSON import | Verified | unit tests |
 | Shopify: authentication, products, stock, orders, payments, refunds, webhooks, reconciliation | Verified with a real **development** store | 28 December: 17 of 17 products, 28 stock levels, one order paid by hand and fully refunded, 21 webhooks. [Details](shopify.md) |
 | Shopify: resume, replay, repeated deliveries, cancellation, a store with real payments | **Not verified with a real store** | all but the last with a stand-in store and a real HTTPS tunnel, 19 of 19 checks |
-| WooCommerce: webhooks, sync, local shop | Verified with a **local** shop | `scripts/verify_woocommerce.py`, 16 of 16, real WooCommerce 11.4.1. Its orders are test orders. Not verified: a hosted shop, https, card payments. [Details](woocommerce.md) |
+| WooCommerce: webhooks, sync, local shop | Verified with a **local** shop | `scripts/verify_woocommerce.py`, 17 of 17, real WooCommerce 11.4.1. Its orders are test orders. Not verified: a hosted shop, https, card payments. [Details](woocommerce.md) |
 | Stripe webhooks | **Not verified with the real service** | signature and mapping tests with local requests |
 | Shopify: features for ML (dbt, Feast) | **Partial** | tested on invented orders (4 tests). Table is empty without a store, and no model uses it |
 | Generic signed webhook | Verified | unit tests |
