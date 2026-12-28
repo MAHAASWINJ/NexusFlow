@@ -14,6 +14,7 @@ Runs on every push to `main`, every pull request and on demand. Each job can be 
 | Dashboard | `npm ci`, TypeScript check, production build | `scripts/ci.py frontend` |
 | dbt | `dbt parse` (models, tests and sources compile) | `scripts/ci.py dbt` |
 | Integration | PostgreSQL 16 and Kafka 3.9.1 as service containers; bootstrap, then `pytest -m integration` (Kafka pipeline, API security, warehouse; Spark-dependent tests skip) | `scripts/ci.py integration` with `stack up core` |
+| macOS (`.github/workflows/macos.yml`) | unit tests; PostgreSQL, Kafka and Spark as native processes. A workflow and badge of its own: GitHub cancels a job that finds no free Mac within 15 minutes, which would mark the whole CI run as failed | — |
 | Local services | installs SeaweedFS, OpenBao and Loki, and runs `scripts/verify_infrastructure.py` | the same script |
 
 ### Dependency audit policy
