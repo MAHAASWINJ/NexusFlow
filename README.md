@@ -159,7 +159,6 @@ Configuration is in `.env`, explained in [.env.example](.env.example).
 | `infra/` | settings for Prometheus, Grafana, Loki and the local shop; a helper Spark needs on Windows |
 | `scripts/`, `benchmarks/`, `tests/` | quickstart and end-to-end checks, measurements, tests |
 | `docs/` | guides, decisions, status |
-| `docker/`, `deploy/` | **not needed to run NexusFlow.** Only the automatic tests on GitHub use them |
 
 ## Tests
 

@@ -1,5 +1,7 @@
 # Upgrade report: production-grade NexusFlow
 
+> Report on version 2, kept as written. The `docker/` and `deploy/` folders it mentions were removed on 28 December 2026.
+
 This is the final report on the upgrade brief ([upgrade-plan.md](upgrade-plan.md) has the audit and
 the plan). It covers what changed, how each part was verified, what was measured, and what is still
 missing.

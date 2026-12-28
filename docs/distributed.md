@@ -9,28 +9,19 @@ components as clusters, so replication, leader failover and executor loss are ex
 | Spark | `local[1]` inside the driver | standalone master (`spark://127.0.0.1:17077`, UI `18080`) + 2 workers (1 core, 1 GB each); one 512 MB executor per worker |
 | Producer | idempotent, `acks=all` | unchanged: with min.insync 2, an acknowledged write is on at least two brokers |
 
-**What this is and is not.** All nodes run on one machine, as separate processes (native) or
-containers (Compose). That tests the *distributed behaviour* — replication, quorum, failover, task
+**What this is and is not.** All nodes run on one machine, as separate processes. That tests the *distributed behaviour* — replication, quorum, failover, task
 retry on another executor — but not the throughput of several machines, network partitions between
 hosts, or disk failure. No throughput claims are made from it.
 
 ## Running it
 
-Native (Windows or Linux; uses `tools/kafka` and pyspark's bundled jars, nothing extra to download):
+On Windows or Linux (uses `tools/kafka` and pyspark's bundled jars, nothing extra to download):
 
 ```bash
 python -m nexusflow.stack up kafka-cluster    # 3 brokers; storage is formatted on first start
 python -m nexusflow.stack up spark-cluster    # master + 2 workers
 python -m nexusflow.stack up distributed      # both
 python -m nexusflow.stack down distributed
-```
-
-Linux with Docker ([`deploy/compose/distributed.yml`](../deploy/compose/distributed.yml), the same ports;
-Spark nodes use [`docker/spark.Dockerfile`](../docker/spark.Dockerfile): Java 21 and Python 3.12 with
-the pinned pyspark/pandas/pyarrow, so pandas UDFs run on the executors with the driver's Python version):
-
-```bash
-docker compose -f deploy/compose/distributed.yml up -d --build --wait
 ```
 
 Pointing the platform at it (`.env`):
@@ -50,8 +41,8 @@ one-machine cluster shares; on several machines they would need shared storage (
 
 ## Failure tests
 
-`tests/distributed/` (marker `distributed`) runs against either form: `NEXUSFLOW_CLUSTER=native`
-(default) kills processes through `nexusflow.stack`, `NEXUSFLOW_CLUSTER=compose` kills containers.
+`pytest tests/distributed` (marker `distributed`) kills the processes through `nexusflow.stack`. The tests skip
+when the cluster is not running.
 
 | Test | What happens | Checked |
 |---|---|---|
@@ -64,8 +55,8 @@ one-machine cluster shares; on several machines they would need shared storage (
 **Results, native on Windows (2026-12-26):** 5 passed in 342 s. After the leader was killed, the
 remaining 20,000 records were acknowledged 12.9 s later (14.0 s in an earlier run). The Spark job
 finished 210 s after it started, most of it on the one remaining executor (on Windows each task also
-starts a Python worker); its run time without a kill was not measured separately. The same tests run in CI against the Compose cluster
-(job "Distributed profile").
+starts a Python worker); its run time without a kill was not measured separately. Until 28 December 2026 the same
+tests also ran in CI on Linux, in containers; the last run (`236c588`) passed.
 
 ## Windows notes
 

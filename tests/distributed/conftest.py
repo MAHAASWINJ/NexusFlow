@@ -1,26 +1,16 @@
 """Fixtures for the distributed profile: a 3-broker Kafka cluster and a Spark standalone cluster.
 
-Two ways to run the same tests:
-
-    NEXUSFLOW_CLUSTER=native   (default) python -m nexusflow.stack up distributed   # Windows or Linux processes
-    NEXUSFLOW_CLUSTER=compose  docker compose -f deploy/compose/distributed.yml up -d
-
-Nodes are killed and restarted through ``Cluster``, so the tests do not care which one runs.
+Start it with ``python -m nexusflow.stack up distributed``.
 """
 
 from __future__ import annotations
 
-import os
 import socket
-import subprocess
 import time
 
 import pytest
 
 from nexusflow.stack import SPARK_MASTER_PORT, broker_port, cluster_bootstrap
-
-MODE = os.environ.get("NEXUSFLOW_CLUSTER", "native")
-COMPOSE_FILE = os.path.join(os.path.dirname(__file__), "..", "..", "deploy", "compose", "distributed.yml")
 
 
 def port_open(port: int) -> bool:
@@ -33,18 +23,12 @@ class Cluster:
     """Kill and restart nodes by service name (kafka-1, spark-worker-2, ...)."""
 
     def kill(self, name: str) -> None:
-        if MODE == "compose":
-            subprocess.run(["docker", "compose", "-f", COMPOSE_FILE, "kill", name], check=True, capture_output=True)
-            return
         from nexusflow.config import get_settings
         from nexusflow.stack import stop
 
         stop(name, get_settings())  # kills the process tree: no clean shutdown
 
     def start(self, name: str) -> None:
-        if MODE == "compose":
-            subprocess.run(["docker", "compose", "-f", COMPOSE_FILE, "start", name], check=True, capture_output=True)
-            return
         from nexusflow.config import get_settings
         from nexusflow.stack import start
 

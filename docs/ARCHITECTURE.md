@@ -83,7 +83,7 @@ flowchart LR
 | API, dashboard | `nexusflow/api`, `frontend` | [api.md](api.md) |
 | Monitoring, observability | `nexusflow/monitoring`, `infra/observability` | [monitoring.md](monitoring.md), [observability.md](observability.md) |
 | Orchestration | `orchestration/` | [warehouse-and-orchestration.md](warehouse-and-orchestration.md) |
-| Runtime | `nexusflow/stack.py`, `deploy/compose` | [runbook.md](runbook.md), [distributed.md](distributed.md) |
+| Runtime | `nexusflow/stack.py` | [runbook.md](runbook.md), [distributed.md](distributed.md) |
 | Object storage, credentials, logs (optional) | `nexusflow/objectstore.py`, `secret_store.py`, `housekeeping.py`, `monitoring/log_shipper.py` | [OBJECT_STORAGE.md](OBJECT_STORAGE.md), [SECRETS.md](SECRETS.md), [observability.md](observability.md) |
 
 ## 2. One live edit, end to end
@@ -137,7 +137,7 @@ flowchart TB
     N7["Live connector<br/>Webhook receiver :18010"]
     N6["Prometheus :19090<br/>Grafana :13000"]
   end
-  subgraph Dist["Distributed profile — stack up distributed, or deploy/compose/distributed.yml"]
+  subgraph Dist["Distributed profile — stack up distributed"]
     direction LR
     D1["kafka-1 :19192"] --- D2["kafka-2 :19292"] --- D3["kafka-3 :19392"]
     D4["spark-master :17077"] --> D5["worker-1"] & D6["worker-2"]

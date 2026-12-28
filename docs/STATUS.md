@@ -39,7 +39,7 @@ RAM, Windows 10, everything native.
 | Lake in object storage (SeaweedFS) | Verified | 14 of 14 checks with the real Spark jobs, restart included (`scripts/verify_s3_lake.py`). Not used by the running installation, whose lake is a folder |
 | Copies of the lake and the models in SeaweedFS | Verified | upload, download, outage, hard stop, wrong key; 40 model files (92 MB) of the running installation copied |
 | Other S3-compatible servers (MinIO, Garage, ...) | **Not verified** | should work by address and key |
-| Several Kafka brokers and Spark workers | Verified on **one machine only** | version 2 tests; not repeated for version 3. Says nothing about scaling across machines |
+| Several Kafka brokers and Spark workers | Verified on **one machine only** | version 2 tests. For version 3 they passed in CI for `236c588`; since then CI does not run them, only `pytest tests/distributed` does. Says nothing about scaling across machines |
 
 ## Machine learning
 
@@ -79,7 +79,7 @@ RAM, Windows 10, everything native.
 | Windows 10 | Verified | everything on this page |
 | Ubuntu | Verified | CI for `236c588`: unit and integration tests, quickstart, end-to-end and browser checks, a cluster with killed brokers, SeaweedFS, OpenBao and Loki. Not the WooCommerce shop |
 | macOS | Verified: unit tests, PostgreSQL, Kafka, Spark | CI for `236c588` |
-| Docker images for the API and the Spark job | Built and smoke-tested in CI | for `236c588`; Docker cannot run on the development machine |
+| Docker | Removed | nothing used it but two CI jobs. Every service is an ordinary process |
 | AWS | Removed | [AWS_REPLACEMENT.md](AWS_REPLACEMENT.md) |
 | RabbitMQ, NATS, Keycloak | Not implemented | no component needs them |
 

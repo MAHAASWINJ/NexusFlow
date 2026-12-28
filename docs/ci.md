@@ -15,7 +15,6 @@ Runs on every push to `main`, every pull request and on demand. Each job can be 
 | dbt | `dbt parse` (models, tests and sources compile) | `scripts/ci.py dbt` |
 | Integration | PostgreSQL 16 and Kafka 3.9.1 as service containers; bootstrap, then `pytest -m integration` (Kafka pipeline, API security, warehouse; Spark-dependent tests skip) | `scripts/ci.py integration` with `stack up core` |
 | Local services | installs SeaweedFS, OpenBao and Loki, and runs `scripts/verify_infrastructure.py` | the same script |
-| Docker | builds `docker/api.Dockerfile` (dashboard + API, non-root user, health check) and smoke-tests the image | — (Docker cannot run on the development machine; see below) |
 
 ### Dependency audit policy
 
@@ -28,7 +27,8 @@ Known vulnerabilities fail the build. Exceptions are listed explicitly with a re
 Fixed during U2: `sqlparse` 0.5.4 → 0.6.1 (six advisories; required upgrading dbt-core 1.10 → 1.11.17,
 verified with a full `dbt build`), `react-router-dom` 6 → 7.18.8 (open-redirect advisory).
 
-## Why some checks only run in CI
+## What CI does not run
 
-The development machine cannot run Docker (its C: drive is full), so image builds and container-based
-tests are verified only on GitHub's Linux runners. Everything else runs locally as well.
+- The broker- and worker-kill tests: `python -m nexusflow.stack up distributed`, then `pytest tests/distributed`
+  ([distributed.md](distributed.md)).
+- The checks on live data and with the local shop: `scripts/verify_live.py`, `scripts/verify_woocommerce.py`.

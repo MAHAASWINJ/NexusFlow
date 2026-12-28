@@ -10,8 +10,7 @@
   election off;
 - a Spark standalone master with 2 workers, built from pyspark's jars.
 
-`deploy/compose/distributed.yml` runs the same topology on Linux. The broker-kill and worker-kill tests
-run against both forms, and the Compose run is in CI. The single-broker, `local[1]` stack stays the
+The same commands run it on Linux. (A Docker Compose form, used in CI, was removed on 2026-12-28.) The single-broker, `local[1]` stack stays the
 default.
 
 ## Consequences

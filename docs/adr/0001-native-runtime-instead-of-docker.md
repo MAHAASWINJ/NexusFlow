@@ -20,8 +20,8 @@ logs, and a restart-on-crash supervisor):
 - The lake is the local file system.
 - `winutils.exe` is replaced by a 100-line Hadoop file-system class compiled at init.
 
-Containers remain only where Linux is the target: the API image, the Compose distributed profile and
-CI service containers.
+The API image and the Compose form of the distributed profile, used only by CI, were removed on 2026-12-28.
+GitHub's CI still starts its own PostgreSQL and Kafka service containers for the integration tests.
 
 ## Consequences
 
@@ -31,5 +31,5 @@ CI service containers.
     set aside before a broker starts (ADR 0010).
   - Background processes get no SIGTERM, so services are hard-killed and recover from their logs and
     checkpoints, which the hard-kill tests exercise.
-- CI checks parity with Linux deployments: integration tests, the Compose distributed profile and the
-  Docker image.
+- CI checks Linux with the integration tests and a native quickstart from a fresh clone. The broker- and
+  worker-kill tests have to be started by hand.
