@@ -4,9 +4,9 @@ NexusFlow reads your own store through Shopify's GraphQL Admin API and webhooks.
 is enough. It is optional: without credentials the dashboard's *Online shop* page says NOT CONFIGURED and
 shows nothing in its place.
 
-**Verification status:** on 28 December 2026 the connector ran against a real development store: login, products, stock
-levels, and subscriptions to product and stock webhooks. **Orders, payments and refunds have not been tested with a real
-store**, only with a local stand-in for the Admin API; see [What is verified](#what-is-verified).
+**Verification status:** verified on 28 December 2026 with a real development store: login, products, stock, webhooks,
+and one order with its payment and full refund, up to the dashboard. **Not verified:** a store that takes real payments,
+and the recovery cases, which ran only against a local stand-in; see [What is verified](#what-is-verified).
 
 ## 1. Create the app
 
@@ -14,9 +14,11 @@ store**, only with a local stand-in for the Admin API; see [What is verified](#w
    organization** as your development store. The client credentials grant used here works only within one
    organization.
 2. Give the app version these Admin API scopes: `read_orders`, `read_products`, `read_inventory`,
-   `read_locations`. Orders older than 60 days also need `read_all_orders`, which Shopify grants on request.
+   `read_locations`. With `read_customers` as well, orders loaded through the API carry the customer's hash; without it
+   only those that arrive by webhook can. Orders older than 60 days also need `read_all_orders`, which Shopify grants on request.
 3. Request access to **protected customer data** for the app: *Settings → Access requests*. It is needed for order data,
-   also on a development store; without it Shopify refuses the order, payment and refund webhooks. NexusFlow needs no names, addresses, e-mails or phone numbers, so leave those fields out.
+   also on a development store; without it Shopify refuses the order, payment and refund webhooks. NexusFlow needs no names,
+   addresses, e-mails or phone numbers, so leave those fields out.
 4. Release the version and install the app on the store.
 5. Copy the client id and client secret into `.env`:
 
@@ -122,14 +124,19 @@ The hourly warehouse pipeline runs a reconciliation when a store is configured. 
 | Client credentials token | yes | n/a | **yes** |
 | Token renewal, wrong credentials | yes | n/a | **untested** |
 | Products and inventory queries | yes | queries are valid | **yes**: 17 of 17 products, 28 stock levels |
-| Orders query | yes | query is valid | runs; the store had no orders yet |
+| Orders query | yes | query is valid | **yes**, one order. It found that Shopify refuses the customer's id without `read_customers`; now left out then |
 | Pagination, resume | yes | n/a | **untested** |
-| Creating webhook subscriptions | yes | mutations and topics are valid | **yes** for products, stock and uninstalling; the six order topics were refused until customer data access is approved |
+| Creating webhook subscriptions | yes | mutations and topics are valid | **yes**, all 11 topics. The six about orders only after customer data access was approved |
 | Moving and removing them | yes | mutations are valid | **untested** |
-| HMAC, duplicates, retry after a Kafka outage, forged requests | yes, signed locally | n/a | **untested** with a request signed by Shopify |
-| Replay and reconciliation | yes, with a real PostgreSQL | n/a | **untested** |
+| Order, payment, stock and refund webhooks | yes | n/a | **yes**, 21 deliveries, all accepted |
+| Orders cancelled | yes | n/a | **untested** |
+| Signature check | yes, signed locally | n/a | **yes**, signed by Shopify |
+| Duplicates, retry after a Kafka outage, forged requests | yes | n/a | **untested** |
+| Reconciliation | yes, with a real PostgreSQL | n/a | **yes**: every event of the order was there. Recovering a lost one is untested |
+| Replay | yes, with a real PostgreSQL | n/a | **untested** |
 | Rate limits (`THROTTLED`, 429, query cost) | yes | n/a | **untested** |
-| Protected customer data approval, `read_all_orders` | no | no | **untested** |
+| Protected customer data approval | no | no | **yes** |
+| `read_all_orders` | no | no | **untested** |
 
 ### End-to-end run
 

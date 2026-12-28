@@ -17,8 +17,8 @@ RAM, Windows 10, everything native.
 | Edit history with outcomes (Wikimedia API) | Verified | 410,319 article edits over four days, with rate limits and resumes |
 | Replayed retail and card datasets | Verified | real data, checksums; labelled BATCH |
 | CSV and JSON import | Verified | unit tests |
-| Shopify: authentication, products, stock | Verified with a real development store | 28 December: 17 of 17 products and 28 stock levels in the warehouse. [Details](shopify.md) |
-| Shopify: orders, payments, refunds, webhooks, replay | **Not verified with a real store** | 19 of 19 checks with a stand-in store and a real HTTPS tunnel. The real store has no orders yet, and its app still needs Shopify's approval for customer data |
+| Shopify: authentication, products, stock, orders, payments, refunds, webhooks, reconciliation | Verified with a real **development** store | 28 December: 17 of 17 products, 28 stock levels, one order paid by hand and fully refunded, 21 webhooks. [Details](shopify.md) |
+| Shopify: resume, replay, repeated deliveries, cancellation, a store with real payments | **Not verified with a real store** | all but the last with a stand-in store and a real HTTPS tunnel, 19 of 19 checks |
 | WooCommerce: webhooks, sync, local shop | Verified with a **local** shop | `scripts/verify_woocommerce.py`, 16 of 16, real WooCommerce 11.4.1. Its orders are test orders. Not verified: a hosted shop, https, card payments. [Details](woocommerce.md) |
 | Stripe webhooks | **Not verified with the real service** | signature and mapping tests with local requests |
 | Shopify: features for ML (dbt, Feast) | **Partial** | tested on invented orders (4 tests). Table is empty without a store, and no model uses it |
@@ -86,6 +86,4 @@ RAM, Windows 10, everything native.
 
 ## To do
 
-1. Shopify: request customer data access for the app, subscribe to the order webhooks, and follow a real test order to
-   the dashboard ([shopify.md](shopify.md)).
-2. From 30 December, read the live quality of the edit model on the Edit risk page.
+1. From 30 December, read the live quality of the edit model on the Edit risk page.
