@@ -109,6 +109,9 @@ def api(path: str) -> Any:
 def main() -> int:
     state = woo.status(woo.Client(S))
     check("the shop answers, with its webhooks active", not state["missing_webhooks"], state)
+    with urllib.request.urlopen(shop.URL, timeout=60) as r:
+        page = r.read().decode("utf-8", "replace")
+    check("the shop's page shows its products", "add_to_cart_button" in page, f"{len(page)} characters")
     products = [p for p in Browser().call("GET", "products?per_page=20") if p["is_in_stock"]][:2]
     ids = [p["id"] for p in products]
     stock = {i: woo.Client(S).get(f"products/{i}")[0]["stock_quantity"] for i in ids}

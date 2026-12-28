@@ -133,7 +133,10 @@ def init(s: Settings, currency: str = "USD") -> dict[str, object]:
         wp(s, "core", "install", f"--url={URL}", "--title=NexusFlow test shop", "--admin_user=admin",
            "--admin_email=admin@example.com", "--skip-email", "--prompt=admin_password",
            stdin=f"{password}\n")  # fmt: skip
-        wp(s, "plugin", "activate", "sqlite-database-integration", "woocommerce")
+    # Also for an existing shop, whose installation may have been interrupted here. Without an installed theme every
+    # page of the shop is blank, although its API works. Another theme chosen since is kept.
+    wp(s, "plugin", "activate", "sqlite-database-integration", "woocommerce")
+    if not wp(s, "theme", "list", "--status=active", "--field=name").strip():
         wp(s, "theme", "activate", "storefront")
     known = s.woocommerce_webhook_secret.get_secret_value() if s.woocommerce_webhook_secret else ""
     secret = known or secrets.token_urlsafe(32)
