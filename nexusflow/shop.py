@@ -163,7 +163,7 @@ def main() -> int:
         sys.stdout.write(wp(get_settings(), *args.args))
     else:
         print(json.dumps(init(get_settings(), args.currency), indent=2))
-        print("next: python -m nexusflow.stack up webhooks shop")
+        print("next: python -m nexusflow.stack down api flows; then: up all webhooks shop (they read .env at start)")
     return 0
 
 

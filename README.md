@@ -17,7 +17,8 @@ for the fraud model comes from public datasets, and your own Shopify store can b
 |---|---|---|
 | Wikipedia edits | **LIVE** | public edits, seconds after they are saved. They are not purchases and carry no revenue |
 | Retail invoices, card payments, edit history | **BATCH** | real, historical, public. Replayed, and never shown as live |
-| Shopify, WooCommerce, Stripe, webhooks | LIVE once connected | your own records. Optional; **not yet tested with the real services** |
+| WooCommerce | LIVE once connected | a free, open-source shop, also on this machine ([guide](docs/woocommerce.md)). A local shop's orders are marked as test orders |
+| Shopify, Stripe, webhooks | LIVE once connected | your own records. Optional; **not yet tested with the real services** |
 | Generated events | **SYNTHETIC** | for tests and CI only. Never used unless you ask for it |
 
 If the live source goes away, the dashboard shows **DISCONNECTED**, the error and the last successful time. It does
@@ -126,7 +127,7 @@ python scripts/verify_live.py    # 12 checks on real live edits, including a dis
 - **One machine.** The distributed profile shows failover, not scaling: several brokers and workers share one laptop.
 - **A reverted edit is not vandalism or fraud**, only an edit somebody undid.
 - **The retail purchase model did not beat its baseline**, so it is not in service.
-- **Not tested with the real service:** Shopify, WooCommerce, Stripe.
+- **Not tested with the real service:** Shopify, Stripe, a WooCommerce shop on a web host.
 
 ## More
 

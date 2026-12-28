@@ -18,7 +18,7 @@ RAM, Windows 10, everything native.
 | Replayed retail and card datasets | Verified | real data, checksums; labelled BATCH |
 | CSV and JSON import | Verified | unit tests |
 | Shopify: authentication, backfill, webhooks, replay, reconciliation | **Not verified with a real store** | 19 of 19 checks with a stand-in store and a real HTTPS tunnel; queries valid against Shopify's schema. [Details](shopify.md) |
-| WooCommerce: webhooks, sync, local shop | **Not verified end to end** | tests with stand-ins; a real local shop was installed, but the antivirus stops its PHP at the checkout. [Details](woocommerce.md) |
+| WooCommerce: webhooks, sync, local shop | Verified with a **local** shop | `scripts/verify_woocommerce.py`, 16 of 16, real WooCommerce 11.4.1. Its orders are test orders. Not verified: a hosted shop, https, card payments. [Details](woocommerce.md) |
 | Stripe webhooks | **Not verified with the real service** | signature and mapping tests with local requests |
 | Shopify: features for ML (dbt, Feast) | **Partial** | tested on invented orders (4 tests). Table is empty without a store, and no model uses it |
 | Generic signed webhook | Verified | unit tests |

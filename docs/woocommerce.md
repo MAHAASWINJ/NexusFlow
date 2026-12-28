@@ -3,10 +3,10 @@
 WooCommerce is a free, open-source shop (GPL). It needs no account and no payment, so it is the free alternative
 to a Shopify store. Its orders use the same tables, features and dashboard page (*Online shop*) as Shopify's.
 
-**Verification status:** mapping, REST client, signatures and the sync are covered by tests with local stand-ins. A real
-WooCommerce 11.4.1 was installed on the development machine and its storefront and cart answered, but **no order has
-gone from it through the pipeline yet**: the antivirus there stops PHP during the checkout, see
-[Antivirus](#antivirus).
+**Verification status:** verified on 28 December 2026 with a real WooCommerce 11.4.1 on the development machine
+(`scripts/verify_woocommerce.py`, 16 checks): orders from its checkout, payment, partial refund, cancellation, stock, and
+an order whose webhook was lost, from the shop to the dashboard's API. **Not verified:** a shop on a web host, https and a
+card payment.
 
 ## A shop on this machine
 
@@ -15,9 +15,13 @@ No Docker and no MySQL: PHP's own web server and an SQLite file. About 300 MB on
 ```powershell
 .venv\Scripts\python -m nexusflow.stack fetch --shop       # PHP, WordPress, WooCommerce; checksums pinned
 .venv\Scripts\python -m nexusflow.shop init                # install, sample catalogue, API key, webhooks
-.venv\Scripts\python -m nexusflow.stack up webhooks shop
+.venv\Scripts\python -m nexusflow.stack down api flows     # they read .env when they start
+.venv\Scripts\python -m nexusflow.stack up all webhooks shop
 .venv\Scripts\python -m nexusflow.connectors.woocommerce check
 ```
+
+The webhook appears on the dashboard within seconds. The order list and the charts follow with the hourly warehouse run, or
+at once with `python -m orchestration.flows warehouse_pipeline`.
 
 Open <http://127.0.0.1:18090>, put something in the cart and choose *Cash on delivery*. The admin login is in
 `data/woocommerce/admin.txt`. On Linux and macOS install PHP 8.x with the sqlite3, mbstring, xml and curl modules
@@ -61,5 +65,5 @@ the same event ids, so it counts once. Intermediate states that nobody delivered
 ## Antivirus
 
 Avast's behaviour shield can take PHP for malware (`IDP.Generic`), stop it, and move its `php.ini` to quarantine. The PHP
-archive is checked against php.net's published SHA-256 before it is unpacked. Whether to allow
-`tools\shop\php\php.exe` in the antivirus is your decision. If you do, delete `tools\shop` and run `fetch --shop` again.
+archive is checked against php.net's published SHA-256 before it is unpacked. Whether to add an exception for `tools\shop`
+is your decision. If you do, delete `tools\shop` and `data\woocommerce`, then run `fetch --shop` and `shop init` again.

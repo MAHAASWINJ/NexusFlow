@@ -498,8 +498,16 @@ def test_woocommerce_webhook_is_verified_stored_once_and_free_of_personal_data(r
     assert [t for t, _, _ in producer.sent] == [Topics.TRANSACTIONS] * 4 and state.status == "connected"
     assert all(v["attributes"]["test"] and v["data_mode"] == "live" for _, _, v in producer.sent)
     assert "ann@" not in json.dumps([ledger.rows, [v for _, _, v in producer.sent]]).lower()
+    other = json.dumps({**WOO, "id": 8}).encode()
+    assert woo(body=other).json()["accepted"] == 4  # another order of the same second has the same delivery id
+    error = b'{"code": "rest_no_route", "message": "No route", "data": {"status": 404}}'
+    assert woo(ident="d-3", body=error).status_code == 422 and not any(
+        k.startswith("d-3") for k in ledger.rows
+    )  # not "ignored"
     producer.undelivered = [1]
-    assert woo(ident="d-2").status_code == 503 and ledger.rows["d-2"]["status"] == "failed"
+    assert woo(ident="d-2").status_code == 503 and [
+        r["status"] for k, r in ledger.rows.items() if k.startswith("d-2")
+    ] == ["failed"]
 
 
 def test_receiver_exposes_nothing_but_the_webhook():

@@ -19,4 +19,6 @@ add_filter(
 );
 // Deliver at the end of the request that caused the event, instead of waiting for a background job.
 add_filter( 'woocommerce_webhook_deliver_async', '__return_false' );
+// A checkout request loads only the storefront's API. The webhook built in it needs the one that describes orders.
+add_filter( 'wc_rest_should_load_namespace', fn( $load, $ns ) => $load || trailingslashit( $ns ) === 'wc/v3/', 10, 2 );
 add_filter( 'pre_wp_mail', '__return_true' );  // reported as sent, but nothing leaves the machine

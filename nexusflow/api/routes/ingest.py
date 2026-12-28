@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import logging
 import re
 import threading
@@ -158,6 +160,12 @@ def _accept_woocommerce(request: Request, payload: Any) -> dict[str, Any]:
     topic, ident = h.get("x-wc-webhook-topic", ""), h.get("x-wc-webhook-delivery-id", "")
     if not (topic and ident) or not isinstance(payload, dict):
         raise HTTPException(400, "missing X-WC-Webhook-Topic or X-WC-Webhook-Delivery-ID, or the body is not an object")
+    if topic.split(".")[0] in ("order", "product") and not payload.get("id"):
+        # The shop could not describe the record and sent its own error instead.
+        audit(None, "webhook_rejected", request, 422, {"provider": provider, "reason": str(payload.get("code"))[:80]})
+        raise HTTPException(422, f"no {topic} record in the body: {str(payload.get('code'))[:80]}")
+    # Its delivery id is made of the webhook and the second, so two records changed together share one.
+    ident += ":" + hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:12]
     test = woocommerce.is_local(h.get("x-wc-webhook-source") or s.woocommerce_url)
     events = woocommerce.webhook_events(topic, payload, s.pseudonym_salt(), test)
     try:
