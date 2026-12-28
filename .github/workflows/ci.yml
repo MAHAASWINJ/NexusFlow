@@ -325,6 +325,7 @@ jobs:
           python scripts/quickstart.py --synthetic --verify
       - name: Every dashboard page with data in it (strict), and the interaction checks
         run: |
+          unset POSTGRES_PASSWORD JWT_SECRET   # empty values would hide those in .env
           export DATA_MODE=synthetic
           export UI_SMOKE_TOKEN=$(python -c "from nexusflow.api.security import issue_token; print(issue_token('ui-smoke', 'admin', 15))")
           node frontend/scripts/ui-smoke.mjs --base http://127.0.0.1:18000 --out ui-smoke --strict --synthetic
