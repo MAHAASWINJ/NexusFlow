@@ -21,4 +21,4 @@ TLS verification is never turned off.
 - Downloads stay verified: Kafka (SHA-512), the Spark connector jars (SHA-1), Terraform and the
   pinned packages.
 - Terraform's provider plugins fail their local mTLS handshake under the inspection, so
-  `terraform validate` and tflint run in CI only (docs/aws.md).
+  `terraform validate` and tflint run in CI only (the Terraform was removed on 28 December 2026).

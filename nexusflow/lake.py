@@ -1,7 +1,7 @@
 """Read the lakehouse from outside Spark, honouring Spark's file-sink commit log.
 
-The lake is a local directory (``data/lake``) or, with ``NEXUSFLOW_LAKE_URI=s3://bucket/prefix``, an existing S3
-bucket that Spark writes to directly. The functions here work on both.
+The lake is a local directory (``data/lake``) or, with ``STORAGE_BACKEND=s3``, a bucket on an
+S3-compatible server that Spark writes to directly. The functions here work on both.
 
 Spark's file sink lists the files of every committed micro-batch in ``<table>/_spark_metadata``.
 Files written by an attempt that failed before committing may remain in the directory but are never
@@ -13,7 +13,6 @@ from __future__ import annotations
 
 import json
 import re
-from functools import lru_cache
 from pathlib import Path
 from urllib.parse import unquote, urlparse
 
@@ -35,20 +34,12 @@ def table_path(*parts: str, settings: Settings | None = None) -> Table:
     return s.lake_root.joinpath(*parts)
 
 
-@lru_cache
-def _s3(region: str | None, endpoint: str | None) -> pafs.FileSystem:
-    options = {}
-    if endpoint:  # S3-compatible storage
-        url = urlparse(endpoint)
-        options = {"endpoint_override": url.netloc, "scheme": url.scheme, "force_virtual_addressing": False}
-    return pafs.S3FileSystem(region=region, **options)  # credentials: the standard AWS chain
-
-
 def filesystem(table: Table) -> pafs.FileSystem:
     if isinstance(table, Path):
         return pafs.LocalFileSystem()
-    s = get_settings()
-    return _s3(s.aws_region, s.s3_endpoint_url)
+    from nexusflow import objectstore
+
+    return objectstore.filesystem()
 
 
 def _files(fs: pafs.FileSystem, directory: str, recursive: bool = False) -> list[str]:

@@ -12,7 +12,8 @@ entry below was hit and fixed during development.
 | `PostgreSQL tool initdb not found` | The server binaries are not in a standard location | Set `PG_BIN` to the folder that holds `initdb` and `pg_ctl` |
 | `Kafka not found in tools/kafka` | `stack init` ran before the download | `python -m nexusflow.stack fetch` |
 | `checksum mismatch` during `stack fetch` | A truncated download, or a proxy altering it | Rerun. The bad file is deleted. If it repeats, download through another network |
-| `CERTIFICATE_VERIFY_FAILED` (pip, downloads, AWS) | An antivirus or proxy inspects HTTPS and re-signs it | Trust its root certificate: the OS store for pip (`pip --use-feature=truststore`), `AWS_CA_BUNDLE` for boto3, `NODE_OPTIONS=--use-system-ca` for npm. Never disable verification |
+| `certificate has expired` although the site opens in a browser (Windows) | Windows kept an old intermediate certificate that Python prefers | Fixed on 28 December 2026: only root certificates are read from the Windows store |
+| `CERTIFICATE_VERIFY_FAILED` (pip, downloads) | An antivirus or proxy inspects HTTPS and re-signs it | Trust its root certificate: the OS store for pip (`pip --use-feature=truststore`), `NODE_OPTIONS=--use-system-ca` for npm. Never disable verification |
 | `secret is unset or still the CHANGE_ME placeholder` at start | `.env` was copied by hand from `.env.example` | `python scripts/init_env.py --force` *before* `stack init` (an existing cluster keeps its old password) |
 | Port already in use | Another program uses 15432, 18000, 14200 or 14040 | Change `POSTGRES_PORT`, `API_PORT`, `PREFECT_PORT` or `SPARK_UI_PORT` in `.env`. Kafka's ports are in `nexusflow/stack.py` |
 | Out of disk on the system drive | Temp files default to the OS temp folder | Every service already puts temp files, Spark spill, Kafka logs and the lake under `data/`. Keep the repository on a drive with about 10 GB free |
@@ -40,17 +41,17 @@ entry below was hit and fixed during development.
 | `ConnectionResetError: [WinError 10054]` from `asyncio` after a flow finished (Windows) | Python's Windows event loop logs this when Prefect's temporary server closes its socket | Harmless; the flow already completed. It does not appear when orchestration runs as a service (`stack up orchestration`) |
 | A service keeps restarting | It crashes on start | `stack logs <service>`. The supervisor backs off up to 60 s and logs lines starting with `[supervisor]` |
 
-## AWS
+## Object storage, logs and OpenBao
 
 | Symptom | Fix |
 |---|---|
-| `[AWS STS] FAILED: no AWS credentials found` | Configure the credential chain: `aws configure`, `aws sso login`, or `AWS_PROFILE` |
-| `InvalidClientTokenId` or `SignatureDoesNotMatch` | The access key is deactivated, deleted or mistyped. Create a new one, or use SSO |
-| `bucket ...: 404 ... (NexusFlow never creates buckets)` | Create the bucket yourself, or fix `NEXUSFLOW_LAKE_S3_URI` |
-| `KAFKA_AUTH=aws-msk-iam needs AWS_REGION` | Set `AWS_REGION` to the cluster's region |
-| `missing aws-msk-iam-auth-...jar` or `hadoop-aws-...jar` | `python -m nexusflow.stack fetch --aws` |
-| `HADOOP_HOME and hadoop.home.dir are unset` while writing to S3 on Windows | Fixed: uploads are buffered in memory there. If you set `fs.s3a.fast.upload.buffer` yourself, keep `bytebuffer` |
-| `terraform validate` fails with `x509: certificate signed by unknown authority` in the plugin handshake | An antivirus intercepts Terraform's local plugin TLS. Exclude `terraform.exe` and the providers from HTTPS scanning, or rely on the CI job |
+| `... is not installed; run: ... fetch --storage` | Run the command it prints |
+| `S3_ACCESS_KEY and S3_SECRET_KEY are not set` | `python scripts/init_env.py --add-missing`, then restart |
+| `bucket ... does not exist` | `python -m nexusflow.objectstore init` |
+| `AWS Error ACCESS_DENIED` or `AWS Error NETWORK_CONNECTION` | The client library's wording for any S3 server. The keys differ from the server's (restart `seaweedfs` after changing `.env`), or it is not running |
+| `missing hadoop-aws-...jar` | `python -m nexusflow.stack fetch --storage` |
+| `OpenBao at ... cannot be reached` when anything starts | `SECRETS_BACKEND=openbao` is set and the server is down. Remove the setting, or start it as in [SECRETS.md](SECRETS.md) |
+| Grafana shows no logs | `python -m nexusflow.stack status`: `loki` and `log-shipper` must run; then `stack logs log-shipper` |
 
 ## Starting over
 

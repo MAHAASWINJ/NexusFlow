@@ -23,9 +23,8 @@ How they are found:
 
 Tested platforms:
 - **Windows 10**, natively: day-to-day development and every check in [STATUS.md](STATUS.md).
-- **Ubuntu (GitHub Actions)**: the CI quickstart job runs the quickstart with generated data from a fresh clone. It last passed for version 2; the current
-  version has not been pushed.
-- **macOS:** the code paths exist (Homebrew paths, `java_home`), and a CI job for it is written, but it has not been run on a Mac.
+- **Ubuntu (GitHub Actions)**: the CI quickstart job runs the quickstart with generated data from a fresh clone. See [STATUS.md](STATUS.md).
+- **macOS:** the code paths exist (Homebrew paths, `java_home`), and CI runs the unit tests, Kafka, PostgreSQL and Spark on macOS.
 
 ## 2. Install
 
@@ -119,7 +118,16 @@ python scripts/ci.py ui                      # every dashboard page in headless 
   `python -m nexusflow.stack up distributed` ([distributed.md](distributed.md)).
 - **Your Shopify store:** [shopify.md](shopify.md). WooCommerce, Stripe, generic webhooks and files:
   [DATA_PIPELINES.md](DATA_PIPELINES.md).
-- **AWS integrations:** Amazon S3 and MSK with IAM, using your existing resources
-  ([AWS_SETUP.md](AWS_SETUP.md)). Off unless configured.
+- **Object store** for copies of the lake and the models, or for the lake itself: [OBJECT_STORAGE.md](OBJECT_STORAGE.md).
+- **Searchable logs** in Grafana: `stack fetch --observability`, then `stack up observability logs`.
+- **Credentials in OpenBao** instead of `.env`: [SECRETS.md](SECRETS.md).
+
+| Optional service | Start | Address | Memory, measured |
+|---|---|---|---|
+| SeaweedFS | `stack up storage` | 127.0.0.1:18333 | 25 to 100 MB; up to 550 MB while copying |
+| Loki and the log worker | `stack up logs` | 127.0.0.1:13100, 18020 | 65 to 110 MB, worker 25 to 100 MB |
+| OpenBao | `stack up secrets` | 127.0.0.1:18200 | about 65 MB |
+
+`python -m nexusflow.stack down` also stops these. Each keeps its data in its own folder below `data/`.
 
 Problems: [TROUBLESHOOTING.md](TROUBLESHOOTING.md).

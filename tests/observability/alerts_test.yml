@@ -102,3 +102,50 @@ tests:
         exp_alerts:
           - exp_labels: {severity: critical}
             exp_annotations: {summary: "16.67% of API requests fail"}
+
+  - name: Low disk space, by size
+    interval: 1m
+    input_series:
+      - {series: nexusflow_data_disk_free_bytes, values: "9e9 9e9 4e9 4e9 4e9 4e9 4e9 4e9 4e9"}
+      - {series: nexusflow_data_disk_total_bytes, values: "1e11x8"}
+    alert_rule_test:
+      - {eval_time: 1m, alertname: DataDiskLow, exp_alerts: []}
+      - eval_time: 8m
+        alertname: DataDiskLow
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations:
+              summary: Only 4G left on the data drive (bytes, or share of the drive)
+
+  - name: A source has to be down for ten minutes
+    interval: 1m
+    input_series:
+      - {series: 'nexusflow_source_ok{source="wikimedia-eventstreams", mode="live"}', values: "1 0 0 1 0x12"}
+      - {series: nexusflow_object_store_up, values: "1 0x15"}
+    alert_rule_test:
+      - {eval_time: 10m, alertname: IngestionSourceFailing, exp_alerts: []}
+      - eval_time: 15m
+        alertname: IngestionSourceFailing
+        exp_alerts:
+          - exp_labels: {severity: warning, source: wikimedia-eventstreams, mode: live}
+            exp_annotations:
+              summary: Source wikimedia-eventstreams has been unreachable for 10 minutes
+      - eval_time: 5m
+        alertname: ObjectStoreUnavailable
+        exp_alerts:
+          - exp_labels: {severity: critical}
+            exp_annotations:
+              summary: The object store does not accept writes
+
+  - name: Logs stop reaching Loki
+    interval: 1m
+    input_series:
+      - {series: nexusflow_log_shipper_last_success_timestamp_seconds, values: "0x15"}
+    alert_rule_test:
+      - {eval_time: 9m, alertname: LogShippingStalled, exp_alerts: []}
+      - eval_time: 13m
+        alertname: LogShippingStalled
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: No log lines have reached Loki for 10 minutes

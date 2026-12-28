@@ -193,8 +193,8 @@ the batch Gold datasets, which are written as one file per partition, and Silver
 **Traceability.** Every Silver and quarantine row carries `source_topic`, `source_partition` and
 `source_offset`, which identify the exact Bronze record (and Kafka message) it came from.
 
-**On S3.** With `NEXUSFLOW_LAKE_URI=s3://bucket/prefix` Spark writes the same layout to an existing bucket and
-every reader uses it ([AWS_SETUP.md](AWS_SETUP.md)). Checkpoints stay on a disk, because they need atomic renames.
+**In object storage.** With `STORAGE_BACKEND=s3` Spark writes the same layout to a bucket and every reader uses it
+([OBJECT_STORAGE.md](OBJECT_STORAGE.md)). Checkpoints stay on a disk, because they need atomic renames.
 
 ## 4. Batch Gold datasets
 
@@ -212,7 +212,7 @@ idempotent. Verified by running it twice and comparing every dataset: identical.
 | `fraud_statistics` | date × country × device | payments joined with the latest fraud label per order |
 | `customer_purchase_behaviour` | customer snapshot | orders, spend, AOV, recency, frequency |
 
-Dynamic partition overwrite on S3 is not atomic: if a run is killed between deleting a partition and
+Dynamic partition overwrite in object storage is not atomic: if a run is killed between deleting a partition and
 committing its replacement, that partition is missing until the next run. The data is fully
 recomputable from Silver, and Airflow retries the task (Phase 4).
 

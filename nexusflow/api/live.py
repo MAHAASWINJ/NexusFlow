@@ -20,12 +20,11 @@ from collections import Counter, OrderedDict, defaultdict, deque
 from datetime import UTC, datetime
 from typing import Any
 
-from confluent_kafka import KafkaException
+from confluent_kafka import Consumer, KafkaException
 
 from nexusflow.config import get_settings
 from nexusflow.events.schema import Topics
 from nexusflow.events.validation import parse_timestamp, validate
-from nexusflow.kafka.clients import Consumer
 
 log = logging.getLogger("nexusflow.api.live")
 

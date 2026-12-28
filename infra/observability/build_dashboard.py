@@ -13,6 +13,7 @@ from pathlib import Path
 GREEN, BLUE, AMBER, VIOLET, RED = "#1f9d4c", "#3987e5", "#c98500", "#9085e9", "#d03b3b"
 OUT = Path(__file__).resolve().parent / "grafana" / "dashboards" / "nexusflow-platform.json"
 DS = {"type": "prometheus", "uid": "nexusflow-prometheus"}
+LOKI = {"type": "loki", "uid": "nexusflow-loki"}
 
 panels: list[dict] = []
 _y = 0
@@ -43,6 +44,7 @@ def panel(
     thresholds: list[tuple[float, str]] | None = None,
     description: str = "",
     height: int = 8,
+    datasource: dict[str, str] = DS,
 ) -> None:
     global _x, _y, _id
     if _x + width > 24:
@@ -64,11 +66,11 @@ def panel(
         "type": kind,
         "title": title,
         "description": description,
-        "datasource": DS,
+        "datasource": datasource,
         "gridPos": {"x": _x, "y": _y, "w": width, "h": height},
         "fieldConfig": {"defaults": field, "overrides": []},
         "targets": [
-            {"refId": chr(65 + i), "expr": expr, "legendFormat": legend, "datasource": DS}
+            {"refId": chr(65 + i), "expr": expr, "legendFormat": legend, "datasource": datasource}
             for i, (expr, legend) in enumerate(targets)
         ],
         "options": {"legend": {"displayMode": "list", "placement": "bottom"}, "tooltip": {"mode": "multi"}}
@@ -79,6 +81,8 @@ def panel(
             "graphMode": "area" if kind == "stat" else "none",
         },
     }
+    if kind == "logs":
+        p["options"] = {"showTime": True, "wrapLogMessage": True, "sortOrder": "Descending", "enableLogDetails": True}
     panels.append(p)
     _x += width
 
@@ -243,6 +247,42 @@ panel(
 )
 panel("Memory by service", [("nexusflow_service_memory_bytes", "{{service}}")], unit="bytes", width=12)
 panel("CPU by service", [("nexusflow_service_cpu_percent", "{{service}}")], unit="percent", width=12)
+
+panel(
+    "Free space on the data drive",
+    [("nexusflow_data_disk_free_bytes", "free")],
+    unit="bytes",
+    width=6,
+    kind="stat",
+    color=RED,
+    thresholds=[(5_000_000_000, AMBER), (15_000_000_000, GREEN)],
+)
+panel("Log files", [("nexusflow_log_bytes", "size")], unit="bytes", width=6, kind="stat")
+panel(
+    "Sources reachable",
+    [("nexusflow_source_ok", "{{source}}")],
+    kind="stat",
+    width=12,
+    color=RED,
+    thresholds=[(1, GREEN)],
+)
+
+row("Logs (Loki)")
+panel(
+    "Warnings and errors per service (5 min)",
+    [('sum by (service, level) (count_over_time({level=~"warning|error|critical"}[5m]))', "{{service}} {{level}}")],
+    width=24,
+    height=6,
+    datasource=LOKI,
+)
+panel(
+    "Warnings and errors",
+    [('{level=~"warning|error|critical"}', "")],
+    kind="logs",
+    width=24,
+    height=10,
+    datasource=LOKI,
+)
 
 row("Alerts")
 panel(

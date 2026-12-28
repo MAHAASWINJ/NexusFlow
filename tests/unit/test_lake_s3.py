@@ -1,4 +1,4 @@
-"""A lake on S3: addresses, Spark options and the readers, on an in-memory file system."""
+"""A lake on S3-compatible storage: addresses, Spark options and the readers, on an in-memory file system."""
 
 import json
 
@@ -7,7 +7,7 @@ import pyarrow.parquet as pq
 import pytest
 from pyarrow import fs as pafs
 
-from nexusflow import lake
+from nexusflow import lake, objectstore
 from nexusflow.config import Settings, get_settings
 from streaming import session
 
@@ -15,7 +15,8 @@ from streaming import session
 @pytest.fixture
 def on_s3(monkeypatch, tmp_path):
     for k, v in {
-        "NEXUSFLOW_LAKE_URI": "s3://bucket/lake/", "AWS_REGION": "eu-north-1", "NEXUSFLOW_DATA_DIR": str(tmp_path),
+        "STORAGE_BACKEND": "s3", "S3_BUCKET": "bucket", "S3_REGION": "eu-north-1", "S3_ACCESS_KEY": "key",
+        "S3_SECRET_KEY": "hidden", "S3_ENDPOINT_URL": "http://127.0.0.1:18333", "NEXUSFLOW_DATA_DIR": str(tmp_path),
         "POSTGRES_PASSWORD": "x", "JWT_SECRET": "x" * 32,
     }.items():  # fmt: skip
         monkeypatch.setenv(k, v)
@@ -27,25 +28,37 @@ def on_s3(monkeypatch, tmp_path):
 def test_spark_and_the_readers_use_the_same_place(on_s3):
     assert session.lake_path("silver", "events") == "s3a://bucket/lake/silver/events"
     assert lake.table_path("silver", "events") == "bucket/lake/silver/events"
-    assert session.s3a_options()["spark.hadoop.fs.s3a.endpoint.region"] == "eu-north-1"
+    options = session.s3a_options()
+    assert options["spark.hadoop.fs.s3a.endpoint.region"] == "eu-north-1"
+    assert options["spark.hadoop.fs.s3a.endpoint"] == "http://127.0.0.1:18333"
+    assert options["spark.hadoop.fs.s3a.connection.ssl.enabled"] == "false"
+    assert (options["spark.hadoop.fs.s3a.access.key"], options["spark.hadoop.fs.s3a.secret.key"]) == ("key", "hidden")
     assert "s3" not in session.checkpoint_path("silver")  # checkpoints stay on a disk
 
 
 def test_no_s3_options_for_a_local_lake(monkeypatch):
-    monkeypatch.setenv("NEXUSFLOW_LAKE_URI", "")
+    monkeypatch.setenv("STORAGE_BACKEND", "local")
     get_settings.cache_clear()
     assert session.s3a_options() == {} and session.lake_path("gold").startswith("file:")
     get_settings.cache_clear()
 
 
 def test_a_wrong_address_is_refused():
-    with pytest.raises(ValueError, match="s3://bucket"):
-        Settings(NEXUSFLOW_LAKE_URI="https://bucket.s3.amazonaws.com", postgres_password="x", jwt_secret="x" * 32)
+    base = {"postgres_password": "x", "jwt_secret": "x" * 32, "_env_file": None}
+    for wrong in (
+        {"s3_endpoint_url": "127.0.0.1:18333"},
+        {"s3_endpoint_url": "http://host/bucket"},
+        {"s3_bucket": "s3://b"},
+    ):
+        with pytest.raises(ValueError):
+            Settings(**base, **wrong)
+    with pytest.raises(ValueError, match="S3_ACCESS_KEY"):  # never an anonymous or guessed login
+        Settings(**base, storage_backend="s3")
 
 
 def test_only_committed_files_are_read(on_s3, monkeypatch):
     memory = pafs._MockFileSystem()
-    monkeypatch.setattr(lake, "_s3", lambda *_: memory)
+    monkeypatch.setattr(objectstore, "filesystem", lambda *_: memory)
     base = "bucket/lake/silver/events"
     memory.create_dir(f"{base}/_spark_metadata", recursive=True)
     for day, name in ((1, "a"), (2, "b"), (2, "uncommitted")):

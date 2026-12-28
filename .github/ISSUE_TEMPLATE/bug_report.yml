@@ -38,6 +38,6 @@ body:
     id: mode
     attributes:
       label: Mode
-      options: [Local (default), Distributed profile, AWS integration (KAFKA_AUTH / S3 sync)]
+      options: [Local (default), Distributed profile, Object storage, OpenBao or Loki]
     validations:
       required: true

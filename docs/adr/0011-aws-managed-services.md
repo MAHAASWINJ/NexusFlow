@@ -1,6 +1,7 @@
 # ADR 0011: AWS design on managed services, validated but not deployed
 
-- Status: Accepted (U9). The project owner chose "Terraform validated only".
+- Status: Superseded by [0013](0013-local-open-source-infrastructure.md) on 28 December 2026; the code was removed.
+- Originally: Accepted (U9). The project owner chose "Terraform validated only".
 
 ## Decision
 

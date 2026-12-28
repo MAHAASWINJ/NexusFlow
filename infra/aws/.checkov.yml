@@ -1,6 +1,0 @@
-# checkov for infra/aws. Individual exceptions are documented inline (checkov:skip=... with a reason).
-framework:
-  - terraform
-download-external-modules: false
-compact: true
-quiet: true

@@ -87,6 +87,9 @@ class PlatformCollector(Collector):
                 ("quality", self._quality),
                 ("services", self._services),
                 ("live_feed", self._live_feed),
+                ("sources", self._sources),
+                ("disk", self._disk),
+                *((("object_store", self._object_store),) if get_settings().storage_backend == "s3" else ()),
             ):
                 try:
                     metrics.extend(fn())
@@ -101,10 +104,9 @@ class PlatformCollector(Collector):
     # -------------------------------------------------------------- sources
 
     def _kafka(self) -> list[Metric]:
-        from confluent_kafka import TopicPartition
+        from confluent_kafka import Consumer, TopicPartition
 
         from nexusflow.events.schema import Topics
-        from nexusflow.kafka.clients import Consumer
 
         c = Consumer(
             {
@@ -290,6 +292,44 @@ class PlatformCollector(Collector):
         host_total = _gauge("nexusflow_host_memory_total_bytes", "Host memory installed")
         host_total.add_metric([], float(psutil.virtual_memory().total))
         return [up, mem, cpu, host_cpu, host_mem, host_total]
+
+    def _sources(self) -> list[Metric]:
+        from nexusflow.api import db
+
+        labels = ["source", "mode"]
+        ok = _gauge("nexusflow_source_ok", "0 while the source cannot be reached", labels)
+        age = _gauge("nexusflow_source_last_success_age_seconds", "Seconds since the source last delivered", labels)
+        for r in db.rows(
+            "SELECT source, mode, status, extract(epoch FROM now() - last_success_at) AS age "
+            "FROM monitoring.source_state"
+        ):
+            ok.add_metric([r["source"], r["mode"]], 0.0 if r["status"] == "disconnected" else 1.0)
+            if r["age"] is not None:
+                age.add_metric([r["source"], r["mode"]], float(r["age"]))
+        return [ok, age]
+
+    def _disk(self) -> list[Metric]:
+        s = get_settings()
+        usage = psutil.disk_usage(str(s.data_dir))
+        free = _gauge("nexusflow_data_disk_free_bytes", "Free space on the drive that holds the data directory")
+        free.add_metric([], float(usage.free))
+        total = _gauge("nexusflow_data_disk_total_bytes", "Size of the drive that holds the data directory")
+        total.add_metric([], float(usage.total))
+        logs = _gauge("nexusflow_log_bytes", "Size of the services' log files, rotated ones included")
+        logs.add_metric([], float(sum(f.stat().st_size for f in (s.data_dir / "run").glob("*.log*"))))
+        return [free, total, logs]
+
+    def _object_store(self) -> list[Metric]:
+        from nexusflow.objectstore import StorageError, probe
+
+        up = _gauge("nexusflow_object_store_up", "1 if an object can be written, read and deleted")
+        try:
+            probe(get_settings())
+            up.add_metric([], 1.0)
+        except StorageError as exc:
+            log.warning("object store: %s", exc)
+            up.add_metric([], 0.0)
+        return [up]
 
     def _live_feed(self) -> list[Metric]:
         from nexusflow.api.live import feed

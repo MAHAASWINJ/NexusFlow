@@ -1,7 +1,0 @@
-# Copy to backend.hcl (git-ignored) and fill in. The bucket must exist, be versioned and encrypted:
-# state contains the generated application secrets.
-bucket       = "REPLACE-terraform-state-bucket"
-key          = "nexusflow/prod/terraform.tfstate"
-region       = "us-east-1"
-encrypt      = true
-use_lockfile = true

@@ -24,11 +24,10 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from confluent_kafka import KafkaError, KafkaException, TopicPartition
+from confluent_kafka import Consumer, KafkaError, KafkaException, TopicPartition
 
 from nexusflow.events.schema import Topics
 from nexusflow.events.validation import validate
-from nexusflow.kafka.clients import Consumer
 from nexusflow.kafka.dlq import dlq_headers, dlq_record
 from nexusflow.kafka.producer import EventProducer
 

@@ -1,6 +1,6 @@
 # Status: what works, what was checked, what is open
 
-State on 27 December 2026, version 3. Every "verified" names the check. Machine: Ryzen 5 PRO 2500U (4 cores), 7 GB
+State on 28 December 2026. Every "verified" names the check. Machine: Ryzen 5 PRO 2500U (4 cores), 7 GB
 RAM, Windows 10, everything native.
 
 - **Verified:** implemented, and the named check passed.
@@ -19,6 +19,7 @@ RAM, Windows 10, everything native.
 | CSV and JSON import | Verified | unit tests |
 | Shopify: authentication, backfill, webhooks, replay, reconciliation | **Not verified with a real store** | 19 of 19 checks with a stand-in store and a real HTTPS tunnel; queries valid against Shopify's schema. [Details](shopify.md) |
 | WooCommerce, Stripe webhooks | **Not verified with the real services** | signature and mapping tests with local requests |
+| Shopify: features for ML (dbt, Feast) | **Partial** | tested on invented orders (4 tests). Table is empty without a store, and no model uses it |
 | Generic signed webhook | Verified | unit tests |
 | Generator | Simulated | tests and CI only, labelled SYNTHETIC |
 | No silent fallback to generated data | Verified | live check 10; `DATA_MODE` is only ever set by the operator |
@@ -32,9 +33,11 @@ RAM, Windows 10, everything native.
 | Spark restart without loss or repeats | Verified | live check 12 on real edits; killed mid-batch on generated data, nothing lost or repeated, recovered within two minutes |
 | Reconciliation between Kafka and Silver, with repair | Verified | found and recovered 8,152 records lost to a watermark fault, which is fixed |
 | Quarantine, dead-letter topic, replay | Verified | integration tests |
-| dbt models and tests | Verified | 123 of 123 |
+| dbt models and tests | Verified | @DBT@ |
 | Outages of Kafka, PostgreSQL and the model store | Verified | `scripts/reliability.py` on a separate installation with generated data. [Times](reliability.md) |
-| Lake written directly to S3 | **Not verified on AWS** | 13 of 13 checks against a local S3-compatible server |
+| Lake in object storage (SeaweedFS) | Verified | 14 of 14 checks with the real Spark jobs, restart included (`scripts/verify_s3_lake.py`). Not used by the running installation, whose lake is a folder |
+| Copies of the lake and the models in SeaweedFS | Verified | upload, download, outage, hard stop, wrong key; 40 model files (92 MB) of the running installation copied |
+| Other S3-compatible servers (MinIO, Garage, ...) | **Not verified** | should work by address and key |
 | Several Kafka brokers and Spark workers | Verified on **one machine only** | version 2 tests; not repeated for version 3. Says nothing about scaling across machines |
 
 ## Machine learning
@@ -61,24 +64,29 @@ RAM, Windows 10, everything native.
 | Shared rate limits | Verified in one process group | not run on several machines |
 | Separate database logins | Verified | integration tests; used by the running API |
 | TLS between services | Not implemented | everything listens on 127.0.0.1 |
-| Prometheus, Grafana, alert rules | Verified on version 2 | rules unchanged |
-| Structured (JSON) logs | Verified | `LOG_FORMAT=json`; unit test. Log files are not rotated |
+| Prometheus, Grafana | Verified | targets up, both data sources healthy, 35 panels |
+| 18 alert rules | Verified with `promtool`; 5 of them on induced failures (version 2) | the 4 new ones only with `promtool` |
+| Logs in Loki | Verified | rotation, outage and masking of credentials (`scripts/verify_infrastructure.py`) |
+| Credentials from OpenBao | Verified | same script. Not used by the running installation |
+| Structured (JSON) logs | Verified | `LOG_FORMAT=json`; unit test |
+| Log rotation and retention | Verified | unit test with a process that keeps writing. PostgreSQL's log only while it is stopped |
 
-## Platforms and cloud
+## Platforms
 
 | Feature | Status | Evidence or gap |
 |---|---|---|
 | Windows 10 | Verified | everything on this page |
-| Ubuntu | **Not verified for version 3** | CI passed for version 2; version 3 has not been pushed |
-| macOS | **Not verified** | CI job written, never run |
-| MSK with IAM | **Not verified** | unit tests only |
-| Image for Spark and the flows, EFS volume | **Not verified** | written; CI builds and validates them after a push |
-| AWS deployment | **Never done** | Terraform only; no AWS resource was created |
+| Ubuntu | Verified except the browser check | CI for `4078dc2`: quickstart and end-to-end check passed, the browser check then stopped before its first page, probably because Chrome started too slowly. Its wait is longer now, not run there yet |
+| macOS | Verified: unit tests, PostgreSQL, Kafka, Spark | CI for `4078dc2` |
+| Changes of 28 December on Ubuntu and macOS | **Not verified** | not pushed |
+| Docker images for the API and the Spark job | Built and smoke-tested in CI | for `4078dc2`; Docker cannot run on the development machine |
+| AWS | Removed | [AWS_REPLACEMENT.md](AWS_REPLACEMENT.md) |
+| RabbitMQ, NATS, Keycloak | Not implemented | no component needs them |
 
 ## To do
 
 1. Connect a real Shopify store: `SHOPIFY_STORE_DOMAIN`, `SHOPIFY_CLIENT_ID`, `SHOPIFY_CLIENT_SECRET`, then the steps in
    [shopify.md](shopify.md).
 2. Set `WIKIMEDIA_CONTACT`, as Wikimedia asks of automated clients.
-3. Push, and look at the Ubuntu, macOS, image and Terraform jobs.
+3. Push, and look at the CI jobs.
 4. From 30 December, read the live quality of the edit model on the Edit risk page.

@@ -46,8 +46,7 @@ SPARK_MASTER=spark://127.0.0.1:17077
 write would fail). With a standalone master, `build_spark` ships the Kafka connector jars to executors,
 caps the application at 2 cores, and starts Python workers with `SPARK_EXECUTOR_PYTHON` (default: the
 driver's interpreter). Checkpoints and the lake are on the local file system, which every node of a
-one-machine cluster shares; on several machines they would need shared storage (S3 in the AWS
-design, [aws.md](aws.md)).
+one-machine cluster shares; on several machines they would need shared storage (for example [object storage](OBJECT_STORAGE.md)).
 
 ## Failure tests
 
@@ -88,4 +87,4 @@ starts a Python worker); its run time without a kill was not measured separately
 - The streaming job and the rest of the pipeline were not run end to end on the distributed profile
   (memory); the components they use were tested individually above. Configuration comparisons
   (local vs standalone, 1 vs 3 brokers) are part of the benchmarks ([benchmarks.md](benchmarks.md)).
-- No multi-machine deployment; the AWS design uses managed services instead ([aws.md](aws.md)).
+- No multi-machine deployment.

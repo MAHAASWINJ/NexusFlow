@@ -12,7 +12,7 @@ flowchart LR
   G[Generator<br/>SYNTHETIC, tests only] -.-> C
   C[connectors<br/>cursor, retry, provenance] --> K[(Kafka)]
   K --> S[Spark: validate, de-duplicate]
-  S --> L[(Bronze · Silver · Gold<br/>data/lake or S3)]
+  S --> L[(Bronze · Silver · Gold<br/>data/lake or object store)]
   S -. invalid .-> Q[(quarantine + DLQ)]
   L & Q -->|incremental load| P[(PostgreSQL)]
   P -->|quality gate| D[dbt] --> F[Feast] --> M[models]
@@ -136,7 +136,7 @@ The dashboard's front page shows received, processed, rejected and duplicate cou
 ```bash
 python scripts/verify_live.py       # 12 checks with real edits, including a disconnect and a Spark restart
 python scripts/verify_shopify.py --data-dir <empty directory>                      # with a stand-in store
-python scripts/verify_s3_lake.py --moto <moto_server> --work <empty directory>     # a lake on S3, locally
+python scripts/verify_s3_lake.py --work <empty directory>     # a lake in object storage
 python scripts/e2e.py               # 11 steps with generated data; refuses unless DATA_MODE=synthetic
 ```
 

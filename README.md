@@ -30,9 +30,19 @@ You need Python 3.12, Java 17+, PostgreSQL binaries and Node 20+ ([install comma
 ```bash
 git clone https://github.com/MAHAASWINJ/NexusFlow.git && cd NexusFlow
 python3.12 -m venv .venv
-source .venv/bin/activate              # Windows: .venv\Scripts\activate
+source .venv/bin/activate
 pip install -r requirements/platform.lock.txt
 python scripts/quickstart.py
+```
+
+On Windows, in PowerShell:
+
+```powershell
+git clone https://github.com/MAHAASWINJ/NexusFlow.git; cd NexusFlow
+py -3.12 -m venv .venv
+.venv\Scripts\Activate.ps1
+pip install -r requirements\platform.lock.txt
+python scripts\quickstart.py
 ```
 
 Open **http://127.0.0.1:18000** and sign in as `admin`; the password is in `data/quickstart-admin.txt`. The model
@@ -48,14 +58,14 @@ flowchart LR
   H[Shopify and other<br/>signed webhooks] --> C
   C --> K[(Kafka)]
   K --> S[Spark Structured<br/>Streaming]
-  S --> L[(Lakehouse<br/>Bronze · Silver · Gold<br/>local or S3)]
+  S --> L[(Lakehouse<br/>Bronze · Silver · Gold<br/>folder or SeaweedFS)]
   S -. invalid .-> Q[(Quarantine, DLQ)]
   L & Q --> P[(PostgreSQL + dbt)]
   P --> F[Feast] --> M[scikit-learn<br/>MLflow]
   K --> A[FastAPI<br/>live scoring]
   F & M --> A --> U[React dashboard]
   O[Prefect] -. schedules .-> P & F & M
-  G[Prometheus, Grafana] -. watch .-> A
+  G[Prometheus, Grafana, Loki] -. watch .-> A
 ```
 
 Seven detailed views are in [ARCHITECTURE.md](docs/ARCHITECTURE.md).
@@ -69,7 +79,7 @@ Seven detailed views are in [ARCHITECTURE.md](docs/ARCHITECTURE.md).
 | **ML** | Time-ordered evaluation against simple baselines, calibration, promotion gates, rollback, drift. The same features in training and serving. [ML_PIPELINE.md](docs/ML_PIPELINE.md) |
 | **Dashboard** | Source status, throughput, lag, freshness, predictions and their confirmed outcomes, pipeline health |
 | **Security** | Roles, sessions that can be revoked, signed webhooks, separate database logins, shared rate limits. [security.md](docs/security.md) |
-| **Optional** | Shopify ([shopify.md](docs/shopify.md)), Amazon S3 and MSK ([AWS_SETUP.md](docs/AWS_SETUP.md)), three brokers and a Spark cluster on one machine ([distributed.md](docs/distributed.md)) |
+| **Optional** | Shopify ([shopify.md](docs/shopify.md)), an S3-compatible object store ([OBJECT_STORAGE.md](docs/OBJECT_STORAGE.md)), searchable logs with Loki ([observability.md](docs/observability.md)), credentials in OpenBao ([SECRETS.md](docs/SECRETS.md)), three brokers and a Spark cluster on one machine ([distributed.md](docs/distributed.md)) |
 
 ## Results
 
@@ -116,11 +126,10 @@ python scripts/verify_live.py    # 12 checks on real live edits, including a dis
 - **One machine.** The distributed profile shows failover, not scaling: several brokers and workers share one laptop.
 - **A reverted edit is not vandalism or fraud**, only an edit somebody undid.
 - **The retail purchase model did not beat its baseline**, so it is not in service.
-- **Not tested with the real service:** Shopify, WooCommerce, Stripe, Amazon S3, MSK. The Terraform was never applied.
-- **macOS** has a CI job that has not run yet.
+- **Not tested with the real service:** Shopify, WooCommerce, Stripe.
 
 ## More
 
-[Local setup](docs/LOCAL_SETUP.md) · [Troubleshooting](docs/TROUBLESHOOTING.md) · [API](docs/api.md) ·
+[Local setup](docs/LOCAL_SETUP.md) · [What replaced AWS](docs/AWS_REPLACEMENT.md) · [Troubleshooting](docs/TROUBLESHOOTING.md) · [API](docs/api.md) ·
 [Benchmarks](docs/benchmarks.md) · [Decisions](docs/adr/README.md) · [Contributing](CONTRIBUTING.md) ·
 [Security policy](SECURITY.md) · [Apache License 2.0](LICENSE)

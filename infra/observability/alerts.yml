@@ -108,3 +108,32 @@ groups:
         labels: {severity: warning}
         annotations:
           summary: Less than 5% of host memory is available
+
+  - name: nexusflow-infrastructure
+    rules:
+      - alert: DataDiskLow
+        expr: nexusflow_data_disk_free_bytes < 5e9 or nexusflow_data_disk_free_bytes / nexusflow_data_disk_total_bytes < 0.03
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: "Only {{ $value | humanize }} left on the data drive (bytes, or share of the drive)"
+      - alert: IngestionSourceFailing
+        expr: nexusflow_source_ok == 0
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: "Source {{ $labels.source }} has been unreachable for 10 minutes"
+      - alert: ObjectStoreUnavailable
+        # Only reported with STORAGE_BACKEND=s3, when the lake depends on it.
+        expr: nexusflow_object_store_up == 0
+        for: 2m
+        labels: {severity: critical}
+        annotations:
+          summary: The object store does not accept writes
+      - alert: LogShippingStalled
+        # Without the log worker the series is absent and nothing fires.
+        expr: time() - nexusflow_log_shipper_last_success_timestamp_seconds > 600
+        for: 1m
+        labels: {severity: warning}
+        annotations:
+          summary: No log lines have reached Loki for 10 minutes

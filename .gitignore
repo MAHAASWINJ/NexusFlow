@@ -64,12 +64,3 @@ Thumbs.db
 # Downloaded runtimes (Kafka binaries)
 tools/
 infra/hadoop-windows/build/
-
-# Terraform
-.terraform/
-*.tfstate
-*.tfstate.*
-*.tfplan
-infra/aws/envs/*/backend.hcl
-infra/aws/envs/*/*.tfvars
-.terraform.lock.hcl.bak

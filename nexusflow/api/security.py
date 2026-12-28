@@ -375,7 +375,7 @@ def main() -> None:
         print(service_token(args.minutes))
         return
     password = os.environ.get("NEXUSFLOW_NEW_PASSWORD")
-    if not password and args.username == "admin":  # how the AWS task definition passes it
+    if not password and args.username == "admin":  # for containers and scripts
         password = os.environ.get("ADMIN_PASSWORD")
     password = password or getpass.getpass(f"Password for {args.username}: ")
     with psycopg.connect(get_settings().warehouse_dsn, autocommit=True) as conn:

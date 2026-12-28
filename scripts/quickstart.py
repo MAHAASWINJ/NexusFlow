@@ -80,10 +80,9 @@ def prerequisites() -> None:
 
 def kafka_records() -> int:
     """Records currently retained in the ingest topics."""
-    from confluent_kafka import TopicPartition
+    from confluent_kafka import Consumer, TopicPartition
 
     from nexusflow.config import get_settings
-    from nexusflow.kafka.clients import Consumer
 
     c = Consumer({"bootstrap.servers": get_settings().kafka_bootstrap, "group.id": "quickstart-probe"})
     try:
@@ -135,10 +134,9 @@ def edit_history_in_background() -> None:
 def wait_for_streaming(timeout_s: int = 1800) -> None:
     """Until Bronze, Silver and Quarantine have processed everything currently in the ingest topics."""
     import psycopg
-    from confluent_kafka import TopicPartition
+    from confluent_kafka import Consumer, TopicPartition
 
     from nexusflow.config import get_settings
-    from nexusflow.kafka.clients import Consumer
 
     s = get_settings()
     c = Consumer({"bootstrap.servers": s.kafka_bootstrap, "group.id": "quickstart-probe"})

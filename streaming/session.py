@@ -23,10 +23,9 @@ SPARK_JARS = (
 )
 
 
-# AWS's IAM login module for Amazon MSK (KAFKA_AUTH=aws-msk-iam only): python -m nexusflow.stack fetch --aws
-MSK_IAM_JAR = "software/amazon/msk/aws-msk-iam-auth/2.4.1/aws-msk-iam-auth-2.4.1-all.jar"
-# Hadoop's S3 file system, for a lake written directly to S3 (NEXUSFLOW_LAKE_URI only). It must match the Hadoop
-# version in pyspark; the AWS SDK bundle is about 600 MB.
+# Hadoop's S3 file system, for a lake written directly to object storage (STORAGE_BACKEND=s3 only):
+# python -m nexusflow.stack fetch --storage. It must match the Hadoop version in pyspark. Hadoop speaks S3 through
+# Amazon's open-source Java library (Apache-2.0, about 650 MB); no AWS service or account is contacted.
 S3A_JARS = (
     "org/apache/hadoop/hadoop-aws/3.5.0/hadoop-aws-3.5.0.jar",
     "software/amazon/awssdk/bundle/2.35.4/bundle-2.35.4.jar",
@@ -36,8 +35,6 @@ S3A_JARS = (
 
 def driver_class_path() -> str:
     jars = [SPARK_JARS_DIR / Path(j).name for j in SPARK_JARS]
-    if get_settings().kafka_auth == "aws-msk-iam":
-        jars.append(SPARK_JARS_DIR / Path(MSK_IAM_JAR).name)
     if get_settings().lake_uri:
         jars += [SPARK_JARS_DIR / Path(j).name for j in S3A_JARS]
     missing = [j.name for j in jars if not j.exists()]
@@ -47,7 +44,7 @@ def driver_class_path() -> str:
             missing.append(WINDOWS_FS_JAR.name)
     if missing:
         raise RuntimeError(
-            f"missing {', '.join(missing)}; run `python -m nexusflow.stack fetch` (--aws for MSK IAM or a lake on S3)"
+            f"missing {', '.join(missing)}; run `python -m nexusflow.stack fetch` (--storage for a lake on S3)"
         )
     return os.pathsep.join(j.as_posix() for j in jars)
 
@@ -65,10 +62,16 @@ def lake_path(*parts: str) -> str:
 
 def s3a_options() -> dict[str, str]:
     s = get_settings()
-    if not s.lake_uri:
+    if not (s.lake_uri and s.s3_access_key and s.s3_secret_key):
         return {}
     options = {
-        "fs.s3a.aws.credentials.provider": "software.amazon.awssdk.auth.credentials.DefaultCredentialsProvider",
+        "fs.s3a.aws.credentials.provider": "org.apache.hadoop.fs.s3a.SimpleAWSCredentialsProvider",
+        "fs.s3a.access.key": s.s3_access_key.get_secret_value(),  # Spark's UI masks both keys
+        "fs.s3a.secret.key": s.s3_secret_key.get_secret_value(),
+        "fs.s3a.endpoint": s.s3_endpoint_url,
+        "fs.s3a.endpoint.region": s.s3_region,
+        "fs.s3a.path.style.access": "true",
+        "fs.s3a.connection.ssl.enabled": str(s.s3_endpoint_url.startswith("https")).lower(),
         "fs.s3a.connection.maximum": "32",
         # Uploads are buffered on the data drive, not in the small driver's memory. On Windows that needs
         # winutils.exe, so there blocks of 8 MB are held outside the heap instead, a few at a time.
@@ -77,11 +80,6 @@ def s3a_options() -> dict[str, str]:
         "fs.s3a.multipart.size": "8M",
         "fs.s3a.fast.upload.active.blocks": "2",
     }
-    if s.aws_region:
-        options["fs.s3a.endpoint.region"] = s.aws_region
-    if s.s3_endpoint_url:
-        options |= {"fs.s3a.endpoint": s.s3_endpoint_url, "fs.s3a.path.style.access": "true",
-                    "fs.s3a.connection.ssl.enabled": str(s.s3_endpoint_url.startswith("https")).lower()}  # fmt: skip
     return {f"spark.hadoop.{k}": v for k, v in options.items()}
 
 

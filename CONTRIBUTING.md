@@ -31,8 +31,8 @@ python -m venv .venv-tools && .venv-tools/bin/pip install mypy==1.18.2 pip-audit
   variables (`.env.example` lists them); `data/`, `tools/` and build output are git-ignored.
 - **Measured, never invented.** Performance numbers in docs come from `benchmarks/`, with raw results
   committed. Feature status follows the four labels in `docs/upgrade-report.md`.
-- **AWS code is opt-in and honest.** It never creates or modifies AWS resources on its own, and it
-  never replaces a failed AWS call with local data.
+- **Local and free.** No cloud account, paid service or proprietary server may become a requirement. Extra services
+  are optional and fail visibly; they never fall back to something else.
 
 ## Tests
 
@@ -42,7 +42,7 @@ python -m venv .venv-tools && .venv-tools/bin/pip install mypy==1.18.2 pip-audit
 | Kafka, Spark, warehouse, API or ML behaviour | `pytest tests/integration` with the stack running (`python -m nexusflow.stack up core streaming app`) |
 | Distributed behaviour | `pytest tests/distributed` with `python -m nexusflow.stack up distributed` |
 | Dashboard | `python scripts/ci.py ui` (every page in headless Chrome) |
-| Terraform | `python scripts/ci.py terraform`; `terraform validate` and tflint run in CI |
+| Object storage, OpenBao, Loki, log handling | `python scripts/verify_infrastructure.py --work <empty folder>` |
 
 New behaviour needs a test that fails without it. A bug fix needs a test that reproduces the bug.
 
@@ -58,7 +58,7 @@ New behaviour needs a test that fails without it. A bug fix needs a test that re
 1. Open an issue first for anything larger than a small fix, so the approach can be agreed.
 2. Fill in the pull request template: what changed, why, and how it was tested (commands and results).
 3. CI must be green: lint, types, unit and integration tests, audits, dashboard build and smoke test,
-   contracts, dbt, Terraform checks and the distributed kill tests.
+   contracts, dbt, the local services and the distributed kill tests.
 4. Update the docs that describe the behaviour you changed, in the same pull request.
 5. A maintainer reviews; please respond to comments with changes or reasons.
 

@@ -128,15 +128,6 @@ def ui() -> None:
     )  # fmt: skip
 
 
-def terraform() -> None:
-    tf = shutil.which("terraform") or str(ROOT / "tools" / "terraform" / ("terraform.exe" if WIN else "terraform"))
-    run([tf, "-chdir=infra/aws", "fmt", "-check", "-recursive"])
-    venv_py = ROOT / ".venv-checkov" / ("Scripts/python.exe" if WIN else "bin/python")  # checkov in its own venv
-    run([str(venv_py), "-m", "checkov.main", "-d", "infra/aws", "--config-file", "infra/aws/.checkov.yml"])
-    # terraform validate and tflint need provider plugins; on a machine whose antivirus intercepts local TLS
-    # (docs/aws.md) they fail in the plugin handshake, so they are left to CI.
-
-
 JOBS = {
     "lint": lint,
     "typecheck": typecheck,
@@ -148,7 +139,6 @@ JOBS = {
     "observability": observability,
     "integration": integration,
     "ui": ui,
-    "terraform": terraform,
 }
 DEFAULT = ["lint", "typecheck", "unit", "audit", "frontend", "contracts", "dbt", "observability"]
 

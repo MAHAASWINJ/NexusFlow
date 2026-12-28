@@ -14,4 +14,4 @@
 - [ ] Docs describing the changed behaviour are updated in this pull request
 - [ ] No secrets, personal paths, generated data or model files are committed
 - [ ] Performance claims, if any, come from `benchmarks/` with raw results included
-- [ ] AWS code stays opt-in, read-only by default, and never falls back to local data on failure
+- [ ] Optional services stay optional, and never fall back silently on failure

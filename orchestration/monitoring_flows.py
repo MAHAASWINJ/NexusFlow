@@ -28,4 +28,20 @@ def monitoring() -> dict:
     return {"data_quality": quality_checks(), "drift": drift_reports()}
 
 
-DEPLOYMENTS = [monitoring.to_deployment(name="every-30-min", cron="*/30 * * * *", tags=["monitoring"])]
+@task
+def bounded_logs() -> dict:
+    from nexusflow.housekeeping import run
+
+    return run()
+
+
+@flow(name="housekeeping", log_prints=True)
+def housekeeping() -> dict:
+    """Rotate large log files and delete old ones."""
+    return bounded_logs()
+
+
+DEPLOYMENTS = [
+    monitoring.to_deployment(name="every-30-min", cron="*/30 * * * *", tags=["monitoring"]),
+    housekeeping.to_deployment(name="hourly", cron="50 * * * *", tags=["maintenance"]),
+]

@@ -13,7 +13,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Literal
 
-from pydantic import AliasChoices, Field, SecretStr, field_validator, model_validator
+from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -64,18 +64,25 @@ class Settings(BaseSettings):
     kafka_replication_factor: int = Field(default=1, ge=1, le=5)
     kafka_min_insync_replicas: int = Field(default=1, ge=1, le=5)
 
-    # Optional AWS integrations (docs/AWS_SETUP.md). All off by default: the platform runs entirely locally.
-    # "aws-msk-iam" authenticates every Kafka client to Amazon MSK with IAM (SASL/OAUTHBEARER over TLS),
-    # using the standard AWS credential chain. "none" is plain local Kafka.
-    kafka_auth: Literal["none", "aws-msk-iam"] = "none"
-    aws_region: str | None = Field(default=None, validation_alias=AliasChoices("AWS_REGION", "AWS_DEFAULT_REGION"))
-    # An existing bucket/prefix the lake can be synced to and from (s3://bucket/prefix). Never created here.
-    lake_s3_uri: str | None = Field(default=None, validation_alias="NEXUSFLOW_LAKE_S3_URI")
-    # Spark writes the lake straight to this existing bucket (s3://bucket/prefix) instead of data/lake. Checkpoints
-    # stay on a local or network disk. Needs the S3A jars: python -m nexusflow.stack fetch --aws
-    lake_uri: str | None = Field(default=None, validation_alias="NEXUSFLOW_LAKE_URI")
-    s3_endpoint_url: str | None = Field(default=None, validation_alias="NEXUSFLOW_S3_ENDPOINT_URL")  # S3-compatible
-    msk_cluster_arn: str | None = Field(default=None, validation_alias="NEXUSFLOW_MSK_CLUSTER_ARN")
+    # Where the lake lives (docs/OBJECT_STORAGE.md): "local" is data/lake; "s3" is a bucket on any S3-compatible
+    # server, by default the SeaweedFS that `stack up storage` runs on this machine. No cloud account is involved.
+    # With "local", the same server can still hold copies (python -m nexusflow.objectstore push).
+    storage_backend: Literal["local", "s3"] = "local"
+    s3_endpoint_url: str = Field(default="http://127.0.0.1:18333", pattern=r"^https?://[^/\s]+$")
+    s3_bucket: str = Field(default="nexusflow", pattern=r"^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$")
+    s3_region: str = "us-east-1"  # part of the S3 signature; self-hosted servers accept any value
+    s3_access_key: SecretStr | None = None
+    s3_secret_key: SecretStr | None = None
+    s3_retention_days: int = Field(default=0, ge=0)  # `objectstore cleanup`: 0 keeps every copy
+
+    # Log files in data/run (nexusflow/housekeeping.py)
+    log_max_mb: int = Field(default=20, ge=1)  # a larger file is rotated
+    log_keep_files: int = Field(default=3, ge=0)  # rotated files kept per service
+    log_retention_days: int = Field(default=7, ge=1)
+    loki_url: str = "http://127.0.0.1:13100"
+
+    # Where credentials come from: "env" (environment variables and .env) or "openbao" (docs/SECRETS.md).
+    secrets_backend: Literal["env", "openbao"] = "env"
 
     # Spark streaming (streaming/jobs/stream_events.py)
     stream_trigger: str = "30 seconds"
@@ -127,24 +134,31 @@ class Settings(BaseSettings):
             raise ValueError("secret is unset or still the CHANGE_ME placeholder; run scripts/init_env.py")
         return v
 
-    @field_validator("lake_s3_uri", "lake_uri")
-    @classmethod
-    def _s3_uri(cls, v: str | None) -> str | None:
-        if v and not (v.startswith("s3://") and len(v) > 5 and not v[5:].startswith("/")):
-            raise ValueError("a lake address must look like s3://bucket or s3://bucket/prefix")
-        return v.rstrip("/") if v else v
-
     @model_validator(mode="after")
-    def _aws_needs_region(self) -> Settings:
-        if self.kafka_auth == "aws-msk-iam" and not self.aws_region:
-            raise ValueError("KAFKA_AUTH=aws-msk-iam needs AWS_REGION (the MSK cluster's region)")
+    def _s3_needs_credentials(self) -> Settings:
+        if self.storage_backend == "s3" and not (self.s3_access_key and self.s3_secret_key):
+            raise ValueError("STORAGE_BACKEND=s3 needs S3_ACCESS_KEY and S3_SECRET_KEY (docs/OBJECT_STORAGE.md)")
         return self
+
+    @classmethod
+    def settings_customise_sources(
+        cls, settings_cls, init_settings, env_settings, dotenv_settings, file_secret_settings
+    ):  # fmt: skip
+        from nexusflow.secret_store import OpenBaoSource
+
+        # The process environment wins, then OpenBao (only when chosen), then .env.
+        return init_settings, env_settings, OpenBaoSource(settings_cls, env_settings, dotenv_settings), dotenv_settings
 
     def pseudonym_salt(self) -> str:
         """Stable, installation-specific key for hashing public user names (derived from an existing secret)."""
         import hashlib
 
         return hashlib.sha256(b"nexusflow-pseudonym|" + self.jwt_secret.get_secret_value().encode()).hexdigest()
+
+    @property
+    def lake_uri(self) -> str | None:
+        """s3://bucket/lake when the lake lives in object storage, else None."""
+        return f"s3://{self.s3_bucket}/lake" if self.storage_backend == "s3" else None
 
     @property
     def lake_root(self) -> Path:

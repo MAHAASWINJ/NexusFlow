@@ -1,8 +1,7 @@
 # Architecture
 
 Seven views of the same system: components, the path of one event, deployments, the data model, the ML
-lifecycle, security, and failure and recovery. Every element shown exists in the repository. What has been verified, and how, is in [STATUS.md](STATUS.md). Where a
-view covers something designed but never run (AWS), it says so. Decisions behind the views are in
+lifecycle, security, and failure and recovery. Every element shown exists in the repository. What has been verified, and how, is in [STATUS.md](STATUS.md). Decisions behind the views are in
 [adr/](adr/README.md); the generated table-level lineage is in [lineage.md](lineage.md).
 
 ## 1. Components
@@ -31,7 +30,7 @@ flowchart LR
     QU[Quarantine]
     GO[Gold<br/>1-min metrics, 5-min customer,<br/>product windows]
   end
-  LAKE[("Parquet lakehouse, local or S3<br/>bronze / silver / quarantine / gold")]
+  LAKE[("Parquet lakehouse, folder or object store<br/>bronze / silver / quarantine / gold")]
   subgraph PG["PostgreSQL"]
     RAW[(raw)]
     DBT[(staging, intermediate,<br/>marts, features)]
@@ -44,7 +43,7 @@ flowchart LR
   API["FastAPI<br/>analytics, scoring,<br/>monitoring, auth"]
   UI["React dashboard"]
   PREF["Prefect flows<br/>load, quality gate, dbt,<br/>Gold batch, train, materialize,<br/>drift, monitoring"]
-  OBS["Prometheus + Grafana<br/>14 alert rules"]
+  OBS["Prometheus + Grafana + Loki<br/>18 alert rules"]
 
   LIVE & BATCH --> CON
   HOOK --> REC
@@ -84,7 +83,8 @@ flowchart LR
 | API, dashboard | `nexusflow/api`, `frontend` | [api.md](api.md) |
 | Monitoring, observability | `nexusflow/monitoring`, `infra/observability` | [monitoring.md](monitoring.md), [observability.md](observability.md) |
 | Orchestration | `orchestration/` | [warehouse-and-orchestration.md](warehouse-and-orchestration.md) |
-| Runtime | `nexusflow/stack.py`, `deploy/compose`, `infra/aws` | [runbook.md](runbook.md), [distributed.md](distributed.md), [aws.md](aws.md) |
+| Runtime | `nexusflow/stack.py`, `deploy/compose` | [runbook.md](runbook.md), [distributed.md](distributed.md) |
+| Object storage, credentials, logs (optional) | `nexusflow/objectstore.py`, `secret_store.py`, `housekeeping.py`, `monitoring/log_shipper.py` | [OBJECT_STORAGE.md](OBJECT_STORAGE.md), [SECRETS.md](SECRETS.md), [observability.md](observability.md) |
 
 ## 2. One live edit, end to end
 
@@ -142,19 +142,17 @@ flowchart TB
     D1["kafka-1 :19192"] --- D2["kafka-2 :19292"] --- D3["kafka-3 :19392"]
     D4["spark-master :17077"] --> D5["worker-1"] & D6["worker-2"]
   end
-  subgraph AWS["AWS (Terraform, validated, never deployed)"]
+  subgraph Opt["Optional, native: stack up storage | logs | secrets"]
     direction LR
-    A1["ALB + WAF"] --> A2["ECS Fargate: api"]
-    A3["ECS: streaming"] --> A4["S3 lake + Glue"]
-    A5["ECS: flows"]
-    A2 & A3 & A5 --> A6["MSK"] & A7["RDS PostgreSQL"] & A9["EFS<br/>checkpoints, artifacts"]
-    A8["Secrets Manager, KMS,<br/>CloudWatch alarms"]
+    A1["SeaweedFS :18333<br/>S3-compatible"]
+    A2["log worker :18020"] --> A3["Loki :13100"]
+    A4["OpenBao :18200"]
   end
 ```
 
 Every native service listens on 127.0.0.1 only. The distributed profile runs on one machine as
 processes or containers: it tests replication and failover, not capacity ([distributed.md](distributed.md)).
-The AWS design and the code changes it would still need are in [aws.md](aws.md).
+How these services replace the earlier AWS design: [AWS_REPLACEMENT.md](AWS_REPLACEMENT.md).
 
 ## 4. Data model (PostgreSQL)
 
@@ -284,8 +282,7 @@ flowchart LR
 ```
 
 Locally, services bind to 127.0.0.1 and secrets live in a git-ignored `.env`. CI runs dependency
-audits (pip-audit, npm audit). On AWS, the design adds WAF, private subnets, Secrets Manager, a KMS
-key for all data at rest, and TLS everywhere ([aws.md](aws.md)). Details and the threat model:
+audits (pip-audit, npm audit). Credentials can come from OpenBao instead ([SECRETS.md](SECRETS.md)). Details and the threat model:
 [security.md](security.md).
 
 ## 7. Failure and recovery
@@ -293,7 +290,7 @@ key for all data at rest, and TLS everywhere ([aws.md](aws.md)). Details and the
 ```mermaid
 flowchart TB
   subgraph Detect
-    P1["Prometheus rules<br/>(14, unit-tested)"]
+    P1["Prometheus rules<br/>(18, unit-tested)"]
     P2["/health: degraded"]
     P3["data-quality checks<br/>(1 h and 24 h)"]
     P4["timeline: failed runs,<br/>Spark restarts"]

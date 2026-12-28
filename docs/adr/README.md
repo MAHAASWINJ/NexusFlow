@@ -16,8 +16,9 @@ maps it to the records that hold today.
 | [0008](0008-coalesce-before-python-validation.md) | Coalesce before Python validation | U4 |
 | [0009](0009-gated-model-promotion.md) | Gated promotion, validation-based selection, no class weights | U5 |
 | [0010](0010-distributed-profile-on-one-machine.md) | Distributed profile on one machine | U6 |
-| [0011](0011-aws-managed-services.md) | AWS on managed services, validated not deployed | U9 |
+| [0011](0011-aws-managed-services.md) | AWS on managed services, validated not deployed (superseded by 0013) | U9 |
 | [0012](0012-tls-inspection-trust.md) | Trust TLS inspection explicitly, never disable verification | D4 |
+| [0013](0013-local-open-source-infrastructure.md) | Local open-source services instead of AWS | |
 
 Not carried over: D2 (versions, now in the lock files), D8 (IPv4 `127.0.0.1` defaults, still in
 `config.py`) and D9 (dashboard colours).

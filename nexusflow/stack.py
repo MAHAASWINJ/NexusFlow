@@ -1,6 +1,6 @@
 """Run the NexusFlow platform natively on one machine (replaces Docker Compose).
 
-    python -m nexusflow.stack fetch                # one-time: Kafka (+ --observability, --aws), checksum-verified
+    python -m nexusflow.stack fetch                # one-time: Kafka (+ --observability, --storage, --secrets), verified
     python -m nexusflow.stack init                 # one-time: PostgreSQL cluster, Kafka storage, Spark shim
     python -m nexusflow.stack up [group|service]   # default group: core (postgres, kafka)
     python -m nexusflow.stack down [group|service] # default: everything
@@ -8,9 +8,10 @@
     python -m nexusflow.stack logs <service>
 
 Groups: core (postgres, kafka), streaming (spark-streaming), sources (ingest), webhooks (webhook-receiver, the
-only one to expose through a tunnel), orchestration (prefect, flows), app (api), observability (prometheus,
-grafana), all; and the distributed profile: kafka-cluster (kafka-1..3, RF 3, min.insync.replicas 2),
-spark-cluster (spark-master, spark-worker-1..2), distributed (both).
+only one to expose through a tunnel), orchestration (prefect, flows), app (api), all (these except webhooks).
+Optional: observability (prometheus, grafana), logs (loki, log-shipper), storage (seaweedfs, an S3-compatible
+object store), secrets (openbao); and the distributed profile: kafka-cluster (kafka-1..3, RF 3,
+min.insync.replicas 2), spark-cluster (spark-master, spark-worker-1..2), distributed (both).
 Services run as detached background processes; their logs and PID files live in data/run.
 Long-running Python services are wrapped in a supervisor that restarts them after a crash (the
 equivalent of a container restart policy).
@@ -35,7 +36,9 @@ from pathlib import Path
 
 import psutil
 
+from nexusflow import housekeeping, secret_store
 from nexusflow.config import ROOT, Settings, get_settings
+from nexusflow.tls import client_context
 
 KAFKA_HOME = ROOT / "tools" / "kafka"
 PG_VERSIONS = ("17", "16", "15", "14", "13")
@@ -410,6 +413,52 @@ def grafana_env(s: Settings) -> dict[str, str]:
     }
 
 
+def tool_exe(name: str) -> Path:
+    """The single-file programs of TOOLS: tools/<name>/<version>/<program>."""
+    tool = TOOLS[name]
+    return ROOT / "tools" / name / tool.version / (tool.program + (".exe" if os.name == "nt" else ""))
+
+
+def _fetched(name: str, option: str) -> str:
+    exe = tool_exe(name)
+    if not exe.exists():
+        raise SystemExit(f"{name} is not installed; run: python -m nexusflow.stack fetch {option}")
+    return str(exe)
+
+
+def loki_command(s: Settings) -> list[str]:
+    return [
+        _fetched("loki", "--observability"),
+        f"-config.file={OBSERVABILITY / 'loki.yml'}",
+        "-config.expand-env=true",
+    ]
+
+
+SEAWEED_PORT = 18333
+
+
+def seaweedfs_command(s: Settings) -> list[str]:
+    """One SeaweedFS process with its S3 API on 127.0.0.1:18333 and the credentials from the settings."""
+    import json
+
+    exe = _fetched("seaweedfs", "--storage")
+    if not (s.s3_access_key and s.s3_secret_key):
+        raise SystemExit("set S3_ACCESS_KEY and S3_SECRET_KEY in .env before starting the object store")
+    home = s.data_dir / "seaweedfs"
+    (home / "volumes").mkdir(parents=True, exist_ok=True)
+    keys = {"accessKey": s.s3_access_key.get_secret_value(), "secretKey": s.s3_secret_key.get_secret_value()}
+    identity = {"name": "nexusflow", "credentials": [keys], "actions": ["Admin", "Read", "Write", "List", "Tagging"]}
+    config = home / "s3.json"
+    config.write_text(json.dumps({"identities": [identity]}), encoding="utf-8")
+    config.chmod(0o600)
+    return [
+        exe, "-logtostderr=true", "server", f"-dir={home / 'volumes'}", "-ip=127.0.0.1", "-ip.bind=127.0.0.1",
+        "-master.port=19333", "-volume.port=18380", "-filer=true", "-filer.port=18388", "-s3=true",
+        f"-s3.port={SEAWEED_PORT}", f"-s3.config={config}", "-master.volumeSizeLimitMB=1024", "-volume.max=200",
+        "-volume.minFreeSpace=5",  # percent: stop accepting data before the drive is full
+    ]  # fmt: skip
+
+
 def role_env(s: Settings, role: str) -> dict[str, str]:
     """The service's own database login, once its password is configured (nexusflow/warehouse/roles.py)."""
     from nexusflow.warehouse.roles import service_env
@@ -501,6 +550,23 @@ SERVICES: dict[str, Service] = {
         depends=["prometheus"],
         env=lambda s: grafana_env(s),
     ),
+    "loki": Service(
+        "loki", 13100, loki_command, ready_timeout=60, env=lambda s: {"LOKI_DATA": (s.data_dir / "loki").as_posix()}
+    ),
+    "log-shipper": Service(
+        "log-shipper",
+        18020,
+        lambda s: [str(PYTHON), "-m", "nexusflow.monitoring.log_shipper"],
+        supervised=True,
+        depends=["loki"],
+    ),
+    "seaweedfs": Service("seaweedfs", SEAWEED_PORT, seaweedfs_command, ready_timeout=60),
+    "openbao": Service(
+        "openbao",
+        secret_store.PORT,
+        lambda s: [_fetched("openbao", "--secrets"), "server", f"-config={secret_store.server_config(s.data_dir)}"],
+        ready_timeout=60,
+    ),
     **{
         f"kafka-{n}": Service(f"kafka-{n}", broker_port(n), kafka_cluster_command(n), ready_timeout=120, quorum=True)
         for n in CLUSTER_BROKERS
@@ -525,6 +591,9 @@ GROUPS = {
     "orchestration": ["prefect", "flows"],
     "app": ["api"],
     "observability": ["prometheus", "grafana"],
+    "logs": ["loki", "log-shipper"],
+    "storage": ["seaweedfs"],
+    "secrets": ["openbao"],
     "kafka-cluster": [f"kafka-{n}" for n in CLUSTER_BROKERS],
     "spark-cluster": ["spark-master", *(f"spark-worker-{n}" for n in SPARK_WORKERS)],
 }
@@ -689,24 +758,24 @@ def build_shim(s: Settings) -> None:
     print(f"spark: built {SHIM_JAR.name}")
 
 
-def fetch_spark_jars(aws: bool = False) -> None:
+def fetch_spark_jars(storage: bool = False) -> None:
     """Download the Spark Kafka connector jars from Maven Central, verified against Maven's SHA-1 files."""
     import hashlib
     import urllib.request
 
-    from streaming.session import MSK_IAM_JAR, S3A_JARS, SPARK_JARS, SPARK_JARS_DIR
+    from streaming.session import S3A_JARS, SPARK_JARS, SPARK_JARS_DIR
 
     SPARK_JARS_DIR.mkdir(parents=True, exist_ok=True)
-    for rel in (*SPARK_JARS, *((MSK_IAM_JAR, *S3A_JARS) if aws else ())):
+    for rel in (*SPARK_JARS, *(S3A_JARS if storage else ())):
         target = SPARK_JARS_DIR / Path(rel).name
         if target.exists():
             continue
         url = "https://repo1.maven.org/maven2/" + rel
-        with urllib.request.urlopen(url + ".sha1", timeout=60) as r:
+        with urllib.request.urlopen(url + ".sha1", timeout=60, context=client_context()) as r:
             expected = r.read().decode().split()[0].lower()
         digest, part = hashlib.sha1(), target.with_suffix(".part")
-        with urllib.request.urlopen(url, timeout=300) as r, part.open("wb") as out:
-            while chunk := r.read(1 << 20):  # the AWS SDK bundle does not belong in memory
+        with urllib.request.urlopen(url, timeout=300, context=client_context()) as r, part.open("wb") as out:
+            while chunk := r.read(1 << 20):  # the S3 library is too large for memory
                 digest.update(chunk)
                 out.write(chunk)
         if digest.hexdigest() != expected:
@@ -721,6 +790,56 @@ def fetch_spark_jars(aws: bool = False) -> None:
 KAFKA_VERSION = "3.9.1"
 PROMETHEUS_VERSION = "3.17.0"
 GRAFANA_VERSION = "13.4.1"
+
+
+@dataclass(frozen=True)
+class Tool:
+    """A single-file program from a GitHub release. The SHA-256 of each archive is GitHub's digest of the asset."""
+
+    version: str
+    program: str
+    path: str  # below https://github.com/
+    sha256: dict[str, str]  # by <os>-<arch>
+
+
+TOOLS = {
+    "loki": Tool(
+        "3.7.11",
+        "loki",
+        "grafana/loki/releases/download/v3.7.11/loki-{os}-{arch}{exe}.zip",
+        {
+            "windows-amd64": "25614f6ac51ffc596a699a77a37ebf6a814587565ea23eb2d4c49e3b7a71efbb",
+            "linux-amd64": "85063c20203a7c1f24c2eaab3b057ae088a849118a1ee7828351785ce195af79",
+            "linux-arm64": "d298898ecc1452337db75a5eef71250a541d1d18b8277730ce5987920ec8d1e3",
+            "darwin-amd64": "4325b0fad6d0421346bc07b438808e2e1000da6ed2b1407dd7f64b06f97ca0e7",
+            "darwin-arm64": "2d5330e71528e27b05e455f1436692f1619cffd5e66945c02c8c4a6c2e9b7c41",
+        },
+    ),
+    "seaweedfs": Tool(
+        "4.59",
+        "weed",
+        "seaweedfs/seaweedfs/releases/download/4.59/{os}_{arch}.{ext}",
+        {
+            "windows-amd64": "319d9bcf31f5b3bf011519c141a7670cb03db219240353c5a5703f72f8a94481",
+            "linux-amd64": "6d4d63ecde9772b34aea4a23d159179dab050ad5d0163d2718d619c88728d8ab",
+            "linux-arm64": "671fec214cf7ffcd92be414524790d726f77676e874d12f7d0f58d504456bf08",
+            "darwin-amd64": "3cfc0e8a0bf0e7e3062cc178827a6ce99d1395780457c3679cd18d447030597a",
+            "darwin-arm64": "a4264d3e8aacc785be75a8e1b6407724c0d9d64dd398f0ba9d02846be3cdde67",
+        },
+    ),
+    "openbao": Tool(
+        "2.7.4",
+        "bao",
+        "openbao/openbao/releases/download/v2.7.4/openbao_2.7.4_{os}_{arch}.{ext}",
+        {
+            "windows-amd64": "4d3b5085cc53e2323ff665d2146ed2920957abaec5150a7e641ca5153e768b96",
+            "linux-amd64": "07da74902ea02b35acf06dd5e446e02fd8dd982f82ca06a0ae6c4e27a38d0cd4",
+            "linux-arm64": "983ce6e4c9bc431d2f8767f72286bb4989859c3526ecc30c529d2c36a7c098b8",
+            "darwin-amd64": "e2a123f91a24b9c068ad5709c3fc5f81b716190a7129b7ec3497a55fc746115e",
+            "darwin-arm64": "b6eeaff4e61f884b497ce7eaf5324e9689747b93f5138dac9f53fdc915859791",
+        },
+    ),
+}
 
 
 def _platform() -> tuple[str, str]:
@@ -738,7 +857,7 @@ def _download(url: str, target: Path) -> Path:
 
     target.parent.mkdir(parents=True, exist_ok=True)
     print(f"downloading {url}", flush=True)
-    with urllib.request.urlopen(url, timeout=600) as r, target.open("wb") as f:
+    with urllib.request.urlopen(url, timeout=600, context=client_context()) as r, target.open("wb") as f:
         shutil.copyfileobj(r, f, length=1 << 20)
     return target
 
@@ -746,7 +865,7 @@ def _download(url: str, target: Path) -> Path:
 def _text(url: str) -> str:
     import urllib.request
 
-    with urllib.request.urlopen(url, timeout=60) as r:
+    with urllib.request.urlopen(url, timeout=60, context=client_context()) as r:
         return r.read().decode("utf-8", "replace")
 
 
@@ -776,7 +895,34 @@ def _unpack(archive: Path, into: Path) -> None:
             t.extractall(into, filter="data")  # refuses absolute paths, links out of the tree, devices
 
 
-def fetch(observability: bool = False, aws: bool = False) -> None:
+def fetch_tool(name: str) -> None:
+    """Install one of TOOLS into tools/<name>/<version>."""
+    tool, exe = TOOLS[name], tool_exe(name)
+    if exe.exists():
+        print(f"{name}: already in {exe.parent}")
+        return
+    osname, arch = _platform()
+    sha256 = tool.sha256.get(f"{osname}-{arch}")
+    if sha256 is None:
+        raise SystemExit(f"{name} {tool.version} has no build for {osname}-{arch}")
+    windows = osname == "windows"
+    path = tool.path.format(os=osname, arch=arch, exe=".exe" if windows else "", ext="zip" if windows else "tar.gz")
+    archive = ROOT / "tools" / "downloads" / f"{name}-{tool.version}-{path.rsplit('/', 1)[-1]}"
+    if not archive.exists():
+        _download("https://github.com/" + path, archive)
+    _verify(archive, "sha256", sha256)
+    staging = exe.parent.with_name(f"{tool.version}.part")
+    shutil.rmtree(staging, ignore_errors=True)
+    _unpack(archive, staging)
+    program = next(p for p in staging.rglob("*") if p.is_file() and p.name.split("-")[0].split(".")[0] == tool.program)
+    program.chmod(0o755)
+    program.replace(staging / exe.name)
+    staging.replace(exe.parent)
+    archive.unlink()
+    print(f"{name}: {tool.version} in {exe.parent}")
+
+
+def fetch(observability: bool = False, storage: bool = False, secrets_store: bool = False) -> None:
     """Download the third-party runtimes into tools/, each verified against its publisher's checksum."""
     cache = ROOT / "tools" / "downloads"
     if (KAFKA_HOME / "libs").is_dir():
@@ -792,9 +938,13 @@ def fetch(observability: bool = False, aws: bool = False) -> None:
         shutil.rmtree(KAFKA_HOME, ignore_errors=True)
         shutil.move(str(cache / "kafka" / f"kafka_2.13-{KAFKA_VERSION}"), str(KAFKA_HOME))
         print(f"kafka: {KAFKA_VERSION} in {KAFKA_HOME}")
-    fetch_spark_jars(aws)
+    fetch_spark_jars(storage)
+    if storage:
+        fetch_tool("seaweedfs")
+    if secrets_store:
+        fetch_tool("openbao")
     if not observability:
-        print("prometheus/grafana: skipped (optional; add --observability)")
+        print("prometheus/grafana/loki: skipped (optional; add --observability)")
         return
     osname, arch = _platform()
     ext = "zip" if osname == "windows" else "tar.gz"
@@ -815,7 +965,8 @@ def fetch(observability: bool = False, aws: bool = False) -> None:
         archive = _download(url, cache / name)
         _verify(archive, "sha256", _text(url + ".sha256").split()[0])
         _unpack(archive, ROOT / "tools" / "grafana")
-    print("prometheus and grafana: ready")
+    fetch_tool("loki")
+    print("prometheus, grafana and loki: ready")
 
 
 def init(s: Settings) -> None:
@@ -856,7 +1007,7 @@ def start(name: str, s: Settings, wait: bool = True) -> None:
         ensure_databases(s)
     else:
         cmd = [str(PYTHON), "-m", "nexusflow.stack", "supervise", name] if svc.supervised else svc.command(s)  # type: ignore[misc]
-        with log.open("ab") as out:
+        with housekeeping.open_log(log) as out:
             proc = subprocess.Popen(
                 cmd,
                 cwd=ROOT,
@@ -958,9 +1109,10 @@ def main() -> None:
     p = argparse.ArgumentParser(prog="python -m nexusflow.stack")
     sub = p.add_subparsers(dest="cmd", required=True)
     sub.add_parser("init")
-    fe = sub.add_parser("fetch", help="download Kafka (and with --observability Prometheus, Grafana), verified")
-    fe.add_argument("--observability", action="store_true", help="also Prometheus and Grafana")
-    fe.add_argument("--aws", action="store_true", help="also the jars for MSK IAM and for a lake on S3")
+    fe = sub.add_parser("fetch", help="download Kafka (and the optional tools below), verified")
+    fe.add_argument("--observability", action="store_true", help="also Prometheus, Grafana and Loki")
+    fe.add_argument("--storage", action="store_true", help="also SeaweedFS and Spark's S3 jars (about 750 MB)")
+    fe.add_argument("--secrets", action="store_true", help="also OpenBao")
     up = sub.add_parser("up")
     up.add_argument("targets", nargs="*", default=["core"])
     down = sub.add_parser("down")
@@ -974,10 +1126,11 @@ def main() -> None:
     args = p.parse_args()
     s = get_settings()
     if args.cmd == "fetch":
-        fetch(args.observability, args.aws)
+        fetch(args.observability, args.storage, args.secrets)
     elif args.cmd == "init":
         init(s)
     elif args.cmd == "up":
+        housekeeping.run(s)
         pending = []
         for name in resolve(args.targets):
             quorum = SERVICES[name].quorum and not SERVICES[name].running(s)

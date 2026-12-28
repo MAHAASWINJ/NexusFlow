@@ -21,10 +21,9 @@ Only the latest commit on `main` receives security fixes. There are no maintaine
 - **Local by default.** Every service binds to 127.0.0.1. Exposing the API or PostgreSQL to a network
   is your decision; do it only behind TLS and with the secrets changed.
 - **Secrets live in `.env`**, created with random values by `python scripts/init_env.py` and ignored by
-  Git. Never commit `.env`, `data/` (which holds the generated admin password) or Terraform state.
-- **AWS credentials** come from the standard AWS chain (profile, SSO, environment or role), never from
-  files in this repository. The AWS integrations are read-only, except an explicit `s3-sync` without
-  `--dry-run`, and they never create or modify infrastructure. Use a least-privilege IAM identity.
+  Git. Never commit `.env`, `data/` (which holds the generated admin password).
+- **No cloud credentials** are needed or read. The object store's login is generated locally, and OpenBao is an
+  optional place for all credentials ([docs/SECRETS.md](docs/SECRETS.md)); protect `data/openbao` like `.env`.
 - **API security**: JWT sign-in with four roles, scrypt password hashes, rate limits, an audit log of
   mutating requests, and strict security headers and CSP. Known limitations are listed in
   [docs/security.md](docs/security.md).
