@@ -77,9 +77,9 @@ RAM, Windows 10, everything native.
 | Feature | Status | Evidence or gap |
 |---|---|---|
 | Windows 10 | Verified | everything on this page |
-| Ubuntu | Verified except for two checks | CI for `5380379`: unit and integration tests, quickstart, end-to-end check and the cluster with killed brokers passed. The browser check and the log-shipping check failed on faults in the workflow, the check itself and buffered log writing; fixed, not run there yet |
-| macOS | Verified for `4078dc2`: unit tests, PostgreSQL, Kafka, Spark | not run for `5380379`: GitHub had no free machine |
-| Docker images for the API and the Spark job | Built and smoke-tested in CI | for `5380379`; Docker cannot run on the development machine |
+| Ubuntu | Verified | CI for `236c588`: unit and integration tests, quickstart, end-to-end and browser checks, a cluster with killed brokers, SeaweedFS, OpenBao and Loki. Not the WooCommerce shop |
+| macOS | Verified: unit tests, PostgreSQL, Kafka, Spark | CI for `236c588` |
+| Docker images for the API and the Spark job | Built and smoke-tested in CI | for `236c588`; Docker cannot run on the development machine |
 | AWS | Removed | [AWS_REPLACEMENT.md](AWS_REPLACEMENT.md) |
 | RabbitMQ, NATS, Keycloak | Not implemented | no component needs them |
 
@@ -88,5 +88,4 @@ RAM, Windows 10, everything native.
 1. Connect a real Shopify store: `SHOPIFY_STORE_DOMAIN`, `SHOPIFY_CLIENT_ID`, `SHOPIFY_CLIENT_SECRET`, then the steps in
    [shopify.md](shopify.md).
 2. Set `WIKIMEDIA_CONTACT`, as Wikimedia asks of automated clients.
-3. Push the CI fixes, and look at the Ubuntu and macOS jobs.
-4. From 30 December, read the live quality of the edit model on the Edit risk page.
+3. From 30 December, read the live quality of the edit model on the Edit risk page.
