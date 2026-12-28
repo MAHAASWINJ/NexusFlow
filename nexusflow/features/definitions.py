@@ -116,12 +116,40 @@ edit_page_activity = _edit_view(
     "edit_page_activity", edit_page, "feat_edit_page_hourly", EDIT_PAGE_FEATURES, "Edits to a page in the last 24 h."
 )
 
+SHOPIFY_FEATURES = {
+    "orders_30d": Int64,
+    "orders_to_date": Int64,
+    "paid_30d": Float64,
+    "paid_to_date": Float64,
+    "refunded_to_date": Float64,
+    "failed_payments_30d": Int64,
+    "days_since_last_order": Int64,
+    "tenure_days": Int64,
+}
+# Empty until a Shopify store is connected. No model uses it yet: that needs real order history to learn from.
+shopify_customer_activity = FeatureView(
+    name="shopify_customer_activity",
+    entities=[customer],
+    ttl=timedelta(days=2),
+    schema=[Field(name=f, dtype=t) for f, t in SHOPIFY_FEATURES.items()],
+    source=PostgreSQLSource(
+        name="feat_shopify_customer_daily",
+        query="SELECT * FROM features.feat_shopify_customer_daily",
+        timestamp_field="feature_ts",
+    ),
+    online=True,
+    description="Order history of the Shopify store's customers, from dbt feat_shopify_customer_daily.",
+    tags={"owner": "data-platform", "source": "shopify"},
+)
+
 purchase_model_v1 = FeatureService(name="purchase_model_v1", features=[customer_activity])
 fraud_model_v1 = FeatureService(name="fraud_model_v1", features=[customer_profile])
 
+shopify_customers_v1 = FeatureService(name="shopify_customers_v1", features=[shopify_customer_activity])
 edit_model_v1 = FeatureService(name="edit_model_v1", features=[edit_user_activity, edit_page_activity])
 
 OBJECTS = [
     customer, customer_activity, customer_profile, purchase_model_v1, fraud_model_v1,
     edit_user, edit_page, edit_user_activity, edit_page_activity, edit_model_v1,
+    shopify_customer_activity, shopify_customers_v1,
 ]  # fmt: skip

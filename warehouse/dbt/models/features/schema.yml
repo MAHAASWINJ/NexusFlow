@@ -16,6 +16,21 @@ models:
           - accepted_values:
               values: [0, 1]
               quote: false
+  - name: feat_shopify_customer_daily
+    description: >
+      Point-in-time order history per customer of the connected Shopify store, and whether another order followed
+      within 30 days. Empty without a store. Source of the Feast `shopify_customer_activity` feature view.
+    tests:
+      - unique_combination:
+          columns: [customer_id, snapshot_date]
+    columns:
+      - name: feature_ts
+        tests: [not_null]
+      - name: label_order_next_30d
+        tests:
+          - accepted_values:
+              values: [0, 1]
+              quote: false
   - name: feat_transactions
     description: Point-in-time fraud features per completed payment, with the delayed fraud label.
     columns:

@@ -35,6 +35,7 @@ def manifest(
 FEATURES = {
     "features.feat_customer_daily": ["source.nexusflow.raw.events"],
     "features.feat_customer_profile": ["model.nexusflow.feat_customer_daily"],
+    "features.feat_shopify_customer_daily": ["source.nexusflow.raw.events"],
     "features.feat_edit_user_hourly": ["source.nexusflow.raw.events"],
     "features.feat_edit_page_hourly": ["source.nexusflow.raw.events"],
     "features.feat_edits": ["source.nexusflow.raw.events", "source.nexusflow.raw.outcomes"],

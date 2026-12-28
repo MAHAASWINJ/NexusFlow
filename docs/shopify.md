@@ -74,6 +74,16 @@ the existing subscriptions. `check` lists any topic Shopify refused, for example
 | `inventory_levels/update` | `inventory_updated` |
 | `app/uninstalled` | the source is shown as DISCONNECTED |
 
+## Features for machine learning
+
+`features.feat_shopify_customer_daily` holds one row per customer and day: orders and payments of the last 30 days and to
+date, refunds, failed payments, days since the last order, and whether another order followed within 30 days. A row
+uses only what had happened by the end of its day. Test orders and guest orders are left out. Feast serves it as
+`shopify_customer_activity`.
+
+**No model is trained on it.** That takes real order history, and a model on invented orders would say nothing about
+your shop.
+
 ## What happens to a delivery
 
 1. The HMAC-SHA256 signature is checked over the raw body, and the shop's domain against yours. A failure is
