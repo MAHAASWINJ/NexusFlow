@@ -77,7 +77,7 @@ RAM, Windows 10, everything native.
 | Feature | Status | Evidence or gap |
 |---|---|---|
 | Windows 10 | Verified | everything on this page |
-| Ubuntu | Verified | CI for `236c588`: unit and integration tests, quickstart, end-to-end and browser checks, a cluster with killed brokers, SeaweedFS, OpenBao and Loki. Not the WooCommerce shop |
+| Ubuntu | Verified | CI for `7518a57`: unit and integration tests, quickstart, end-to-end and browser checks, SeaweedFS, OpenBao and Loki. Not the WooCommerce shop |
 | macOS | Verified: unit tests, PostgreSQL, Kafka, Spark | CI for `236c588` |
 | Docker | Removed | nothing used it but two CI jobs. Every service is an ordinary process |
 | AWS | Removed | [AWS_REPLACEMENT.md](AWS_REPLACEMENT.md) |
