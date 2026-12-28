@@ -23,7 +23,7 @@ from nexusflow.config import Settings, get_settings
 def open_log(path: Path) -> BinaryIO:
     """Open a log for a child process so that every write goes to the current end of the file."""
     if sys.platform != "win32":
-        return path.open("ab")  # O_APPEND, which children inherit
+        return path.open("ab", buffering=0)  # O_APPEND, which children inherit; written at once, as below
     # Python's "ab" on Windows only seeks to the end in this process; a child would keep writing at its old
     # position after a truncation, leaving a hole. A handle with nothing but the append right has no position.
     import ctypes

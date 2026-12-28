@@ -56,6 +56,9 @@ const INTERACTIONS = [
     (await until(ev, `!!document.querySelector('main [data-mode="BATCH"], main [data-mode="SYNTHETIC"]')`)) ? null : "no origin label"],
   ["an unreachable API is shown as DISCONNECTED", "/", async (ev) => {
     await until(ev, `!!document.querySelector('[aria-label="Data source"] [data-mode]')`);
+    // Without data no source ever connected, and DISCONNECTED is the truth from the start: nothing can recover.
+    const before = await ev(`document.querySelector('[aria-label="Data source"] [data-mode]')?.dataset.mode`);
+    if (before === "DISCONNECTED") return STRICT ? "the source is DISCONNECTED to begin with" : null;
     await ev(`window.__fetch = window.fetch; window.fetch = () => Promise.reject(new TypeError("offline"))`);
     const ok = await until(ev, `document.querySelector('[aria-label="Data source"] [data-mode]')?.dataset.mode === "DISCONNECTED"`, 15000);
     await ev("window.fetch = window.__fetch");
